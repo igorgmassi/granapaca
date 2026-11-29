@@ -720,6 +720,103 @@ void main() {
     );
 
     testWidgets(
+      'Settings layout customization toggles icon-only dock, ambient glow, and reduceAnimations (keeping launch intro active) and persists',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final store = InMemoryPreferencesStore(themeMode: ThemeMode.dark);
+        await tester.pumpWidget(GranaPaCaApp(preferencesStore: store));
+        await tester.pumpAndSettle();
+
+        final navBar = find.byType(NavigationBar);
+        expect(
+          find.descendant(of: navBar, matching: find.text('Ajustes')),
+          findsOneWidget,
+        );
+
+        // Open Settings tab via dock.
+        await tester.tap(
+          find.descendant(of: navBar, matching: find.text('Ajustes')),
+        );
+        await tester.pumpAndSettle();
+
+        // Brand-locked options must not exist.
+        expect(find.text('Cor de destaque'), findsNothing);
+        expect(find.text('Paçoca no cartão de saldo'), findsNothing);
+        expect(find.text('Animação de abertura'), findsNothing);
+
+        // 1. Enable icon-only navigation dock -> text labels disappear cleanly.
+        await _scrollIntoView(
+          tester,
+          find.byKey(const Key('settings_dock_compact_icons_switch')),
+        );
+        await tester.tap(
+          find.byKey(const Key('settings_dock_compact_icons_switch')),
+        );
+        await tester.pumpAndSettle();
+        expect(store.readDockCompactIcons(), isTrue);
+        expect(
+          find.descendant(of: navBar, matching: find.text('Início')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: navBar, matching: find.text('Ajustes')),
+          findsNothing,
+        );
+
+        // 2. Toggle Ambient Glow off.
+        await _scrollIntoView(
+          tester,
+          find.byKey(const Key('settings_ambient_glow_switch')),
+        );
+        await tester.tap(find.byKey(const Key('settings_ambient_glow_switch')));
+        await tester.pumpAndSettle();
+        expect(store.readAmbientGlowEnabled(), isFalse);
+
+        // 3. Toggle Desativar animações on -> disables in-app MediaQuery animations.
+        await _scrollIntoView(
+          tester,
+          find.byKey(const Key('settings_reduce_animations_switch')),
+        );
+        await tester.tap(
+          find.byKey(const Key('settings_reduce_animations_switch')),
+        );
+        await tester.pumpAndSettle();
+        expect(store.readReduceAnimations(), isTrue);
+        final settingsElement = tester.element(
+          find.byKey(const Key('settings_reduce_animations_switch')),
+        );
+        expect(MediaQuery.disableAnimationsOf(settingsElement), isTrue);
+
+        // 4. Cold restart with reduceAnimations=true -> launch intro STILL plays,
+        // while in-app animations stay disabled and icon-only dock persists!
+        await tester.pumpWidget(
+          GranaPaCaApp(
+            key: const ValueKey('restarted'),
+            preferencesStore: store,
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('toca_launch_intro_overlay')),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('Início'),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
       'Dragging Floating Paçoca morphs the dock "+" into "×" with magnetic focus blur and offers Undo',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);

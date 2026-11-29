@@ -881,6 +881,57 @@ void main() {
         await _tapTab(tester, tab);
         expect(find.textContaining('Modo demonstração'), findsOneWidget);
       }
+
+      // Disabling floating Paçoca in Settings moves shortcut to header
+      await _tapTab(tester, 'Ajustes');
+      final floatingSwitch = find.byKey(
+        const Key('settings_floating_pacoca_switch'),
+      );
+      await tester.scrollUntilVisible(
+        floatingSwitch,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(floatingSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(floatingSwitch);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('floating_pacoca_button')), findsNothing);
+      expect(find.byKey(const Key('header_pacoca_button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('header_pacoca_button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Pergunte à Paçoca'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Switching center '+' dock style between integratedPearl (48px) and
+      // elevatedFlame (60px) updates the dock orb smoothly with zero overflow
+      expect(
+        tester.getSize(find.byKey(const Key('quick_actions_button'))).width,
+        closeTo(48, 1),
+      );
+      final elevatedBtn = find.byKey(const Key('settings_dock_style_elevated'));
+      await tester.scrollUntilVisible(
+        elevatedBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(elevatedBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(elevatedBtn);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('quick_actions_button'))).width,
+        closeTo(60, 1),
+      );
+
+      await tester.tap(find.byKey(const Key('settings_dock_style_pearl')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('quick_actions_button'))).width,
+        closeTo(48, 1),
+      );
     });
 
     testWidgets('renders desktop 2-column layout without overflow on 1280x800', (
