@@ -609,22 +609,22 @@ void main() {
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 
-        // Step 5: Occupation (multi-select Motorista de app + Desenvolvedor)
+        // Step 5: Work & study spending routine (multi-select vehicle + home office)
         expect(find.text('Etapa 5 de 9'), findsOneWidget);
-        await tester.tap(find.text('Motorista de app'));
-        await tester.tap(find.text('Desenvolvedor'));
+        await tester.tap(find.text('Uso veículo para trabalhar'));
+        await tester.tap(find.text('Home office / trabalho no computador'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 
-        // Step 6: Home (skip via Pular por agora)
+        // Step 6: Home routine (skip via Pular por agora)
         expect(find.text('Etapa 6 de 9'), findsOneWidget);
         await tester.tap(find.byKey(const Key('onboarding_skip_button')));
         await tester.pumpAndSettle();
 
-        // Step 7: Transport (select Aplicativo)
+        // Step 7: Transport spending (select Apps de corrida na rotina)
         expect(find.text('Etapa 7 de 9'), findsOneWidget);
-        final appTransport = find.text('Aplicativo');
+        final appTransport = find.text('Apps de corrida na rotina');
         await _scrollTo(
           tester,
           appTransport,
@@ -642,7 +642,7 @@ void main() {
           findsOneWidget,
         );
         final notebookRule = find.byKey(
-          const Key('review_rule_profile-dev-notebook'),
+          const Key('review_rule_profile-remote-equipment'),
         );
         await _scrollTo(
           tester,
@@ -689,7 +689,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(find.text('Etapa 5 de 9'), findsOneWidget);
-        await tester.tap(find.text('Motorista de app'));
+        await tester.tap(find.text('Uso veículo para trabalhar'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
@@ -728,7 +728,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Etapa 1 de 4'), findsOneWidget);
-        await tester.tap(find.text('Motorista de app'));
+        await tester.tap(find.text('Uso veículo para trabalhar'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
@@ -750,7 +750,7 @@ void main() {
         );
         await tester.tap(guideTile);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Desenvolvedor'));
+        await tester.tap(find.text('Home office / trabalho no computador'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();

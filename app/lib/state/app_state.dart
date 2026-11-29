@@ -2547,29 +2547,103 @@ class AppState extends ChangeNotifier {
     return resolved;
   }
 
-  static String _occupationApiId(ProfileOccupation occ) => switch (occ) {
-    ProfileOccupation.developer => 'desenvolvedor',
-    ProfileOccupation.rideshareDriver => 'motorista-de-app',
+  static String? _occupationApiId(ProfileOccupation occ) => switch (occ) {
+    ProfileOccupation.remoteWork || ProfileOccupation.developer => 'desenvolvedor',
+    ProfileOccupation.workVehicle || ProfileOccupation.rideshareDriver => 'motorista-de-app',
     ProfileOccupation.designer => 'designer',
-    ProfileOccupation.student => 'estudante',
+    ProfileOccupation.studiesAndCourses || ProfileOccupation.student => 'estudante',
     ProfileOccupation.teacher => 'professor',
+    ProfileOccupation.mealsAtWork || ProfileOccupation.noWorkExpenses => null,
   };
 
-  static String _homeTraitApiId(HomeTrait trait) => switch (trait) {
-    HomeTrait.livesAlone => 'casa-sozinho',
-    HomeTrait.withFamily => 'casa-familia',
-    HomeTrait.hasChildren => 'casa-filhos',
-    HomeTrait.hasPets => 'casa-pets',
+  static String? _homeTraitApiId(HomeTrait trait) => switch (trait) {
+    HomeTrait.quickSoloMeals || HomeTrait.livesAlone => 'casa-sozinho',
+    HomeTrait.familyGroceries || HomeTrait.withFamily => 'casa-familia',
+    HomeTrait.continuousHealth || HomeTrait.hasChildren => 'casa-filhos',
+    HomeTrait.petsCare || HomeTrait.hasPets => 'casa-pets',
+    HomeTrait.gymAndWellness => null,
   };
 
-  static String _transportModeApiId(TransportMode mode) => switch (mode) {
-    TransportMode.carOrMotorcycle => 'transporte-carro-moto',
+  static String? _transportModeApiId(TransportMode mode) => switch (mode) {
+    TransportMode.ownVehicle || TransportMode.carOrMotorcycle => 'transporte-carro-moto',
     TransportMode.publicTransit => 'transporte-publico',
-    TransportMode.rideshare => 'transporte-aplicativo',
+    TransportMode.rideshareApps || TransportMode.rideshare => 'transporte-aplicativo',
     TransportMode.bikeOrWalk => 'transporte-bicicleta-ape',
+    TransportMode.noTransportSpend => null,
   };
 
   static const Map<String, List<String>> _localProfileRuleToServerTemplates = {
+    'profile-remote-internet': [
+      'dev-internet-estavel',
+      'dev-ferramentas-nuvem',
+      'dev-internet',
+      'dev-cloud-tools',
+    ],
+    'profile-remote-equipment': [
+      'dev-equipamento-escritorio',
+      'dev-educacao-tecnica',
+      'dev-hardware',
+      'dev-education',
+    ],
+    'profile-work-fuel': [
+      'driver-combustivel',
+      'driver-manutencao-veiculo',
+      'driver-plano-dados',
+      'driver-lavagem-estetica',
+      'driver-fuel',
+      'driver-maintenance',
+      'driver-mobile',
+    ],
+    'profile-study-books': [
+      'student-mensalidade-cursos',
+      'student-livros-materiais',
+      'student-internet-estudo',
+      'student-education',
+      'student-internet',
+    ],
+    'profile-solo-bakery': [
+      'solo-contas-moradia',
+      'solo-mercado-essencial',
+      'solo-refeicoes-praticas',
+      'home-solo-market',
+      'home-solo-delivery',
+    ],
+    'profile-home-market': [
+      'family-mercado-mensal',
+      'family-saude-plano',
+      'home-family-market',
+    ],
+    'profile-home-maintenance': [
+      'family-moradia-compartilhada',
+      'home-family-housing',
+    ],
+    'profile-health-pharmacy': [
+      'kids-escola-creche',
+      'kids-saude-pediatria',
+      'kids-alimentacao-lanches',
+      'kids-atividades-extras',
+      'home-kids-education',
+      'home-kids-health',
+    ],
+    'profile-vehicle-fuel': [
+      'vehicle-combustivel',
+      'vehicle-manutencao-seguro',
+      'vehicle-pedagio-estacionamento',
+      'vehicle-lavagem',
+      'transport-own-vehicle',
+    ],
+    'profile-rideshare-daily': [
+      'ridehail-corridas-rotina',
+      'ridehail-assinatura-desconto',
+      'transport-app-rides',
+    ],
+    'profile-no-transport-rideshare': [
+      'active-manutencao-bike',
+      'active-calcados-equipamentos',
+      'active-transporte-alternativo',
+      'transport-bike',
+      'transport-bike-apps',
+    ],
     'profile-dev-internet': [
       'dev-internet-estavel',
       'dev-ferramentas-nuvem',
@@ -3543,13 +3617,16 @@ class AppState extends ChangeNotifier {
 
     if (_shouldPersistToServer) {
       final occupations = [
-        for (final o in answers.occupations) _occupationApiId(o),
+        for (final o in answers.occupations)
+          if (_occupationApiId(o) case final id?) id,
       ];
       final homeTraits = [
-        for (final h in answers.homeTraits) _homeTraitApiId(h),
+        for (final h in answers.homeTraits)
+          if (_homeTraitApiId(h) case final id?) id,
       ];
       final transportModes = [
-        for (final t in answers.transportModes) _transportModeApiId(t),
+        for (final t in answers.transportModes)
+          if (_transportModeApiId(t) case final id?) id,
       ];
       final acceptedTemplates = <String>{};
       for (final r in selectedProfileRules) {
