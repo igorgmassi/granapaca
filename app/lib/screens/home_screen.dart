@@ -6,15 +6,20 @@ import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
-import '../theme/pacoca_mascot.dart';
+import '../widgets/toca_bento_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_motion.dart';
+import 'assistant_screen.dart';
 import 'bank_detail_screen.dart';
 import 'cash_entry_sheet.dart';
 import 'connections_screen.dart';
 import 'local_account_sheet.dart';
 import 'receipts_export_screen.dart';
+import 'review_queue_screen.dart';
 import 'transaction_detail_sheet.dart';
 
-/// Main overview screen (RF-13, RF-16, RF-17, RF-05).
+/// Main overview screen (RF-13, RF-16, RF-17, RF-05) with Bento Grid layout,
+/// tactile leather wallet, and visual bank cards deck.
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
@@ -67,6 +72,8 @@ class HomeScreen extends StatelessWidget {
     if (state.simulateNoConnections ||
         (state.isServerMode && state.effectiveDataset.banks.isEmpty)) {
       return EmptyStateView(
+        eyebrow: 'PRIMEIRO PASSO',
+        pacocaPose: PacocaClayPose.welcome,
         icon: Icons.account_balance_outlined,
         title: 'Conecte seus bancos para começar',
         subtitle:
@@ -107,12 +114,45 @@ class HomeScreen extends StatelessWidget {
     final ranking = categoryRanking(monthPlainTxs);
     final recentTxs = monthHistory.items.take(5).toList(growable: false);
 
-    final firstCardAccount = data.accounts
+    final cardAccounts = data.accounts
         .where((a) => a.kind == AccountKind.creditCard)
-        .firstOrNull;
+        .toList(growable: false);
+    final upcomingBills = <HomeUpcomingBill>[
+      for (final card in cardAccounts)
+        () {
+          final bills = cardBills(data, card.id);
+          final activeBill =
+              bills
+                  .where((b) => b.year == month.year && b.month == month.month)
+                  .firstOrNull ??
+              bills.where((b) => b.isOpen).firstOrNull ??
+              bills.firstOrNull;
+          return HomeUpcomingBill(
+            bankId: card.bankId,
+            cardName: card.name,
+            lastFourDigits: card.lastFourDigits,
+            dueDay: card.dueDay ?? 10,
+            closingDay: card.closingDay,
+            totalCents: activeBill?.totalCents ?? 0,
+            isOpen: activeBill?.isOpen ?? true,
+          );
+        }(),
+    ]..sort((a, b) {
+        final todayDay = data.today.day;
+        final aDist = (a.dueDay - todayDay + 31) % 31;
+        final bDist = (b.dueDay - todayDay + 31) % 31;
+        return aDist.compareTo(bDist);
+      });
+    final firstCardAccount = cardAccounts.firstOrNull;
     final defaultCardBankId =
+        upcomingBills.firstOrNull?.bankId ??
         firstCardAccount?.bankId ??
         (data.banks.isNotEmpty ? data.banks.first.id : null);
+    final bankNameById = {for (final b in data.banks) b.id: b.name};
+    final cardSubtitle = firstCardAccount == null
+        ? 'Sem cartão cadastrado'
+        : '${firstCardAccount.name}'
+              '${firstCardAccount.lastFourDigits != null ? ' •••• ${firstCardAccount.lastFourDigits}' : ''}';
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -122,6 +162,25 @@ class HomeScreen extends StatelessWidget {
           months: state.availableMonths,
           selected: month,
           onSelect: state.selectMonth,
+        );
+
+        final quickActionsCard = TocaQuickActionsCard(
+          onAddEntry: () => showCashEntrySheet(context),
+          onScanReceipt: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ReceiptsExportScreen(),
+            ),
+          ),
+          onOpenReview: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ReviewQueueScreen(),
+            ),
+          ),
+          onOpenConnections: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ConnectionsScreen(),
+            ),
+          ),
         );
 
         final localQuickStart =
@@ -137,33 +196,69 @@ class HomeScreen extends StatelessWidget {
               )
             : null;
 
-        final heroCard = _HeroSummaryCard(
+        final heroCard = TocaHeroBalanceCard(
           summaryData: s,
           essentialityShares: essShares,
+          monthLabel: formatShortMonth(month),
           hideValues: state.hideValues,
         );
 
-        final pacocaInsight = monthPlainTxs.isEmpty
+        final bentoHubRow = monthPlainTxs.isEmpty
             ? null
-            : _PacocaInsightStrip(
+            : BentoAsymmetricHubRow(
+                pendingReviewGroups: state.reviewQueueGroups.length,
+                totalMonthTransactions: monthPlainTxs.length,
                 summaryData: s,
                 hideValues: state.hideValues,
-                onTap: () => state.selectTab(3),
+                nextDueDay:
+                    upcomingBills.firstOrNull?.dueDay ??
+                    firstCardAccount?.dueDay,
+                cardLabel: cardSubtitle,
+                upcomingBills: upcomingBills,
+                onOpenReviewQueue: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ReviewQueueScreen(),
+                  ),
+                ),
+                onOpenAssistant: () => openPacocaAssistant(context, state),
+                onOpenCard: defaultCardBankId == null
+                    ? null
+                    : () => _openBank(context, defaultCardBankId),
+                onOpenBillBank: (bankId) => _openBank(context, bankId),
               );
 
-        final accountsCard = _AccountsSummaryCard(
+        final walletCard = TocaLeatherWalletCard(
           summaryData: s,
           hideValues: state.hideValues,
-          cardSubtitle: firstCardAccount == null
-              ? 'Sem cartão cadastrado'
-              : '${firstCardAccount.name}'
-                    '${firstCardAccount.lastFourDigits != null ? ' •••• ${firstCardAccount.lastFourDigits}' : ''}',
+          cardSubtitle: cardSubtitle,
+          cardAccounts: cardAccounts,
+          bankNameById: bankNameById,
           onOpenCard: defaultCardBankId == null
               ? null
               : () => _openBank(context, defaultCardBankId),
         );
 
-        final banksSection = _BanksSection(
+        final categoriesCard = BentoCategoriesCard(
+          ranking: ranking,
+          hideValues: state.hideValues,
+          onOpenSpending: () {
+            state.setSpendingFilters(month: month);
+            state.selectTab(2);
+          },
+          onSelectCategory: (category) {
+            state.openHistoryWithFilter(
+              TxFilter(
+                from: from,
+                to: to,
+                category: category,
+                uncategorizedOnly: category == null,
+                spendingOnly: true,
+              ),
+            );
+          },
+        );
+
+        final banksSection = BankVisualCardsGrid(
           data: data,
           month: month,
           hideValues: state.hideValues,
@@ -184,88 +279,194 @@ class HomeScreen extends StatelessWidget {
         );
 
         if (isDesktop) {
-          return RefreshIndicator(
-            onRefresh: () => _handleRefresh(context, state),
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(GranaSpacing.lg),
-              children: [
-                monthBar,
-                if (localQuickStart != null) ...[
-                  const SizedBox(height: GranaSpacing.lg),
-                  localQuickStart,
-                ],
-                const SizedBox(height: GranaSpacing.lg),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 6,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          heroCard,
-                          if (pacocaInsight != null) ...[
-                            const SizedBox(height: GranaSpacing.md),
-                            pacocaInsight,
-                          ],
-                          const SizedBox(height: GranaSpacing.lg),
-                          accountsCard,
-                          const SizedBox(height: GranaSpacing.xl),
-                          banksSection,
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: GranaSpacing.xl),
-                    Expanded(
-                      flex: 5,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _MiniSpendingPreviewCard(
-                            ranking: ranking,
-                            hideValues: state.hideValues,
-                            onOpenSpending: () {
-                              state.setSpendingFilters(month: month);
-                              state.selectTab(2);
-                            },
-                          ),
-                          const SizedBox(height: GranaSpacing.lg),
-                          recentSection,
-                        ],
-                      ),
+          return TocaScrollFadeEdge(
+            topHeight: 14,
+            bottomHeight: 20,
+            child: RefreshIndicator(
+              onRefresh: () => _handleRefresh(context, state),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(GranaSpacing.lg),
+                children: [
+                  TocaEntrance(
+                    delayMs: 20,
+                    durationMs: 440,
+                    slideY: 20,
+                    child: monthBar,
+                  ),
+                  if (localQuickStart != null) ...[
+                    const SizedBox(height: GranaSpacing.lg),
+                    TocaEntrance(
+                      delayMs: 85,
+                      durationMs: 480,
+                      slideY: 28,
+                      child: localQuickStart,
                     ),
                   ],
-                ),
-              ],
+                  const SizedBox(height: GranaSpacing.lg),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 6,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TocaEntrance(
+                              delayMs: 100,
+                              durationMs: 540,
+                              slideY: 36,
+                              beginScale: 0.94,
+                              child: heroCard,
+                            ),
+                            if (bentoHubRow != null) ...[
+                              const SizedBox(height: GranaSpacing.lg),
+                              TocaEntrance(
+                                delayMs: 205,
+                                durationMs: 520,
+                                slideY: 34,
+                                beginScale: 0.945,
+                                child: bentoHubRow,
+                              ),
+                            ],
+                            const SizedBox(height: GranaSpacing.xl),
+                            TocaEntrance(
+                              delayMs: 300,
+                              durationMs: 500,
+                              slideY: 30,
+                              child: banksSection,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: GranaSpacing.xl),
+                      Expanded(
+                        flex: 5,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TocaEntrance(
+                              delayMs: 135,
+                              durationMs: 500,
+                              slideY: 32,
+                              child: quickActionsCard,
+                            ),
+                            const SizedBox(height: GranaSpacing.md),
+                            TocaEntrance(
+                              delayMs: 230,
+                              durationMs: 500,
+                              slideY: 32,
+                              child: walletCard,
+                            ),
+                            const SizedBox(height: GranaSpacing.lg),
+                            TocaEntrance(
+                              delayMs: 325,
+                              durationMs: 500,
+                              slideY: 30,
+                              child: categoriesCard,
+                            ),
+                            const SizedBox(height: GranaSpacing.lg),
+                            TocaEntrance(
+                              delayMs: 410,
+                              durationMs: 500,
+                              slideY: 30,
+                              child: recentSection,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           );
         }
 
-        return RefreshIndicator(
-          onRefresh: () => _handleRefresh(context, state),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(GranaSpacing.lg),
-            children: [
-              monthBar,
-              if (localQuickStart != null) ...[
+        return TocaScrollFadeEdge(
+          topHeight: 14,
+          bottomHeight: 24,
+          child: RefreshIndicator(
+            onRefresh: () => _handleRefresh(context, state),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                GranaSpacing.lg,
+                GranaSpacing.md,
+                GranaSpacing.lg,
+                GranaSpacing.xxl,
+              ),
+              children: [
+                TocaEntrance(
+                  delayMs: 20,
+                  durationMs: 440,
+                  slideY: 20,
+                  child: monthBar,
+                ),
+                if (localQuickStart != null) ...[
+                  const SizedBox(height: GranaSpacing.lg),
+                  TocaEntrance(
+                    delayMs: 85,
+                    durationMs: 480,
+                    slideY: 28,
+                    child: localQuickStart,
+                  ),
+                ],
                 const SizedBox(height: GranaSpacing.lg),
-                localQuickStart,
-              ],
-              const SizedBox(height: GranaSpacing.lg),
-              heroCard,
-              if (pacocaInsight != null) ...[
+                TocaEntrance(
+                  delayMs: 100,
+                  durationMs: 540,
+                  slideY: 36,
+                  beginScale: 0.94,
+                  child: heroCard,
+                ),
+                if (bentoHubRow != null) ...[
+                  const SizedBox(height: GranaSpacing.lg),
+                  TocaEntrance(
+                    delayMs: 205,
+                    durationMs: 520,
+                    slideY: 34,
+                    beginScale: 0.945,
+                    child: bentoHubRow,
+                  ),
+                ],
                 const SizedBox(height: GranaSpacing.md),
-                pacocaInsight,
+                TocaEntrance(
+                  delayMs: 300,
+                  durationMs: 500,
+                  slideY: 30,
+                  child: quickActionsCard,
+                ),
+                const SizedBox(height: GranaSpacing.md),
+                TocaEntrance(
+                  delayMs: 45,
+                  durationMs: 420,
+                  slideY: 22,
+                  child: walletCard,
+                ),
+                const SizedBox(height: GranaSpacing.xl),
+                TocaEntrance(
+                  delayMs: 45,
+                  durationMs: 420,
+                  slideY: 22,
+                  child: banksSection,
+                ),
+                const SizedBox(height: GranaSpacing.lg),
+                TocaEntrance(
+                  delayMs: 45,
+                  durationMs: 420,
+                  slideY: 22,
+                  child: categoriesCard,
+                ),
+                const SizedBox(height: GranaSpacing.xl),
+                TocaEntrance(
+                  delayMs: 45,
+                  durationMs: 420,
+                  slideY: 22,
+                  child: recentSection,
+                ),
               ],
-              const SizedBox(height: GranaSpacing.lg),
-              accountsCard,
-              const SizedBox(height: GranaSpacing.xl),
-              banksSection,
-              const SizedBox(height: GranaSpacing.xl),
-              recentSection,
-            ],
+            ),
           ),
         );
       },
@@ -294,306 +495,89 @@ class _MonthSelectorBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (final (i, m) in months.indexed) ...[
             if (i > 0) const SizedBox(width: GranaSpacing.sm),
-            ChoiceChip(
-              key: Key('home_month_${m.year}_${m.month}'),
-              label: Text(formatShortMonth(m)),
-              selected: m.year == selected.year && m.month == selected.month,
-              onSelected: (_) => onSelect(m),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroSummaryCard extends StatelessWidget {
-  const _HeroSummaryCard({
-    required this.summaryData,
-    required this.essentialityShares,
-    required this.hideValues,
-  });
-
-  final Summary summaryData;
-  final List<EssentialityShare> essentialityShares;
-  final bool hideValues;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = GranaTokens.of(context);
-    final textTheme = Theme.of(context).textTheme;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(GranaSpacing.xl),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Saldo do mês',
-              style: textTheme.labelLarge?.copyWith(
-                color: scheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: GranaSpacing.xs),
-            MoneyText(
-              cents: summaryData.leftoverCents,
-              hideValues: hideValues,
-              style: tokens.valorDestaque,
-              colorOverride: summaryData.leftoverCents < 0
-                  ? scheme.error
-                  : scheme.onSurface,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              summaryData.leftoverCents >= 0
-                  ? 'Sobrou este mês'
-                  : 'Saiu mais do que entrou este mês',
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: GranaSpacing.lg),
-            Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(GranaSpacing.md),
+            () {
+              final isSelected =
+                  m.year == selected.year && m.month == selected.month;
+              return Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: Key('home_month_${m.year}_${m.month}'),
+                  onTap: () => onSelect(m),
+                  borderRadius: BorderRadius.circular(GranaRadius.pill),
+                  child: AnimatedContainer(
+                    duration: GranaMotion.duration(context, GranaMotion.fast),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
-                      color: tokens.mata.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(GranaRadius.chip),
+                      color: isSelected
+                          ? null
+                          : (isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.white),
+                      gradient: isSelected
+                          ? LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                tokens.accentPillStart,
+                                tokens.accentPillEnd,
+                              ],
+                            )
+                          : null,
+                      borderRadius: BorderRadius.circular(GranaRadius.pill),
+                      border: Border.all(
+                        color: isSelected
+                            ? Colors.white.withValues(alpha: 0.22)
+                            : (isDark
+                                  ? Colors.white.withValues(alpha: 0.10)
+                                  : Colors.black.withValues(alpha: 0.055)),
+                        width: 0.85,
+                      ),
+                      boxShadow: isSelected
+                          ? [
+                              BoxShadow(
+                                color: tokens.accentGlow.withValues(
+                                  alpha: isDark ? 0.34 : 0.28,
+                                ),
+                                blurRadius: 14,
+                                offset: const Offset(0, 4),
+                              ),
+                            ]
+                          : null,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Receitas',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.mata,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        MoneyText(
-                          cents: summaryData.receivedCents,
-                          hideValues: hideValues,
-                          showPlusSign: summaryData.receivedCents > 0,
-                          colorOverride: tokens.mata,
-                          style: tokens.valorLinha,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: GranaSpacing.md),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(GranaSpacing.md),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainer,
-                      borderRadius: BorderRadius.circular(GranaRadius.chip),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Gastos',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        MoneyText(
-                          cents: -summaryData.spentCents,
-                          hideValues: hideValues,
-                          useUnicodeMinus: true,
-                          style: tokens.valorLinha,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if (essentialityShares.isNotEmpty) ...[
-              const SizedBox(height: GranaSpacing.lg),
-              Text(
-                'Essencialidade dos gastos',
-                style: textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: GranaSpacing.sm),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(GranaRadius.pill),
-                child: SizedBox(
-                  height: 10,
-                  child: Row(
-                    children: [
-                      for (final (i, item) in essentialityShares.indexed) ...[
-                        if (i > 0) const SizedBox(width: 2),
-                        Expanded(
-                          flex: (item.share * 1000).round().clamp(1, 1000),
-                          child: Container(
-                            color: tokens.colorForEssentiality(
-                              item.essentiality,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: GranaSpacing.sm),
-              Wrap(
-                spacing: GranaSpacing.md,
-                runSpacing: GranaSpacing.xs,
-                children: [
-                  for (final item in essentialityShares)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        EssentialityBadge(essentiality: item.essentiality),
-                        const SizedBox(width: 4),
-                        Text(
-                          formatPercent(item.share, decimals: 0),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface,
-                            fontFeatures: GranaTokens.tabularFeatures,
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AccountsSummaryCard extends StatelessWidget {
-  const _AccountsSummaryCard({
-    required this.summaryData,
-    required this.hideValues,
-    required this.cardSubtitle,
-    required this.onOpenCard,
-  });
-
-  final Summary summaryData;
-  final bool hideValues;
-  final String cardSubtitle;
-  final VoidCallback? onOpenCard;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = GranaTokens.of(context);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(GranaSpacing.lg),
-        child: Wrap(
-          spacing: GranaSpacing.xl,
-          runSpacing: GranaSpacing.md,
-          alignment: WrapAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Saldo em contas',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                MoneyText(
-                  cents: summaryData.balanceCents,
-                  hideValues: hideValues,
-                  style: tokens.valorGrande,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Corrente + poupança (fatura separada)',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            InkWell(
-              onTap: onOpenCard,
-              borderRadius: BorderRadius.circular(GranaRadius.chip),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GranaSpacing.sm,
-                  vertical: GranaSpacing.xs,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'Fatura aberta do cartão',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: scheme.primary,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    MoneyText(
-                      cents: summaryData.cardBillCents,
-                      hideValues: hideValues,
-                      style: tokens.valorGrande,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      cardSubtitle,
+                    child: Text(
+                      formatShortMonth(m),
                       style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
+                        fontFamily: isSelected
+                            ? tokens.brandFontFamily
+                            : tokens.uiFontFamily,
+                        fontSize: 13,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                        color: isSelected
+                            ? Colors.white
+                            : scheme.onSurfaceVariant,
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            }(),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -619,6 +603,10 @@ class _LocalDeviceQuickStartCard extends StatelessWidget {
     return Card(
       key: const Key('local_mode_quickstart_card'),
       color: scheme.primaryContainer.withValues(alpha: 0.35),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(GranaSpacing.lg),
         child: Column(
@@ -676,275 +664,6 @@ class _LocalDeviceQuickStartCard extends StatelessWidget {
   }
 }
 
-class _BanksSection extends StatelessWidget {
-  const _BanksSection({
-    required this.data,
-    required this.month,
-    required this.hideValues,
-    required this.onSelectBank,
-    this.onAddLocalAccount,
-  });
-
-  final Dataset data;
-  final DateTime month;
-  final bool hideValues;
-  final ValueChanged<String> onSelectBank;
-  final VoidCallback? onAddLocalAccount;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = GranaTokens.of(context);
-    final textTheme = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Seus bancos',
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            if (onAddLocalAccount != null)
-              TextButton.icon(
-                key: const Key('home_add_local_account_button'),
-                onPressed: onAddLocalAccount,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Adicionar conta'),
-              ),
-          ],
-        ),
-        const SizedBox(height: GranaSpacing.sm),
-        for (final bank in data.banks) ...[
-          () {
-            final bankSummary = summary(data, month, bankId: bank.id);
-            final acctCount = data.accounts
-                .where((a) => a.bankId == bank.id)
-                .length;
-            return Card(
-              child: InkWell(
-                key: Key('bank_card_${bank.id}'),
-                onTap: () => onSelectBank(bank.id),
-                borderRadius: BorderRadius.circular(GranaRadius.card),
-                child: Padding(
-                  padding: const EdgeInsets.all(GranaSpacing.lg),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: Color(bank.colorValue),
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                      const SizedBox(width: GranaSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: GranaSpacing.sm,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  bank.name,
-                                  style: textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        bank.connectionStatus ==
-                                            ConnectionStatus.expiringSoon
-                                        ? tokens.milho.withValues(alpha: 0.25)
-                                        : tokens.mata.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(
-                                      GranaRadius.chip,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    bank.connectionStatus.label,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color:
-                                          bank.connectionStatus ==
-                                              ConnectionStatus.expiringSoon
-                                          ? scheme.onSurface
-                                          : tokens.mata,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '$acctCount conta(s) · ${bank.lastSyncedLabel}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: GranaSpacing.md),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          MoneyText(
-                            cents: bankSummary.balanceCents,
-                            hideValues: hideValues,
-                            style: tokens.valorLinha,
-                          ),
-                          if (bankSummary.cardBillCents > 0) ...[
-                            const SizedBox(height: 2),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Fatura: ',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                MoneyText(
-                                  cents: bankSummary.cardBillCents,
-                                  hideValues: hideValues,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurfaceVariant,
-                                    fontFeatures: GranaTokens.tabularFeatures,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }(),
-          const SizedBox(height: GranaSpacing.sm),
-        ],
-      ],
-    );
-  }
-}
-
-class _MiniSpendingPreviewCard extends StatelessWidget {
-  const _MiniSpendingPreviewCard({
-    required this.ranking,
-    required this.hideValues,
-    required this.onOpenSpending,
-  });
-
-  final List<CategoryShare> ranking;
-  final bool hideValues;
-  final VoidCallback onOpenSpending;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = GranaTokens.of(context);
-    final textTheme = Theme.of(context).textTheme;
-    final top = ranking.take(4).toList(growable: false);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(GranaSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    'Onde foi o dinheiro',
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: onOpenSpending,
-                  child: const Text('Ver gráficos'),
-                ),
-              ],
-            ),
-            if (top.isEmpty)
-              Text(
-                'Sem gastos registrados neste mês.',
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              )
-            else
-              for (final item in top) ...[
-                const SizedBox(height: GranaSpacing.sm),
-                Row(
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: tokens.colorForOptionalCategory(item.category),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: GranaSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        spendingCategoryLabel(item.category),
-                        style: const TextStyle(fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                    if (!hideValues) ...[
-                      MoneyText(
-                        cents: item.cents,
-                        hideValues: false,
-                        style: tokens.valorLinha.copyWith(fontSize: 13),
-                      ),
-                      const SizedBox(width: GranaSpacing.sm),
-                    ],
-                    Text(
-                      formatPercent(item.share, decimals: 0),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: GranaTokens.tabularFeatures,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _RecentTransactionsSection extends StatelessWidget {
   const _RecentTransactionsSection({
     required this.data,
@@ -964,6 +683,7 @@ class _RecentTransactionsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -972,107 +692,84 @@ class _RecentTransactionsSection extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
-              child: Text(
-                'Últimas transações',
-                style: textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'MOVIMENTAÇÕES',
+                    style: granaSectionEyebrowStyle(
+                      scheme,
+                      fontFamily: tokens.uiFontFamily,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Últimas transações',
+                    style: textTheme.titleMedium?.copyWith(
+                      fontFamily: tokens.brandFontFamily,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
             ),
-            TextButton(onPressed: onViewAll, child: const Text('Ver tudo')),
+            TextButton(
+              onPressed: onViewAll,
+              style: TextButton.styleFrom(
+                backgroundColor: scheme.brightness == Brightness.dark
+                    ? Colors.white.withValues(alpha: 0.065)
+                    : Colors.white,
+                foregroundColor: scheme.onSurface,
+                shape: const StadiumBorder(),
+                side: BorderSide(
+                  color: scheme.brightness == Brightness.dark
+                      ? Colors.white.withValues(alpha: 0.10)
+                      : Colors.black.withValues(alpha: 0.055),
+                  width: 0.85,
+                ),
+                minimumSize: const Size(0, 34),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+              ),
+              child: const Text(
+                'Ver tudo',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
         ),
-        const SizedBox(height: GranaSpacing.sm),
+        const SizedBox(height: GranaSpacing.md),
         if (transactions.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(GranaSpacing.xl),
-              child: Center(
-                child: Text(
-                  'Sem movimentações neste mês.',
-                  style: TextStyle(color: scheme.onSurfaceVariant),
-                ),
+          TocaLuxurySurface(
+            padding: const EdgeInsets.all(GranaSpacing.xl),
+            child: Center(
+              child: Text(
+                'Sem movimentações neste mês.',
+                style: TextStyle(color: scheme.onSurfaceVariant),
               ),
             ),
           )
         else
-          Card(
-            child: Column(
-              children: [
-                for (final (i, tx) in transactions.indexed) ...[
-                  if (i > 0) const Divider(height: 1),
-                  TransactionRow(
+          Column(
+            children: [
+              for (final (i, tx) in transactions.indexed) ...[
+                if (i > 0) const SizedBox(height: 10),
+                TocaLuxurySurface(
+                  radius: GranaRadius.card,
+                  child: TransactionRow(
                     tx: tx,
                     account: data.account(tx.accountId),
                     bank: data.bank(data.account(tx.accountId).bankId),
                     hideValues: hideValues,
                     onTap: () => onTapTransaction(tx.id),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
       ],
     );
   }
 }
-
-class _PacocaInsightStrip extends StatelessWidget {
-  const _PacocaInsightStrip({
-    required this.summaryData,
-    required this.hideValues,
-    required this.onTap,
-  });
-
-  final Summary summaryData;
-  final bool hideValues;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = GranaTokens.of(context);
-    final message = hideValues
-        ? 'Seus valores estão ocultos. Toque aqui para conversar com a Paçoca.'
-        : summaryData.leftoverCents >= 0
-        ? 'O mês segue no azul. Bom ritmo — quer revisar algum gasto com a Paçoca?'
-        : 'As saídas passaram das entradas neste mês. Bora ver o que pesou com calma?';
-
-    return Card(
-      key: const Key('home_pacoca_insight_card'),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(GranaRadius.card),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: GranaSpacing.md,
-            vertical: GranaSpacing.md,
-          ),
-          child: Row(
-            children: [
-              const AnimatedPacocaMascot(
-                mood: PacocaMood.portrait,
-                size: 48,
-                semanticLabel: 'Paçoca',
-              ),
-              const SizedBox(width: GranaSpacing.md),
-              Expanded(
-                child: Text(
-                  message,
-                  key: const Key('home_pacoca_insight_text'),
-                  style: tokens.falaPacoca,
-                ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: scheme.onSurfaceVariant,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
