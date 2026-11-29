@@ -17,6 +17,7 @@ import 'package:granapaca/state/preferences_store.dart';
 import 'package:granapaca/theme/grana_theme.dart';
 import 'package:granapaca/theme/pacoca_mascot.dart';
 import 'package:granapaca/widgets/toca_clay_art.dart';
+import 'package:granapaca/widgets/toca_launch_intro.dart';
 
 class _StubTransport extends HttpTransport {
   _StubTransport(this._handler);
@@ -636,6 +637,149 @@ void main() {
         final provider = image.image as AssetImage;
         expect(provider.assetName, 'assets/clay/pacoca_clay.png');
         expect(find.byType(AnimatedPacocaMascot), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'TocaLaunchIntroWrapper never renders an empty orb, runs unhurriedly, and unmounts on settle',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: granaDarkTheme(),
+            home: const TocaLaunchIntroWrapper(
+              enabled: true,
+              child: Scaffold(body: Center(child: Text('Home pronto'))),
+            ),
+          ),
+        );
+
+        // Child is mounted from frame 0 while the intro overlay is active.
+        expect(find.text('Home pronto'), findsOneWidget);
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsOneWidget);
+
+        // Advance past the preload safety cap into the active choreography.
+        await tester.pump(const Duration(milliseconds: 2700));
+        await tester.pump(const Duration(milliseconds: 900));
+
+        // Intro is still playing calmly around mid-flight and renders Paçoca
+        // (either preloaded RawImage or PacocaClayArtwork with vector fallback).
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsOneWidget);
+        expect(find.text('trazendo sua grana pra cá'), findsOneWidget);
+        final hasMascot =
+            find.byType(RawImage).evaluate().isNotEmpty ||
+            find.byType(PacocaClayArtwork).evaluate().isNotEmpty;
+        expect(hasMascot, isTrue);
+
+        // Settles cleanly and unmounts overlay once finished.
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsNothing);
+        expect(find.text('Home pronto'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TocaLaunchIntroWrapper is non-skippable on tap and honors OS disableAnimations',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: granaDarkTheme(),
+            home: const TocaLaunchIntroWrapper(
+              enabled: true,
+              child: Scaffold(body: Center(child: Text('Home pronto'))),
+            ),
+          ),
+        );
+
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsOneWidget);
+        expect(find.text('Toque para pular'), findsNothing);
+        // Tapping during the intro must not dismiss it prematurely.
+        await tester.tap(
+          find.byKey(const Key('toca_launch_intro_overlay')),
+          warnIfMissed: false,
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsNothing);
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: MaterialApp(
+              theme: granaDarkTheme(),
+              home: const TocaLaunchIntroWrapper(
+                enabled: true,
+                child: Scaffold(body: Center(child: Text('Sem animação'))),
+              ),
+            ),
+          ),
+        );
+        expect(find.byKey(const Key('toca_launch_intro_overlay')), findsNothing);
+        expect(find.text('Sem animação'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Dragging Floating Paçoca morphs the dock "+" into "×" with magnetic focus blur and offers Undo',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final store = InMemoryPreferencesStore(
+          themeMode: ThemeMode.dark,
+          floatingPacocaEnabled: true,
+        );
+        await tester.pumpWidget(GranaPaCaApp(preferencesStore: store));
+        await tester.pumpAndSettle();
+
+        final orbFinder = find.byKey(const Key('floating_pacoca_button'));
+        final rotFinder = find.byKey(const Key('dock_center_plus_rotation'));
+        final blurFinder = find.byKey(const Key('pacoca_magnetic_blur_layer'));
+        expect(orbFinder, findsOneWidget);
+        expect(rotFinder, findsOneWidget);
+        expect(blurFinder, findsOneWidget);
+
+        // Idle state: dock center icon is "+" (0.0 turns) and background blur is off
+        expect(tester.widget<AnimatedRotation>(rotFinder).turns, 0.0);
+        expect(tester.widget<ImageFiltered>(blurFinder).enabled, isFalse);
+
+        final startCenter = tester.getCenter(orbFinder);
+        final gesture = await tester.startGesture(startCenter);
+        // Cross pan touch slop -> dock "+" morphs 45° (0.125 turns) into "×" with no caption pill
+        await gesture.moveBy(const Offset(-28, 0));
+        await tester.pump(const Duration(milliseconds: 260));
+        expect(
+          tester.widget<AnimatedRotation>(rotFinder).turns,
+          closeTo(0.125, 0.0001),
+        );
+        expect(find.text('Arraste até o × para desativar'), findsNothing);
+        expect(tester.widget<ImageFiltered>(blurFinder).enabled, isFalse);
+
+        // Drag onto the morphed dock "+" -> "×" orb -> magnetic blur activates cleanly
+        final dismissTarget = tester.getCenter(
+          find.byKey(const Key('floating_pacoca_dismiss_zone')),
+        );
+        expect(
+          dismissTarget,
+          tester.getCenter(find.byKey(const Key('quick_actions_button'))),
+        );
+        await gesture.moveTo(dismissTarget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 180));
+        expect(find.text('Solte para desativar'), findsNothing);
+        expect(tester.widget<ImageFiltered>(blurFinder).enabled, isTrue);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(store.readFloatingPacocaEnabled(), isFalse);
+        expect(find.byKey(const Key('floating_pacoca_button')), findsNothing);
+        expect(find.text('Desfazer'), findsOneWidget);
+        // After drop, dock center icon returns to "+" (0.0 turns) and blur turns off
+        expect(tester.widget<AnimatedRotation>(rotFinder).turns, 0.0);
+        expect(tester.widget<ImageFiltered>(blurFinder).enabled, isFalse);
       },
     );
 

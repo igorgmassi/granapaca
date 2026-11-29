@@ -5,6 +5,93 @@ import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
+import '../theme/grana_widgets.dart';
+import '../theme/pacoca_mascot.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
+import 'onboarding_screen.dart';
+
+/// Opens the Paçoca assistant cleanly for the current viewport:
+/// - Compact/mobile (`< 760px`): pushes [PacocaAssistantPage] full-screen so
+///   the chat gets maximum vertical breathing room above the composer.
+/// - Desktop (`>= 760px`): switches to the dedicated NavigationRail tab (`3`).
+Future<void> openPacocaAssistant(BuildContext context, AppState state) {
+  if (MediaQuery.sizeOf(context).width >= 760) {
+    state.selectTab(3);
+    return Future<void>.value();
+  }
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(builder: (_) => const PacocaAssistantPage()),
+  );
+}
+
+/// Dedicated full-screen Obsidian & Flame page hosting [AssistantScreen] when
+/// launched from the draggable floating Paçoca companion orb or header button.
+class PacocaAssistantPage extends StatelessWidget {
+  const PacocaAssistantPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    return TocaAmbientBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          toolbarHeight: 62,
+          title: Text(
+            'Paçoca',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontFamily: granaBrandFontFamily,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          actions: [
+            TocaCircleActionButton(
+              tooltip: state.hideValues
+                  ? 'Mostrar valores'
+                  : 'Esconder valores',
+              onPressed: state.toggleHideValues,
+              icon: AnimatedSwitcher(
+                duration: GranaMotion.duration(context, GranaMotion.fast),
+                transitionBuilder: (child, anim) =>
+                    ScaleTransition(scale: anim, child: child),
+                child: TocaIcon(
+                  state.hideValues ? TocaIconKind.eyeOff : TocaIconKind.eye,
+                  key: ValueKey<bool>(state.hideValues),
+                  size: 19,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: GranaSpacing.md),
+          ],
+        ),
+        body: Column(
+          children: [
+            if (state.isDemoMode)
+              DemoBanner(
+                onExploreGuide: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const OnboardingScreen(profileOnly: false),
+                  ),
+                ),
+              )
+            else if (state.isServerMode && state.isOffline)
+              OfflineBanner(
+                lastSyncedAt: state.lastSyncedAt,
+                onRetry: state.syncFromServer,
+              ),
+            const Expanded(child: AssistantScreen()),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Paçoca (Assistente) 4th navigation tab: read-only financial chat citing
 /// exact periods & numbers, low-confidence suggestion confirmation cards, and
@@ -20,13 +107,21 @@ class _AssistantScreenState extends State<AssistantScreen> {
   final TextEditingController _inputController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
+  bool _isTyping = false;
+  int _inputLen = 0;
+  bool _justReplied = false;
+  int _pacocaHopSignal = 0;
+
   static const _quickPrompts = [
     (key: 'assistant_quick_leftover', text: 'Quanto sobrou este mês?'),
     (key: 'assistant_quick_top_category', text: 'Qual categoria pesou mais?'),
     (key: 'assistant_quick_biggest', text: 'Quais foram meus maiores gastos?'),
     (key: 'assistant_quick_503020', text: 'Como está meu 50/30/20?'),
     (key: 'assistant_quick_subscriptions', text: 'Quais assinaturas tenho?'),
-    (key: 'assistant_quick_budgets_goals', text: 'Como estão meus orçamentos e metas?'),
+    (
+      key: 'assistant_quick_budgets_goals',
+      text: 'Como estão meus orçamentos e metas?',
+    ),
   ];
 
   @override
@@ -39,9 +134,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Future<void> _send(AppState state, String rawQuestion) async {
     final question = rawQuestion.trim();
     if (question.isEmpty || state.isAssistantLoading) return;
+    setState(() {
+      _isTyping = false;
+      _inputLen = 0;
+      _justReplied = false;
+    });
     _inputController.clear();
     await state.askAssistant(question, month: state.selectedMonth);
     if (!mounted) return;
+    setState(() {
+      _justReplied = true;
+      _pacocaHopSignal++;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       _scrollController.animateTo(
@@ -75,384 +179,864 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final textTheme = Theme.of(context).textTheme;
     final pendingSuggestions = state.pendingAssistantSuggestions;
 
+    final isDark = scheme.brightness == Brightness.dark;
+    final PacocaClayPose activePose = state.isAssistantLoading || _isTyping
+        ? PacocaClayPose.thinking
+        : (_justReplied ? PacocaClayPose.celebrate : PacocaClayPose.chat);
+    final double tiltBias = _isTyping
+        ? ((_inputLen % 8) - 3.5) * 0.015
+        : 0.0;
+    final String statusSubtitle = state.isAssistantLoading
+        ? 'Analisando seus números...'
+        : (_isTyping
+              ? 'Ouvindo atenta...'
+              : (_justReplied
+                    ? '${formatMonthYear(state.selectedMonth)} · respondido'
+                    : '${formatMonthYear(state.selectedMonth)} · somente leitura'));
+
     return Column(
       children: [
-        // Top info bar with active period + AI presets/config action
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(
-            horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.sm,
-          ),
-          color: scheme.surfaceContainer,
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: GranaSpacing.sm,
-            runSpacing: GranaSpacing.xs,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
+        // Floating editorial Paçoca header bar with live reactive mascot stage
+        TocaEntrance(
+          delayMs: 0,
+          durationMs: 420,
+          slideY: 16,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              GranaSpacing.lg,
+              GranaSpacing.md,
+              GranaSpacing.lg,
+              GranaSpacing.xs,
+            ),
+            child: TocaLuxurySurface(
+              radius: 24,
+              cornerGlow: true,
+              glowAlignment: const Alignment(-0.88, -0.5),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
                 children: [
-                  Icon(
-                    Icons.auto_awesome_outlined,
-                    size: 18,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: GranaSpacing.sm),
-                  Text(
-                    'Pergunte à Paçoca · ${formatMonthYear(state.selectedMonth)}',
-                    style: textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
+                  Tooltip(
+                    message: 'Toque na Paçoca!',
+                    child: Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            scheme.primary.withValues(
+                              alpha: isDark ? 0.24 : 0.16,
+                            ),
+                            scheme.primary.withValues(
+                              alpha: isDark ? 0.09 : 0.05,
+                            ),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.26),
+                        ),
+                      ),
+                      child: Center(
+                        child: AnimatedPacocaClayStage(
+                          key: const Key('assistant_pacoca_stage'),
+                          pose: activePose,
+                          size: 42,
+                          hopSignal: _pacocaHopSignal,
+                          tiltBias: tiltBias,
+                        ),
+                      ),
                     ),
                   ),
-                ],
-              ),
-              TextButton.icon(
-                key: const Key('assistant_provider_config_button'),
-                onPressed: () => _showProviderConfigSheet(context, state),
-                icon: const Icon(Icons.tune_rounded, size: 18),
-                label: Text(
-                  state.isServerMode &&
-                          state.aiProviderConfig.provider != AiProviderKind.none
-                      ? state.aiProviderConfig.provider.label
-                      : 'Configurar IA',
-                ),
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-
-        // Chat & suggestions list
-        Expanded(
-          child: ListView(
-            controller: _scrollController,
-            padding: const EdgeInsets.all(GranaSpacing.lg),
-            children: [
-              if (state.isLocalDeviceMode || state.isDemoMode) ...[
-                Card(
-                  key: const Key('assistant_local_free_banner'),
-                  color: tokens.mata.withValues(alpha: 0.12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: GranaSpacing.md,
-                      vertical: GranaSpacing.sm,
-                    ),
-                    child: Row(
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.offline_bolt_outlined,
-                          size: 18,
-                          color: tokens.mata,
+                        Text(
+                          'Pergunte à Paçoca',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelLarge?.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        const SizedBox(width: GranaSpacing.sm),
-                        Expanded(
+                        const SizedBox(height: 1),
+                        AnimatedSwitcher(
+                          duration: GranaMotion.duration(
+                            context,
+                            const Duration(milliseconds: 220),
+                          ),
+                          layoutBuilder: (currentChild, previousChildren) =>
+                              Stack(
+                                alignment: Alignment.centerLeft,
+                                children: [
+                                  ...previousChildren,
+                                  ?currentChild,
+                                ],
+                              ),
                           child: Text(
-                            'Paçoca local ativa · Grátis, sem conta e 100% '
-                            'offline. Responde agora mesmo sem precisar pagar '
-                            'nem conectar nenhuma conta de IA.',
+                            statusSubtitle,
+                            key: ValueKey<String>(statusSubtitle),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface,
+                              fontSize: 11.5,
+                              fontWeight: (_isTyping || state.isAssistantLoading)
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: (_isTyping || state.isAssistantLoading)
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: GranaSpacing.md),
-              ],
-
-              // Quick question chips
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final (i, prompt) in _quickPrompts.indexed) ...[
-                      if (i > 0) const SizedBox(width: GranaSpacing.sm),
-                      ActionChip(
-                        key: Key(prompt.key),
-                        avatar: const Icon(Icons.chat_bubble_outline, size: 16),
-                        label: Text(prompt.text),
-                        onPressed: () => _send(state, prompt.text),
+                  const SizedBox(width: GranaSpacing.xs),
+                  TocaPressScale(
+                    pressedScale: 0.94,
+                    child: TextButton.icon(
+                      key: const Key('assistant_provider_config_button'),
+                      onPressed: () => _showProviderConfigSheet(context, state),
+                      style: TextButton.styleFrom(
+                        backgroundColor: isDark
+                            ? Colors.white.withValues(alpha: 0.075)
+                            : const Color(0xFFF2F2F6),
+                        foregroundColor: scheme.onSurface,
+                        shape: const StadiumBorder(),
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: GranaSpacing.lg),
-
-              // Low-confidence AI categorization suggestions requiring confirmation
-              if (pendingSuggestions.isNotEmpty) ...[
-                Text(
-                  'Sugestões aguardando sua confirmação',
-                  style: textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: Text(
+                        state.isServerMode &&
+                                state.aiProviderConfig.provider !=
+                                    AiProviderKind.none
+                            ? state.aiProviderConfig.provider.label
+                            : 'Configurar IA',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(height: GranaSpacing.sm),
-                for (final sugg in pendingSuggestions) ...[
-                  Card(
-                    key: Key('suggestion_card_${sugg.id}'),
-                    color: scheme.secondaryContainer.withValues(alpha: 0.45),
-                    child: Padding(
-                      padding: const EdgeInsets.all(GranaSpacing.md),
-                      child: Column(
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        // Chat & suggestions list with smooth top & bottom dissolve edges
+        Expanded(
+          child: TocaScrollFadeEdge(
+            topHeight: 28,
+            bottomHeight: 28,
+            child: ListView(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(
+                GranaSpacing.lg,
+                18,
+                GranaSpacing.lg,
+                26,
+              ),
+              children: [
+                if (state.isLocalDeviceMode || state.isDemoMode) ...[
+                  TocaEntrance(
+                    delayMs: 65,
+                    durationMs: 440,
+                    slideY: 18,
+                    child: Container(
+                      key: const Key('assistant_local_free_banner'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.mata.withValues(
+                          alpha: isDark ? 0.14 : 0.10,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: tokens.mata.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  sugg.merchantDisplay,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.milho.withValues(alpha: 0.28),
-                                  borderRadius: BorderRadius.circular(
-                                    GranaRadius.chip,
-                                  ),
-                                ),
-                                child: Text(
-                                  'Confiança ${formatPercent(sugg.confidence, decimals: 0)}',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.sobreMilho,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${sugg.suggestedCategory.label} · '
-                            '${sugg.suggestedEssentiality.label}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.primary,
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: tokens.mata.withValues(alpha: 0.18),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.offline_bolt_outlined,
+                              size: 15,
+                              color: tokens.mata,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            sugg.explanation,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Paçoca local ativa · Grátis, sem conta e 100% '
+                              'offline. Responde agora mesmo sem precisar pagar '
+                              'nem conectar nenhuma conta de IA.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                height: 1.35,
+                                color: scheme.onSurface,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: GranaSpacing.sm),
-                          Wrap(
-                            spacing: GranaSpacing.sm,
-                            runSpacing: GranaSpacing.xs,
-                            children: [
-                              FilledButton.tonalIcon(
-                                key: Key('confirm_suggestion_${sugg.id}'),
-                                onPressed: () {
-                                  final created = state
-                                      .confirmAssistantSuggestion(sugg.id);
-                                  if (created != null && mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Regra criada para '
-                                          '"${sugg.merchantDisplay}".',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(Icons.check_rounded, size: 18),
-                                label: const Text('Confirmar e criar regra'),
-                              ),
-                              TextButton(
-                                key: Key('dismiss_suggestion_${sugg.id}'),
-                                onPressed: () =>
-                                    state.dismissAssistantSuggestion(sugg.id),
-                                child: const Text('Descartar'),
-                              ),
-                            ],
                           ),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: GranaSpacing.sm),
+                  const SizedBox(height: GranaSpacing.md),
                 ],
-                const SizedBox(height: GranaSpacing.md),
-              ],
 
-              // Chat messages
-              for (final msg in state.assistantMessages) ...[
-                Align(
-                  alignment: msg.isUser
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 640),
-                    child: Card(
-                      key: Key('assistant_msg_${msg.id}'),
-                      color: msg.isUser
-                          ? scheme.primaryContainer
-                          : scheme.surfaceContainerLow,
-                      child: Padding(
+                // Low-confidence AI categorization suggestions requiring confirmation
+                if (pendingSuggestions.isNotEmpty) ...[
+                  TocaEntrance(
+                    delayMs: 120,
+                    durationMs: 420,
+                    slideY: 16,
+                    child: Row(
+                      children: [
+                        const PacocaClayArtwork(
+                          size: 24,
+                          pose: PacocaClayPose.thinking,
+                          fallbackMood: PacocaMood.portrait,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Sugestões aguardando sua confirmação',
+                            style: textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: GranaSpacing.sm),
+                  for (final (idx, sugg) in pendingSuggestions.indexed) ...[
+                    TocaEntrance(
+                      delayMs: 165 + idx * 65,
+                      durationMs: 460,
+                      slideY: 22,
+                      child: Container(
+                        key: Key('suggestion_card_${sugg.id}'),
                         padding: const EdgeInsets.all(GranaSpacing.md),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? scheme.surfaceContainerLow
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: tokens.milho.withValues(
+                              alpha: isDark ? 0.34 : 0.42,
+                            ),
+                          ),
+                          boxShadow: isDark
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.03),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (!msg.isUser) ...[
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.auto_awesome_rounded,
-                                    size: 16,
-                                    color: scheme.primary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'Paçoca',
-                                    style: TextStyle(
-                                      fontSize: 12,
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    sugg.merchantDisplay,
+                                    style: const TextStyle(
                                       fontWeight: FontWeight.w700,
-                                      color: scheme.primary,
                                     ),
                                   ),
-                                  if (msg.periodLabel != null) ...[
-                                    const SizedBox(width: GranaSpacing.sm),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainerHighest,
-                                        borderRadius: BorderRadius.circular(
-                                          GranaRadius.chip,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        'Período: ${msg.periodLabel}',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: tokens.milho.withValues(alpha: 0.24),
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.pill,
                                     ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: GranaSpacing.xs),
-                            ],
+                                  ),
+                                  child: Text(
+                                    'Confiança ${formatPercent(sugg.confidence, decimals: 0)}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.sobreMilho,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
                             Text(
-                              maskCurrencyText(msg.text, state.hideValues),
-                              semanticsLabel: maskedSemanticsLabel(
-                                msg.text,
-                                state.hideValues,
-                              ),
+                              '${sugg.suggestedCategory.label} · '
+                              '${sugg.suggestedEssentiality.label}',
                               style: TextStyle(
-                                color: msg.isUser
-                                    ? scheme.onPrimaryContainer
-                                    : scheme.onSurface,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
                               ),
                             ),
-                            if (msg.citedFigures.isNotEmpty) ...[
-                              const SizedBox(height: GranaSpacing.sm),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  for (final fig in msg.citedFigures)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
+                            const SizedBox(height: 4),
+                            Text(
+                              sugg.explanation,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: GranaSpacing.sm),
+                            Wrap(
+                              spacing: GranaSpacing.sm,
+                              runSpacing: GranaSpacing.xs,
+                              children: [
+                                TocaPressScale(
+                                  pressedScale: 0.96,
+                                  child: FilledButton.tonalIcon(
+                                    key: Key('confirm_suggestion_${sugg.id}'),
+                                    onPressed: () {
+                                      final created = state
+                                          .confirmAssistantSuggestion(sugg.id);
+                                      if (created != null && mounted) {
+                                        setState(() {
+                                          _justReplied = true;
+                                          _pacocaHopSignal++;
+                                        });
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Regra criada para '
+                                              '"${sugg.merchantDisplay}".',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.check_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text(
+                                      'Confirmar e criar regra',
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  key: Key('dismiss_suggestion_${sugg.id}'),
+                                  onPressed: () =>
+                                      state.dismissAssistantSuggestion(sugg.id),
+                                  child: const Text('Descartar'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: GranaSpacing.sm),
+                  ],
+                  const SizedBox(height: GranaSpacing.md),
+                ],
+
+                // Chat messages
+                for (final msg in state.assistantMessages) ...[
+                  TocaEntrance(
+                    key: ValueKey<String>('anim_msg_${msg.id}'),
+                    durationMs: 280,
+                    slideY: 10,
+                    beginScale: 0.96,
+                    child: Align(
+                      alignment: msg.isUser
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: Container(
+                          key: Key('assistant_msg_${msg.id}'),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: msg.isUser
+                                ? null
+                                : (isDark
+                                      ? scheme.surfaceContainerLow
+                                      : Colors.white),
+                            gradient: msg.isUser
+                                ? LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      tokens.accentPillStart,
+                                      tokens.accentPillEnd,
+                                    ],
+                                  )
+                                : null,
+                            borderRadius: BorderRadius.only(
+                              topLeft: const Radius.circular(20),
+                              topRight: const Radius.circular(20),
+                              bottomLeft: Radius.circular(msg.isUser ? 20 : 6),
+                              bottomRight: Radius.circular(msg.isUser ? 6 : 20),
+                            ),
+                            border: msg.isUser
+                                ? Border.all(
+                                    color: Colors.white.withValues(alpha: 0.22),
+                                    width: 0.8,
+                                  )
+                                : Border.all(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : Colors.black.withValues(alpha: 0.05),
+                                    width: 0.85,
+                                  ),
+                            boxShadow: msg.isUser
+                                ? [
+                                    BoxShadow(
+                                      color: const Color(0xFFFF5A1F).withValues(
+                                        alpha: isDark ? 0.30 : 0.24,
                                       ),
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainer,
-                                        borderRadius: BorderRadius.circular(
-                                          GranaRadius.chip,
-                                        ),
-                                        border: Border.all(
-                                          color: scheme.outlineVariant,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        maskCurrencyText(fig, state.hideValues),
-                                        semanticsLabel: maskedSemanticsLabel(
-                                          fig,
-                                          state.hideValues,
-                                        ),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: scheme.onSurface,
-                                          fontFeatures:
-                                              GranaTokens.tabularFeatures,
-                                        ),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ]
+                                : (isDark
+                                      ? null
+                                      : [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.04,
+                                            ),
+                                            blurRadius: 18,
+                                            offset: const Offset(0, 6),
+                                          ),
+                                        ]),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (!msg.isUser) ...[
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const PacocaClayArtwork(
+                                      size: 24,
+                                      pose: PacocaClayPose.chat,
+                                      fallbackMood: PacocaMood.portrait,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Paçoca',
+                                      style: TextStyle(
+                                        fontFamily: granaBrandFontFamily,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.primary,
                                       ),
                                     ),
-                                ],
+                                    if (msg.periodLabel != null) ...[
+                                      const SizedBox(width: GranaSpacing.sm),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.075,
+                                                )
+                                              : const Color(0xFFF2F2F6),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Período: ${msg.periodLabel}',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+                              Text(
+                                maskCurrencyText(msg.text, state.hideValues),
+                                semanticsLabel: maskedSemanticsLabel(
+                                  msg.text,
+                                  state.hideValues,
+                                ),
+                                style: TextStyle(
+                                  height: 1.4,
+                                  fontWeight: msg.isUser
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: msg.isUser
+                                      ? Colors.white
+                                      : scheme.onSurface,
+                                ),
                               ),
+                              if (msg.citedFigures.isNotEmpty) ...[
+                                const SizedBox(height: GranaSpacing.sm),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final fig in msg.citedFigures)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.065,
+                                                )
+                                              : const Color(0xFFF2F2F6),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                          border: Border.all(
+                                            color: isDark
+                                                ? Colors.white.withValues(
+                                                    alpha: 0.09,
+                                                  )
+                                                : Colors.black.withValues(
+                                                    alpha: 0.05,
+                                                  ),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          maskCurrencyText(fig, state.hideValues),
+                                          semanticsLabel: maskedSemanticsLabel(
+                                            fig,
+                                            state.hideValues,
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: scheme.onSurface,
+                                            fontFeatures:
+                                                GranaTokens.tabularFeatures,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
                             ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+
+                if (state.isAssistantLoading)
+                  TocaEntrance(
+                    key: const ValueKey<String>('assistant_thinking_bubble'),
+                    durationMs: 220,
+                    slideY: 8,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? scheme.surfaceContainerLow
+                              : Colors.white,
+                          borderRadius: const BorderRadius.only(
+                            topLeft: Radius.circular(20),
+                            topRight: Radius.circular(20),
+                            bottomLeft: Radius.circular(6),
+                            bottomRight: Radius.circular(20),
+                          ),
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(
+                              alpha: isDark ? 0.85 : 0.65,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const PacocaClayArtwork(
+                              size: 26,
+                              pose: PacocaClayPose.thinking,
+                              fallbackMood: PacocaMood.portrait,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Paçoca está conferindo seus números...',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
                           ],
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: GranaSpacing.sm),
               ],
-            ],
+            ),
           ),
         ),
 
-        // Bottom composer
-        const Divider(height: 1),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(GranaSpacing.md),
-            child: Row(
+        // Docked quick suggestions + floating capsule bottom composer
+        TocaEntrance(
+          delayMs: 90,
+          durationMs: 460,
+          slideY: 24,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('assistant_input_field'),
-                    controller: _inputController,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (value) => _send(state, value),
-                    decoration: const InputDecoration(
-                      hintText:
-                          'Ex.: Quanto gastei com alimentação em fevereiro?',
-                      isDense: true,
+                // Quick question pills docked directly above the text input
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    GranaSpacing.lg,
+                    2,
+                    GranaSpacing.lg,
+                    GranaSpacing.sm,
+                  ),
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => const LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      stops: [0.0, 0.91, 1.0],
+                      colors: [Colors.black, Colors.black, Colors.transparent],
+                    ).createShader(bounds),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(right: 26),
+                      child: Row(
+                        children: [
+                          for (final (i, prompt) in _quickPrompts.indexed) ...[
+                            if (i > 0) const SizedBox(width: GranaSpacing.sm),
+                            TocaPressScale(
+                              pressedScale: 0.94,
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  key: Key(prompt.key),
+                                  onTap: () => _send(state, prompt.text),
+                                  borderRadius: BorderRadius.circular(
+                                    GranaRadius.pill,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 7.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.06)
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(
+                                        GranaRadius.pill,
+                                      ),
+                                      border: Border.all(
+                                        color: isDark
+                                            ? Colors.white.withValues(
+                                                alpha: 0.10,
+                                              )
+                                            : Colors.black.withValues(
+                                                alpha: 0.055,
+                                              ),
+                                        width: 0.85,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        TocaIcon(
+                                          TocaIconKind.sparkle,
+                                          size: 13.5,
+                                          color: scheme.primary,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          prompt.text,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.onSurface,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(width: GranaSpacing.sm),
-                Tooltip(
-                  message: 'Enviar pergunta',
-                  child: Semantics(
-                    button: true,
-                    label: 'Enviar pergunta',
-                    child: FilledButton(
-                      key: const Key('assistant_send_button'),
-                      onPressed: state.isAssistantLoading
-                          ? null
-                          : () => _send(state, _inputController.text),
-                      child: const Icon(Icons.send_rounded),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    GranaSpacing.lg,
+                    0,
+                    GranaSpacing.lg,
+                    GranaSpacing.md,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF141418) : Colors.white,
+                      borderRadius: BorderRadius.circular(GranaRadius.pill),
+                      border: Border.all(
+                        color: _isTyping
+                            ? scheme.primary.withValues(alpha: 0.65)
+                            : (isDark
+                                  ? Colors.white.withValues(alpha: 0.11)
+                                  : Colors.black.withValues(alpha: 0.06)),
+                        width: 0.9,
+                      ),
+                      boxShadow: isDark
+                          ? [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.35),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
+                              ),
+                            ]
+                          : [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.055),
+                                blurRadius: 18,
+                                offset: const Offset(0, 5),
+                              ),
+                            ],
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('assistant_input_field'),
+                            controller: _inputController,
+                            textInputAction: TextInputAction.send,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: scheme.onSurface,
+                            ),
+                            onChanged: (value) {
+                              setState(() {
+                                _isTyping = value.trim().isNotEmpty;
+                                _inputLen = value.length;
+                                if (_isTyping) _justReplied = false;
+                              });
+                            },
+                            onSubmitted: (value) => _send(state, value),
+                            decoration: InputDecoration(
+                              hintText: 'Pergunte algo à Paçoca...',
+                              hintStyle: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: 0.76,
+                                ),
+                              ),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 10,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: GranaSpacing.xs),
+                        TocaPressScale(
+                          pressedScale: 0.90,
+                          child: Semantics(
+                            button: true,
+                            label: 'Enviar pergunta',
+                            child: IconButton(
+                              key: const Key('assistant_send_button'),
+                              tooltip: 'Enviar pergunta',
+                              onPressed: state.isAssistantLoading
+                                  ? null
+                                  : () => _send(state, _inputController.text),
+                              constraints: const BoxConstraints(
+                                minWidth: GranaSpacing.alvoDeToque,
+                                minHeight: GranaSpacing.alvoDeToque,
+                              ),
+                              padding: EdgeInsets.zero,
+                              icon: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: state.isAssistantLoading
+                                      ? null
+                                      : LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            tokens.accentPillStart,
+                                            tokens.accentPillEnd,
+                                          ],
+                                        ),
+                                  color: state.isAssistantLoading
+                                      ? scheme.surfaceContainerHighest
+                                      : null,
+                                ),
+                                child: const SizedBox(
+                                  width: 38,
+                                  height: 38,
+                                  child: Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 19,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
