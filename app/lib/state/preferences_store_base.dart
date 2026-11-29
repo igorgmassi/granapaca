@@ -1,5 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+/// Visual style for the centerpiece "+" quick-actions button on the mobile
+/// floating navigation dock.
+enum DockActionStyle {
+  /// Flush pearl-ivory orb nested cleanly inside the Liquid Glass pill.
+  integratedPearl,
+
+  /// Elevated Flame Orange orb protruding slightly above the dock with a
+  /// sculpted cutout ring (classic centerpiece style).
+  elevatedFlame,
+}
+
 /// Persisted non-secret metadata for local App Lock (RF-04).
 ///
 /// Stores ONLY the salted PBKDF2 hash (`salt:hash`), never the plaintext PIN.
@@ -51,6 +62,21 @@ abstract class PreferencesStore {
 
   String? readAppMode();
   Future<void> writeAppMode(String? mode);
+
+  bool readFloatingPacocaEnabled();
+  Future<void> writeFloatingPacocaEnabled(bool value);
+
+  DockActionStyle readDockActionStyle();
+  Future<void> writeDockActionStyle(DockActionStyle style);
+
+  bool readDockCompactIcons();
+  Future<void> writeDockCompactIcons(bool value);
+
+  bool readAmbientGlowEnabled();
+  Future<void> writeAmbientGlowEnabled(bool value);
+
+  bool readReduceAnimations();
+  Future<void> writeReduceAnimations(bool value);
 }
 
 /// In-memory store used on web and for deterministic restart tests.
@@ -62,6 +88,11 @@ class InMemoryPreferencesStore implements PreferencesStore {
     this._appLockConfig,
     this._hasActiveServerProfile = false,
     this._appMode,
+    this._floatingPacocaEnabled = true,
+    this._dockActionStyle = DockActionStyle.integratedPearl,
+    this._dockCompactIcons = false,
+    this._ambientGlowEnabled = true,
+    this._reduceAnimations = false,
   });
 
   bool _hideValues;
@@ -70,6 +101,11 @@ class InMemoryPreferencesStore implements PreferencesStore {
   AppLockConfig? _appLockConfig;
   bool _hasActiveServerProfile;
   String? _appMode;
+  bool _floatingPacocaEnabled;
+  DockActionStyle _dockActionStyle;
+  bool _dockCompactIcons;
+  bool _ambientGlowEnabled;
+  bool _reduceAnimations;
 
   @override
   bool readHideValues() => _hideValues;
@@ -117,5 +153,45 @@ class InMemoryPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeAppMode(String? mode) async {
     _appMode = mode;
+  }
+
+  @override
+  bool readFloatingPacocaEnabled() => _floatingPacocaEnabled;
+
+  @override
+  Future<void> writeFloatingPacocaEnabled(bool value) async {
+    _floatingPacocaEnabled = value;
+  }
+
+  @override
+  DockActionStyle readDockActionStyle() => _dockActionStyle;
+
+  @override
+  Future<void> writeDockActionStyle(DockActionStyle style) async {
+    _dockActionStyle = style;
+  }
+
+  @override
+  bool readDockCompactIcons() => _dockCompactIcons;
+
+  @override
+  Future<void> writeDockCompactIcons(bool value) async {
+    _dockCompactIcons = value;
+  }
+
+  @override
+  bool readAmbientGlowEnabled() => _ambientGlowEnabled;
+
+  @override
+  Future<void> writeAmbientGlowEnabled(bool value) async {
+    _ambientGlowEnabled = value;
+  }
+
+  @override
+  bool readReduceAnimations() => _reduceAnimations;
+
+  @override
+  Future<void> writeReduceAnimations(bool value) async {
+    _reduceAnimations = value;
   }
 }
