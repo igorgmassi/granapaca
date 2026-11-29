@@ -5,6 +5,8 @@ import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
 import 'onboarding_screen.dart';
 import 'transaction_detail_sheet.dart';
 
@@ -57,20 +59,71 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
+
+    Widget buildBankPill({
+      required Key key,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(GranaRadius.pill),
+          child: AnimatedContainer(
+            duration: GranaMotion.duration(context, GranaMotion.fast),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: granaFlamePillDecoration(
+              context,
+              selected: selected,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: selected
+                    ? granaBrandFontFamily
+                    : granaUiFontFamily,
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: selected ? Colors.white : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(selectedBank?.name ?? 'Todos os bancos'),
+        toolbarHeight: 62,
+        title: Text(
+          selectedBank?.name ?? 'Todos os bancos',
+          style: textTheme.titleLarge?.copyWith(
+            fontFamily: granaBrandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         actions: [
-          IconButton(
-            onPressed: state.toggleHideValues,
+          TocaCircleActionButton(
             tooltip: state.hideValues ? 'Mostrar valores' : 'Esconder valores',
-            icon: Icon(
-              state.hideValues
-                  ? Icons.visibility_off_outlined
-                  : Icons.visibility_outlined,
+            onPressed: state.toggleHideValues,
+            icon: AnimatedSwitcher(
+              duration: GranaMotion.duration(context, GranaMotion.fast),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
+              child: TocaIcon(
+                state.hideValues ? TocaIconKind.eyeOff : TocaIconKind.eye,
+                key: ValueKey<bool>(state.hideValues),
+                size: 19,
+                color: scheme.onSurface,
+              ),
             ),
           ),
+          const SizedBox(width: GranaSpacing.md),
         ],
       ),
       body: Column(
@@ -89,58 +142,86 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
               onRetry: state.syncFromServer,
             ),
           Expanded(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: GranaSpacing.maxContentWidth,
-                ),
-                child: ListView(
-                  padding: const EdgeInsets.all(GranaSpacing.lg),
-                  children: [
-                    // Bank switcher chips (RF-17)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          ChoiceChip(
-                            key: const Key('bank_switch_all'),
-                            label: const Text('Todos'),
-                            selected: _selectedBankId == null,
-                            onSelected: (_) =>
-                                setState(() => _selectedBankId = null),
+            child: TocaScrollFadeEdge(
+              topHeight: 14,
+              bottomHeight: 20,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: GranaSpacing.maxContentWidth,
+                  ),
+                  child: ListView(
+                    padding: const EdgeInsets.all(GranaSpacing.lg),
+                    children: [
+                      // Bank switcher pills (RF-17)
+                      TocaEntrance(
+                        delayMs: 0,
+                        durationMs: 260,
+                        slideY: 8,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              buildBankPill(
+                                key: const Key('bank_switch_all'),
+                                label: 'Todos',
+                                selected: _selectedBankId == null,
+                                onTap: () =>
+                                    setState(() => _selectedBankId = null),
+                              ),
+                              for (final b in banks) ...[
+                                const SizedBox(width: GranaSpacing.sm),
+                                buildBankPill(
+                                  key: Key('bank_switch_${b.id}'),
+                                  label: b.name,
+                                  selected: _selectedBankId == b.id,
+                                  onTap: () =>
+                                      setState(() => _selectedBankId = b.id),
+                                ),
+                              ],
+                            ],
                           ),
-                          for (final b in banks) ...[
-                            const SizedBox(width: GranaSpacing.sm),
-                            ChoiceChip(
-                              key: Key('bank_switch_${b.id}'),
-                              label: Text(b.name),
-                              selected: _selectedBankId == b.id,
-                              onSelected: (_) =>
-                                  setState(() => _selectedBankId = b.id),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: GranaSpacing.lg),
+                      const SizedBox(height: GranaSpacing.lg),
 
-                    // Summary card
-                    Card(
+                      // Summary Bento card
+                      TocaEntrance(
+                        delayMs: 55,
+                        durationMs: 320,
+                        child: Card(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(GranaRadius.bento),
+                        side: granaLuxuryBorderSide(scheme),
+                      ),
                       child: Padding(
-                        padding: const EdgeInsets.all(GranaSpacing.lg),
+                        padding: const EdgeInsets.all(GranaSpacing.xl),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    selectedBank == null
-                                        ? 'Resumo consolidado · ${formatShortMonth(state.selectedMonth)}'
-                                        : '${selectedBank.name} · ${formatShortMonth(state.selectedMonth)}',
-                                    style: textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'RESUMO DO MÊS',
+                                        style: granaSectionEyebrowStyle(scheme),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        selectedBank == null
+                                            ? 'Resumo consolidado · ${formatShortMonth(state.selectedMonth)}'
+                                            : '${selectedBank.name} · ${formatShortMonth(state.selectedMonth)}',
+                                        style: textTheme.titleMedium?.copyWith(
+                                          fontFamily: granaBrandFontFamily,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 if (selectedBank != null)
@@ -156,14 +237,14 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                           ? tokens.milho.withValues(alpha: 0.25)
                                           : tokens.mata.withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(
-                                        GranaRadius.chip,
+                                        GranaRadius.pill,
                                       ),
                                     ),
                                     child: Text(
                                       selectedBank.connectionStatus.label,
                                       style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
                                         color:
                                             selectedBank.connectionStatus ==
                                                 ConnectionStatus.expiringSoon
@@ -211,6 +292,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                   cents: -s.spentCents,
                                   hideValues: state.hideValues,
                                   useUnicodeMinus: true,
+                                  colorOverride: s.spentCents > 0
+                                      ? tokens.outflow
+                                      : null,
                                 ),
                               ],
                             ),
@@ -218,33 +302,53 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                         ),
                       ),
                     ),
+                    ),
                     const SizedBox(height: GranaSpacing.xl),
 
                     // Accounts section
                     Text(
+                      'CONTAS',
+                      style: granaSectionEyebrowStyle(scheme),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
                       'Contas',
                       style: textTheme.titleMedium?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: GranaSpacing.sm),
                     for (final a in regularAccounts) ...[
                       Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(GranaRadius.card),
+                          side: granaLuxuryBorderSide(scheme),
+                        ),
                         child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: Color(
-                              data.bank(a.bankId).colorValue,
-                            ).withValues(alpha: 0.14),
+                          leading: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: Color(
+                                data.bank(a.bankId).colorValue,
+                              ).withValues(alpha: 0.14),
+                              shape: BoxShape.circle,
+                            ),
                             child: Icon(
                               a.kind == AccountKind.savings
                                   ? Icons.savings_outlined
                                   : Icons.account_balance_outlined,
+                              size: 20,
                               color: Color(data.bank(a.bankId).colorValue),
                             ),
                           ),
                           title: Text(
                             a.name,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              fontFamily: granaBrandFontFamily,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                           subtitle: Text(
                             '${a.kind.label} · ${data.bank(a.bankId).name}',
@@ -252,7 +356,13 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                           trailing: MoneyText(
                             cents: accountBalanceCents(data, a),
                             hideValues: state.hideValues,
-                            style: tokens.valorLinha,
+                            smallCents: true,
+                            centsScale: 0.74,
+                            centsOpacity: 0.52,
+                            style: tokens.valorLinha.copyWith(
+                              fontFamily: granaBrandFontFamily,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),
@@ -263,8 +373,14 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                     if (cardAccounts.isNotEmpty) ...[
                       const SizedBox(height: GranaSpacing.lg),
                       Text(
+                        'CRÉDITO',
+                        style: granaSectionEyebrowStyle(scheme),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
                         'Cartões e faturas',
                         style: textTheme.titleMedium?.copyWith(
+                          fontFamily: granaBrandFontFamily,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -281,39 +397,66 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                       ],
                     ],
 
-                    // Transactions for this bank / all banks
+                    // Floating transactions for this bank / all banks
                     const SizedBox(height: GranaSpacing.lg),
+                    Text(
+                      'MOVIMENTAÇÕES',
+                      style: granaSectionEyebrowStyle(scheme),
+                    ),
+                    const SizedBox(height: 2),
                     Text(
                       selectedBank == null
                           ? 'Movimentações recentes'
                           : 'Movimentações de ${selectedBank.name}',
                       style: textTheme.titleMedium?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: GranaSpacing.sm),
-                    Card(
-                      child: Column(
-                        children: [
-                          for (final (i, tx) in txResult.items.indexed) ...[
-                            if (i > 0) const Divider(height: 1),
-                            TransactionRow(
-                              tx: tx,
-                              account: data.account(tx.accountId),
-                              bank: data.bank(
-                                data.account(tx.accountId).bankId,
-                              ),
-                              hideValues: state.hideValues,
-                              onTap: () =>
-                                  showTransactionDetailSheet(context, tx.id),
+                    for (final (i, tx) in txResult.items.indexed) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? scheme.surfaceContainerLow
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(GranaRadius.card),
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(
+                              alpha: isDark ? 0.85 : 0.55,
                             ),
-                          ],
-                        ],
+                          ),
+                          boxShadow: isDark
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.03),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(GranaRadius.card),
+                          child: TransactionRow(
+                            tx: tx,
+                            account: data.account(tx.accountId),
+                            bank: data.bank(
+                              data.account(tx.accountId).bankId,
+                            ),
+                            hideValues: state.hideValues,
+                            onTap: () =>
+                                showTransactionDetailSheet(context, tx.id),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
+            ),
             ),
           ),
         ],
@@ -352,6 +495,8 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
           for (final p in bill.purchases) state.effectiveById(p.id),
         ];
         final tokens = GranaTokens.of(sheetContext);
+        final sheetScheme = Theme.of(sheetContext).colorScheme;
+        final isDarkSheet = sheetScheme.brightness == Brightness.dark;
         final textTheme = Theme.of(sheetContext).textTheme;
 
         return FractionallySizedBox(
@@ -367,14 +512,21 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                   GranaSpacing.md,
                 ),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
+                            'DETALHE DA FATURA',
+                            style: granaSectionEyebrowStyle(sheetScheme),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
                             'Fatura ${formatMonthYear(DateTime(bill.year, bill.month))}',
                             style: textTheme.titleLarge?.copyWith(
+                              fontFamily: granaBrandFontFamily,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -383,16 +535,20 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                             '${card.name} ${card.lastFourDigits != null ? '•••• ${card.lastFourDigits}' : ''} · '
                             '${bill.isOpen ? 'Aberta' : 'Fechada'}',
                             style: TextStyle(
-                              color: Theme.of(
-                                sheetContext,
-                              ).colorScheme.onSurfaceVariant,
+                              color: sheetScheme.onSurfaceVariant,
                             ),
                           ),
                           const SizedBox(height: 6),
                           MoneyText(
                             cents: bill.totalCents,
                             hideValues: state.hideValues,
-                            style: tokens.valorGrande,
+                            smallCents: true,
+                            centsScale: 0.68,
+                            centsOpacity: 0.55,
+                            style: tokens.valorGrande.copyWith(
+                              fontFamily: granaBrandFontFamily,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
@@ -400,39 +556,68 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                             'Vencimento: ${formatFullDate(bill.dueDate)}',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Theme.of(
-                                sheetContext,
-                              ).colorScheme.onSurfaceVariant,
+                              color: sheetScheme.onSurfaceVariant,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      onPressed: () => Navigator.of(sheetContext).pop(),
-                      tooltip: 'Fechar',
-                      icon: const Icon(Icons.close),
-                    ),
+                    const TocaCloseCircleButton(),
                   ],
                 ),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, color: sheetScheme.outlineVariant),
               Expanded(
-                child: ListView.separated(
-                  padding: const EdgeInsets.all(GranaSpacing.md),
-                  itemCount: billTxs.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (itemContext, index) {
-                    final tx = billTxs[index];
-                    return TransactionRow(
-                      tx: tx,
-                      account: card,
-                      bank: bank,
-                      hideValues: state.hideValues,
-                      onTap: () =>
-                          showTransactionDetailSheet(sheetContext, tx.id),
-                    );
-                  },
+                child: TocaScrollFadeEdge(
+                  topHeight: 14,
+                  bottomHeight: 18,
+                  color: isDarkSheet
+                      ? sheetScheme.surface
+                      : const Color(0xFFFAF8F5),
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(GranaSpacing.lg),
+                    itemCount: billTxs.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (itemContext, index) {
+                      final tx = billTxs[index];
+                      return TocaEntrance(
+                        delayMs: (index * 30).clamp(0, 180),
+                        durationMs: 260,
+                        slideY: 8,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: isDarkSheet
+                                ? sheetScheme.surfaceContainerLow
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.card,
+                            ),
+                            border: Border.all(
+                              color: sheetScheme.outlineVariant.withValues(
+                                alpha: isDarkSheet ? 0.85 : 0.55,
+                              ),
+                            ),
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.card,
+                            ),
+                            child: TransactionRow(
+                              tx: tx,
+                              account: card,
+                              bank: bank,
+                              hideValues: state.hideValues,
+                              onTap: () => showTransactionDetailSheet(
+                                sheetContext,
+                                tx.id,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ],
@@ -478,8 +663,14 @@ class _SummaryMetric extends StatelessWidget {
           hideValues: hideValues,
           showPlusSign: showPlusSign,
           useUnicodeMinus: useUnicodeMinus,
+          smallCents: true,
+          centsScale: 0.68,
+          centsOpacity: 0.52,
           colorOverride: colorOverride,
-          style: tokens.valorGrande,
+          style: tokens.valorGrande.copyWith(
+            fontFamily: granaBrandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ],
     );
@@ -506,6 +697,10 @@ class _CreditCardSection extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: granaLuxuryBorderSide(scheme),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(GranaSpacing.lg),
         child: Column(
@@ -513,8 +708,20 @@ class _CreditCardSection extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.credit_card_rounded, color: scheme.primary),
-                const SizedBox(width: GranaSpacing.sm),
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.credit_card_rounded,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,6 +729,7 @@ class _CreditCardSection extends StatelessWidget {
                       Text(
                         card.name,
                         style: textTheme.titleSmall?.copyWith(
+                          fontFamily: granaBrandFontFamily,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -529,7 +737,7 @@ class _CreditCardSection extends StatelessWidget {
                         Text(
                           'Final •••• ${card.lastFourDigits}',
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 12.5,
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
@@ -540,7 +748,7 @@ class _CreditCardSection extends StatelessWidget {
                   Text(
                     'Fecha dia ${card.closingDay} · Vence dia ${card.dueDay}',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 11.5,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
@@ -559,7 +767,10 @@ class _CreditCardSection extends StatelessWidget {
                   children: [
                     Text(
                       formatMonthYear(DateTime(bill.year, bill.month)),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     const SizedBox(width: GranaSpacing.sm),
                     Container(
@@ -571,7 +782,7 @@ class _CreditCardSection extends StatelessWidget {
                         color: bill.isOpen
                             ? scheme.primaryContainer
                             : scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(GranaRadius.chip),
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
                       ),
                       child: Text(
                         bill.isOpen ? 'Aberta' : 'Fechada',
@@ -596,10 +807,19 @@ class _CreditCardSection extends StatelessWidget {
                     MoneyText(
                       cents: bill.totalCents,
                       hideValues: hideValues,
-                      style: tokens.valorLinha,
+                      smallCents: true,
+                      centsScale: 0.74,
+                      centsOpacity: 0.52,
+                      style: tokens.valorLinha.copyWith(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right_rounded),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ],
                 ),
                 onTap: () => onTapBill(bill),
