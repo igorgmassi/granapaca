@@ -844,6 +844,35 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byKey(const Key('quick_actions_button')), findsOneWidget);
+      expect(find.byKey(const Key('floating_pacoca_button')), findsOneWidget);
+      expect(find.byKey(const Key('header_pacoca_button')), findsNothing);
+
+      // Drag floating Paçoca orb to the left edge and confirm it snaps safely
+      await tester.drag(
+        find.byKey(const Key('floating_pacoca_button')),
+        const Offset(-280, -140),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(const Key('floating_pacoca_button'))).dx,
+        lessThan(40),
+      );
+
+      // Tap floating Paçoca orb -> opens full-screen Paçoca assistant page
+      await tester.tap(find.byKey(const Key('floating_pacoca_button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Pergunte à Paçoca'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Tap center '+' dock button -> opens Quick Actions sheet
+      await tester.tap(find.byKey(const Key('quick_actions_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Ações rápidas'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Ações rápidas'))).pop();
+      await tester.pumpAndSettle();
+
       for (final tab in ['Extrato', 'Gastos', 'Ajustes', 'Início']) {
         await _tapTab(tester, tab);
         expect(find.textContaining('Modo demonstração'), findsOneWidget);
