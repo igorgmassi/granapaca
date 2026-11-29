@@ -437,9 +437,16 @@ void main() {
         tester,
         find.byKey(const Key('demo_password_peek_toggle')),
       );
+      final centerBefore = tester.getCenter(
+        find.byKey(const Key('onboarding_pacoca_mascot')),
+      );
       await tester.tap(find.byKey(const Key('demo_password_peek_toggle')));
       await tester.pumpAndSettle();
       expect(mascot().mood, PacocaMood.peekingPassword);
+      final centerAfter = tester.getCenter(
+        find.byKey(const Key('onboarding_pacoca_mascot')),
+      );
+      expect(centerAfter, centerBefore);
     });
 
     testWidgets(
@@ -813,6 +820,115 @@ void main() {
           ),
           findsNothing,
         );
+        final homeElement = tester.element(find.text('Saldo do mês'));
+        expect(MediaQuery.disableAnimationsOf(homeElement), isTrue);
+      },
+    );
+
+    testWidgets(
+      'Immersive OnboardingScreen renders all 9 steps cleanly at 390x844 with live rule unlock feedback and zero overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final state = AppState(
+          preferencesStore: InMemoryPreferencesStore(themeMode: ThemeMode.dark),
+        );
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              theme: granaDarkTheme(),
+              home: const OnboardingScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Step 1: Welcome hero with free-standing unified 3D Paçoca + "Vamos lá"
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
+        expect(find.text('Boas-vindas ao GranaPaCá'), findsOneWidget);
+        expect(find.text('Vamos lá'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('onboarding_continue_button')));
+        await tester.pumpAndSettle();
+
+        // Step 2: Server with free-standing Paçoca + speech bubble
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
+        expect(find.text('https://demo.granapaca.local'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('onboarding_continue_button')));
+        await tester.pumpAndSettle();
+
+        // Step 3: Login with cover_eyes Paçoca
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('onboarding_continue_button')));
+        await tester.pumpAndSettle();
+
+        // Step 4: 2FA shield Paçoca + 6 glowing code boxes
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
+        expect(find.text('123 456'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('onboarding_continue_button')));
+        await tester.pumpAndSettle();
+
+        // Step 5: Work & study spending -> spacious full-canvas choices (no
+        // mascot crowding the top!) + live rule unlock pill!
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsNothing);
+        expect(
+          find.text('Quais gastos entram na sua rotina de trabalho ou estudo?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Home office / trabalho no computador'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('2 regra(s) inteligente(s) pronta(s)'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('onboarding_continue_button')));
+        await tester.pumpAndSettle();
+
+        // Step 6: Home routine (spacious choices, no mascot crowding top)
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsNothing);
+        expect(
+          find.text('O que pesa todo mês na rotina da sua casa?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('onboarding_skip_button')));
+        await tester.pumpAndSettle();
+
+        // Step 7: Transport spending -> select ownVehicle, then tap "Não gasto
+        // com transporte" to verify mutual exclusion & flexible rule!
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsNothing);
+        expect(
+          find.text('Como você gasta com transporte no mês?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Combustível / veículo próprio'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('3 regra(s) inteligente(s) pronta(s)'),
+          findsOneWidget,
+        );
+        await _scrollIntoView(tester, find.text('Não gasto com transporte'));
+        await tester.tap(find.text('Não gasto com transporte'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('3 regra(s) inteligente(s) pronta(s)'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('onboarding_continue_button')));
+        await tester.pumpAndSettle();
+
+        // Step 8: Review rules (2 home office + 1 no-transport flexible rideshare)
+        expect(find.text('Revisão das regras'), findsOneWidget);
+        expect(find.text('3 de 3 ativa(s)'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('onboarding_apply_rules')));
+        await tester.pumpAndSettle();
+
+        // Step 9: Connect banks finale with celebrating 3D Paçoca!
+        expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
+        expect(find.text('Banco Aurora'), findsOneWidget);
+        expect(find.text('Banco Siriema'), findsOneWidget);
       },
     );
 
