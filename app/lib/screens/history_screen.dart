@@ -6,6 +6,10 @@ import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
+import '../widgets/toca_option_sheet.dart';
 import 'review_queue_screen.dart';
 import 'transaction_detail_sheet.dart';
 
@@ -262,13 +266,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
     final accountsForBank = data.accounts
         .where((a) => filter.bankId == null || a.bankId == filter.bankId)
         .toList(growable: false);
 
     return Column(
       children: [
-        // Search & filter header
+        // Minimalist floating search & pill filter header
         Padding(
           padding: const EdgeInsets.fromLTRB(
             GranaSpacing.lg,
@@ -279,38 +284,126 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
-                key: const Key('history_search_field'),
-                controller: _searchController,
-                decoration: InputDecoration(
-                  hintText: 'Buscar por descrição original ou corrigida',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: desiredSearch.isNotEmpty
-                      ? IconButton(
-                          key: const Key('history_search_clear'),
-                          tooltip: 'Limpar busca',
-                          icon: const Icon(Icons.close_rounded),
-                          onPressed: () {
-                            state.updateHistoryFilter(
-                              filter.copyWith(clearSearch: true),
-                            );
-                          },
-                        )
-                      : null,
+              TocaEntrance(
+                delayMs: 20,
+                durationMs: 420,
+                slideY: 22,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: isDark ? scheme.surfaceContainerLow : Colors.white,
+                    borderRadius: BorderRadius.circular(GranaRadius.pill),
+                    boxShadow: isDark
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.04),
+                              blurRadius: 16,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                  ),
+                  child: TextField(
+                    key: const Key('history_search_field'),
+                    controller: _searchController,
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 14,
+                      color: scheme.onSurface,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Buscar lançamento ou loja...',
+                      hintStyle: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurfaceVariant.withValues(
+                          alpha: isDark ? 0.68 : 0.78,
+                        ),
+                      ),
+                      filled: true,
+                      fillColor: isDark
+                          ? scheme.surfaceContainerLow
+                          : Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        borderSide: BorderSide(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.095)
+                              : Colors.black.withValues(alpha: 0.06),
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        borderSide: BorderSide(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.095)
+                              : Colors.black.withValues(alpha: 0.06),
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        borderSide: BorderSide(
+                          color: scheme.primary,
+                          width: 1.6,
+                        ),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 13,
+                      ),
+                      prefixIcon: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: TocaIcon(
+                          TocaIconKind.search,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      suffixIcon: desiredSearch.isNotEmpty
+                          ? IconButton(
+                              key: const Key('history_search_clear'),
+                              tooltip: 'Limpar busca',
+                              icon: TocaIcon(
+                                TocaIconKind.close,
+                                size: 16,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              onPressed: () {
+                                state.updateHistoryFilter(
+                                  filter.copyWith(clearSearch: true),
+                                );
+                              },
+                            )
+                          : null,
+                    ),
+                    onChanged: (value) {
+                      state.updateHistoryFilter(
+                        value.trim().isEmpty
+                            ? filter.copyWith(clearSearch: true)
+                            : filter.copyWith(search: value),
+                      );
+                    },
+                  ),
                 ),
-                onChanged: (value) {
-                  state.updateHistoryFilter(
-                    value.trim().isEmpty
-                        ? filter.copyWith(clearSearch: true)
-                        : filter.copyWith(search: value),
-                  );
-                },
               ),
               const SizedBox(height: GranaSpacing.md),
-              SingleChildScrollView(
-                key: const Key('history_filter_row_scroll'),
-                scrollDirection: Axis.horizontal,
-                child: Row(
+              TocaEntrance(
+                delayMs: 95,
+                durationMs: 460,
+                slideY: 26,
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (bounds) => const LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    stops: [0.0, 0.92, 1.0],
+                    colors: [Colors.black, Colors.black, Colors.transparent],
+                  ).createShader(bounds),
+                  child: SingleChildScrollView(
+                    key: const Key('history_filter_row_scroll'),
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(right: 26),
+                    child: Row(
                   children: [
                     _FilterPickerButton(
                       key: const Key('filter_period_button'),
@@ -417,14 +510,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             : Icons.checklist_rtl_rounded,
                         size: 16,
                       ),
-                      label: Text(_bulkMode ? 'Cancelar lote' : 'Lote'),
-                      selected: _bulkMode,
-                      showCheckmark: false,
-                      onSelected: (_) => _toggleBulkMode(),
-                    ),
-                  ],
+                        label: Text(_bulkMode ? 'Cancelar lote' : 'Lote'),
+                        selected: _bulkMode,
+                        showCheckmark: false,
+                        onSelected: (_) => _toggleBulkMode(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
+            ),
               if (filter.hasActiveFilters) ...[
                 const SizedBox(height: GranaSpacing.sm),
                 Wrap(
@@ -533,51 +628,87 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ),
 
-        // Live filtered total bar
-        Container(
-          width: double.infinity,
-          color: scheme.surfaceContainer,
-          padding: const EdgeInsets.symmetric(
-            horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.sm,
-          ),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: GranaSpacing.md,
-            runSpacing: GranaSpacing.xs,
-            children: [
-              Text(
-                '${result.totalCount} '
-                '${result.totalCount == 1 ? 'transação' : 'transações'}',
-                key: const Key('history_count_label'),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
-                ),
+        // Floating minimalist filtered summary card
+        TocaEntrance(
+          delayMs: 170,
+          durationMs: 480,
+          slideY: 30,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              GranaSpacing.lg,
+              0,
+              GranaSpacing.lg,
+              GranaSpacing.sm,
+            ),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: GranaSpacing.lg,
+                vertical: 10,
               ),
-              Wrap(
+              decoration: BoxDecoration(
+                color: isDark ? scheme.surfaceContainerLow : Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.fromBorderSide(granaLuxuryBorderSide(scheme)),
+                boxShadow: isDark
+                    ? null
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.03),
+                          blurRadius: 14,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: GranaSpacing.md,
+                runSpacing: GranaSpacing.xs,
                 children: [
                   Text(
-                    'Total filtrado: ',
+                    '${result.totalCount} '
+                    '${result.totalCount == 1 ? 'transação' : 'transações'}',
+                    key: const Key('history_count_label'),
                     style: TextStyle(
                       fontSize: 13,
+                      fontWeight: FontWeight.w600,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                  MoneyText(
-                    key: const Key('history_filtered_total'),
-                    cents: result.totalCents,
-                    hideValues: state.hideValues,
-                    useUnicodeMinus: true,
-                    style: tokens.valorLinha,
-                  ),
-                ],
-              ),
-            ],
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Total filtrado: ',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    TocaAnimatedMoneyText(
+                      key: const Key('history_filtered_total'),
+                      cents: result.totalCents,
+                      hideValues: state.hideValues,
+                      useUnicodeMinus: true,
+                      smallCents: true,
+                      centsScale: 0.72,
+                      centsOpacity: 0.50,
+                      colorOverride: result.totalCents > 0
+                          ? tokens.mata
+                          : (result.totalCents < 0 ? tokens.outflow : null),
+                      duration: const Duration(milliseconds: 360),
+                      style: tokens.valorLinha.copyWith(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
+        ),
         ),
 
         if (state.pendingOutboxCount > 0)
@@ -672,12 +803,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
 
-        const Divider(height: 1),
-
         // Results list or empty state
         Expanded(
           child: result.items.isEmpty
               ? EmptyStateView(
+                  eyebrow: 'SEM RESULTADOS',
                   icon: Icons.filter_list_off_rounded,
                   title: 'Nenhuma transação encontrada',
                   subtitle:
@@ -686,8 +816,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   actionLabel: 'Limpar filtros',
                   onAction: state.clearHistoryFilters,
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(GranaSpacing.lg),
+              : TocaScrollFadeEdge(
+                  topHeight: 16,
+                  bottomHeight: 22,
+                  child: ListView.separated(
+                    padding: EdgeInsets.fromLTRB(
+                      GranaSpacing.lg,
+                      GranaSpacing.sm,
+                      GranaSpacing.lg,
+                      MediaQuery.sizeOf(context).width < 600
+                          ? GranaSpacing.xxl
+                          : GranaSpacing.lg,
+                    ),
                   itemCount:
                       result.items.length +
                       (result.totalCount > result.items.length ? 1 : 0),
@@ -698,7 +838,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            vertical: GranaSpacing.md,
+                            vertical: GranaSpacing.sm,
                           ),
                           child: OutlinedButton(
                             key: const Key('load_more_history'),
@@ -712,28 +852,64 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     final account = data.account(tx.accountId);
                     final bank = data.bank(account.bankId);
                     final isSelected = _selectedIds.contains(tx.id);
-                    return Card(
-                      color: isSelected
-                          ? scheme.primaryContainer.withValues(alpha: 0.35)
-                          : null,
-                      child: TransactionRow(
-                        tx: tx,
-                        account: account,
-                        bank: bank,
-                        hideValues: state.hideValues,
-                        leading: _bulkMode
-                            ? Checkbox(
-                                key: Key('bulk_select_${tx.id}'),
-                                value: isSelected,
-                                onChanged: (_) => _toggleSelected(tx.id),
+                    final card = DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? scheme.primaryContainer.withValues(alpha: 0.35)
+                            : (isDark
+                                  ? scheme.surfaceContainerLow
+                                  : Colors.white),
+                        borderRadius: BorderRadius.circular(GranaRadius.card),
+                        border: isSelected
+                            ? Border.all(
+                                color: scheme.primary.withValues(alpha: 0.55),
                               )
-                            : null,
-                        onTap: _bulkMode
-                            ? () => _toggleSelected(tx.id)
-                            : () => showTransactionDetailSheet(context, tx.id),
+                            : Border.fromBorderSide(
+                                granaLuxuryBorderSide(scheme),
+                              ),
+                        boxShadow: isDark
+                            ? null
+                            : [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.032),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(GranaRadius.card),
+                        child: TransactionRow(
+                          tx: tx,
+                          account: account,
+                          bank: bank,
+                          hideValues: state.hideValues,
+                          leading: _bulkMode
+                              ? Checkbox(
+                                  key: Key('bulk_select_${tx.id}'),
+                                  value: isSelected,
+                                  onChanged: (_) => _toggleSelected(tx.id),
+                                )
+                              : null,
+                          onTap: _bulkMode
+                              ? () => _toggleSelected(tx.id)
+                              : () => showTransactionDetailSheet(context, tx.id),
+                        ),
                       ),
                     );
+                    if (index < 8) {
+                      return TocaEntrance(
+                        delayMs: 225 + index * 55,
+                        durationMs: 460,
+                        slideY: 28,
+                        beginScale: 0.955,
+                        child: card,
+                      );
+                    }
+                    return card;
                   },
+                ),
                 ),
         ),
 
@@ -787,51 +963,65 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return 'Demais categorias ($total)';
   }
 
+  IconData _iconForAccountKind(AccountKind kind) {
+    switch (kind) {
+      case AccountKind.checking:
+        return Icons.account_balance_wallet_outlined;
+      case AccountKind.savings:
+        return Icons.savings_outlined;
+      case AccountKind.creditCard:
+        return Icons.credit_card_outlined;
+      case AccountKind.cash:
+        return Icons.payments_outlined;
+    }
+  }
+
   Future<void> _pickPeriod(
     BuildContext context,
     AppState state,
     TxFilter filter,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por período',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Período',
+      options: [
+        TocaSheetOption(
+          title: 'Todos os meses',
+          subtitle: 'Mostrar histórico completo sem recorte de data',
+          icon: Icon(
+            Icons.all_inclusive_rounded,
+            size: 20,
+            color: filter.from == null ? scheme.primary : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todos os meses'),
-            trailing: filter.from == null ? const Icon(Icons.check) : null,
-            onTap: () {
-              state.updateHistoryFilter(
-                filter.copyWith(clearFrom: true, clearTo: true),
-              );
-              Navigator.of(sheetContext).pop();
-            },
+          selected: filter.from == null,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearFrom: true, clearTo: true),
           ),
-          for (final m in state.availableMonths)
-            ListTile(
-              title: Text(formatMonthYear(m)),
-              trailing:
-                  filter.from != null &&
-                      filter.from!.year == m.year &&
-                      filter.from!.month == m.month
-                  ? const Icon(Icons.check)
-                  : null,
+        ),
+        for (final m in state.availableMonths)
+          () {
+            final isSelected =
+                filter.from != null &&
+                filter.from!.year == m.year &&
+                filter.from!.month == m.month;
+            return TocaSheetOption(
+              title: formatMonthYear(m),
+              subtitle: 'Lançamentos de ${formatShortMonth(m)}',
+              icon: Icon(
+                Icons.calendar_month_rounded,
+                size: 20,
+                color: isSelected ? scheme.primary : scheme.onSurface,
+              ),
+              selected: isSelected,
               onTap: () {
                 final (from, to) = monthRange(m);
                 state.updateHistoryFilter(filter.copyWith(from: from, to: to));
-                Navigator.of(sheetContext).pop();
               },
-            ),
-        ],
-      ),
+            );
+          }(),
+      ],
     );
   }
 
@@ -841,42 +1031,44 @@ class _HistoryScreenState extends State<HistoryScreen> {
     TxFilter filter,
     Dataset data,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por banco',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Banco ou instituição',
+      options: [
+        TocaSheetOption(
+          title: 'Todos os bancos',
+          subtitle: 'Unir contas e cartões de todas as instituições',
+          icon: Icon(
+            Icons.layers_outlined,
+            size: 20,
+            color: filter.bankId == null ? scheme.primary : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todos os bancos'),
-            trailing: filter.bankId == null ? const Icon(Icons.check) : null,
-            onTap: () {
-              state.updateHistoryFilter(
-                filter.copyWith(clearBankId: true, clearAccountId: true),
-              );
-              Navigator.of(sheetContext).pop();
-            },
+          selected: filter.bankId == null,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearBankId: true, clearAccountId: true),
           ),
-          for (final b in data.banks)
-            ListTile(
-              title: Text(b.name),
-              trailing: filter.bankId == b.id ? const Icon(Icons.check) : null,
-              onTap: () {
-                state.updateHistoryFilter(
-                  filter.copyWith(bankId: b.id, clearAccountId: true),
-                );
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+        ),
+        for (final b in data.banks)
+          () {
+            final isSelected = filter.bankId == b.id;
+            final count = data.accounts.where((a) => a.bankId == b.id).length;
+            return TocaSheetOption(
+              title: b.name,
+              subtitle: count == 1 ? '1 conta vinculada' : '$count contas vinculadas',
+              icon: Icon(
+                Icons.account_balance_outlined,
+                size: 20,
+                color: isSelected ? scheme.primary : scheme.onSurface,
+              ),
+              selected: isSelected,
+              onTap: () => state.updateHistoryFilter(
+                filter.copyWith(bankId: b.id, clearAccountId: true),
+              ),
+            );
+          }(),
+      ],
     );
   }
 
@@ -887,40 +1079,46 @@ class _HistoryScreenState extends State<HistoryScreen> {
     List<Account> accounts,
     Dataset data,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por conta',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Filtrar por conta',
+      options: [
+        TocaSheetOption(
+          title: 'Todas as contas',
+          subtitle: 'Exibir movimentações de todas as contas e cartões',
+          icon: TocaIcon(
+            TocaIconKind.wallet,
+            size: 20,
+            color: filter.accountId == null ? scheme.primary : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todas as contas'),
-            trailing: filter.accountId == null ? const Icon(Icons.check) : null,
-            onTap: () {
-              state.updateHistoryFilter(filter.copyWith(clearAccountId: true));
-              Navigator.of(sheetContext).pop();
-            },
+          selected: filter.accountId == null,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearAccountId: true),
           ),
-          for (final a in accounts)
-            ListTile(
-              title: Text('${a.name} (${data.bank(a.bankId).name})'),
-              trailing: filter.accountId == a.id
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                state.updateHistoryFilter(filter.copyWith(accountId: a.id));
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+        ),
+        for (final a in accounts)
+          () {
+            final isSelected = filter.accountId == a.id;
+            final bankName = data.bank(a.bankId).name;
+            final subtitle = bankName == a.name
+                ? a.kind.label
+                : '$bankName · ${a.kind.label}';
+            return TocaSheetOption(
+              title: a.name,
+              subtitle: subtitle,
+              icon: Icon(
+                _iconForAccountKind(a.kind),
+                size: 20,
+                color: isSelected ? scheme.primary : scheme.onSurface,
+              ),
+              selected: isSelected,
+              onTap: () =>
+                  state.updateHistoryFilter(filter.copyWith(accountId: a.id)),
+            );
+          }(),
+      ],
     );
   }
 
@@ -929,44 +1127,47 @@ class _HistoryScreenState extends State<HistoryScreen> {
     AppState state,
     TxFilter filter,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final allSelected = filter.kind == null && !filter.spendingOnly;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por tipo de movimento',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Tipo de movimento',
+      options: [
+        TocaSheetOption(
+          title: 'Todos os tipos',
+          subtitle: 'Gastos, receitas, transferências e faturas',
+          icon: Icon(
+            Icons.swap_vert_rounded,
+            size: 20,
+            color: allSelected ? scheme.primary : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todos os tipos'),
-            trailing: filter.kind == null && !filter.spendingOnly
-                ? const Icon(Icons.check)
-                : null,
-            onTap: () {
-              state.updateHistoryFilter(
-                filter.copyWith(clearKind: true, spendingOnly: false),
-              );
-              Navigator.of(sheetContext).pop();
-            },
+          selected: allSelected,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearKind: true, spendingOnly: false),
           ),
-          for (final k in TxKind.values)
-            ListTile(
-              title: Text(k.label),
-              trailing: filter.kind == k ? const Icon(Icons.check) : null,
-              onTap: () {
-                state.updateHistoryFilter(
-                  filter.copyWith(kind: k, spendingOnly: false),
-                );
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+        ),
+        for (final k in TxKind.values)
+          () {
+            final isSelected = filter.kind == k;
+            final accent = k == TxKind.income
+                ? tokens.mata
+                : (k == TxKind.refund
+                      ? tokens.rio
+                      : (k == TxKind.expense
+                            ? tokens.outflow
+                            : scheme.onSurface));
+            return TocaSheetOption(
+              title: k.label,
+              icon: Icon(iconForTxKind(k), size: 20, color: accent),
+              selected: isSelected,
+              onTap: () => state.updateHistoryFilter(
+                filter.copyWith(kind: k, spendingOnly: false),
+              ),
+            );
+          }(),
+      ],
     );
   }
 
@@ -975,57 +1176,58 @@ class _HistoryScreenState extends State<HistoryScreen> {
     AppState state,
     TxFilter filter,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final allSelected =
+        filter.category == null &&
+        (filter.categories == null || filter.categories!.isEmpty) &&
+        !filter.uncategorizedOnly;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por categoria',
-              style: TextStyle(fontWeight: FontWeight.w700),
+      eyebrow: 'Filtrar extrato',
+      title: 'Categoria',
+      options: [
+        TocaSheetOption(
+          title: 'Todas as categorias',
+          subtitle: 'Mostrar lançamentos de qualquer categoria',
+          icon: Icon(
+            Icons.grid_view_rounded,
+            size: 20,
+            color: allSelected ? scheme.primary : scheme.onSurface,
+          ),
+          selected: allSelected,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(
+              clearCategory: true,
+              clearCategories: true,
+              uncategorizedOnly: false,
             ),
           ),
-          ListTile(
-            title: const Text('Todas as categorias'),
-            trailing:
-                filter.category == null &&
-                    (filter.categories == null || filter.categories!.isEmpty) &&
-                    !filter.uncategorizedOnly
-                ? const Icon(Icons.check)
-                : null,
-            onTap: () {
-              state.updateHistoryFilter(
+        ),
+        for (final c in SpendingCategory.values)
+          () {
+            final isSelected = !filter.uncategorizedOnly && filter.category == c;
+            final catColor = tokens.colorForCategory(c);
+            return TocaSheetOption(
+              title: c.label,
+              iconBackground: catColor.withValues(alpha: 0.14),
+              icon: CategoryClayIcon(
+                category: c,
+                size: 26,
+                fallbackIconSize: 19,
+                fallbackColor: catColor,
+              ),
+              selected: isSelected,
+              onTap: () => state.updateHistoryFilter(
                 filter.copyWith(
-                  clearCategory: true,
+                  category: c,
                   clearCategories: true,
                   uncategorizedOnly: false,
                 ),
-              );
-              Navigator.of(sheetContext).pop();
-            },
-          ),
-          for (final c in SpendingCategory.values)
-            ListTile(
-              title: Text(c.label),
-              trailing: !filter.uncategorizedOnly && filter.category == c
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                state.updateHistoryFilter(
-                  filter.copyWith(
-                    category: c,
-                    clearCategories: true,
-                    uncategorizedOnly: false,
-                  ),
-                );
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+              ),
+            );
+          }(),
+      ],
     );
   }
 
@@ -1034,44 +1236,54 @@ class _HistoryScreenState extends State<HistoryScreen> {
     AppState state,
     TxFilter filter,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    String subtitleFor(Essentiality e) => switch (e) {
+      Essentiality.essential => 'Contas vitais e compromissos fixos',
+      Essentiality.important => 'Qualidade de vida e manutenção do dia a dia',
+      Essentiality.flexible => 'Lazer, desejos e gastos opcionais',
+    };
+
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por essencialidade',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Essencialidade',
+      options: [
+        TocaSheetOption(
+          title: 'Todas',
+          subtitle: 'Exibir todos os níveis de prioridade',
+          icon: Icon(
+            Icons.tune_rounded,
+            size: 20,
+            color: filter.essentiality == null
+                ? scheme.primary
+                : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todas'),
-            trailing: filter.essentiality == null
-                ? const Icon(Icons.check)
-                : null,
-            onTap: () {
-              state.updateHistoryFilter(
-                filter.copyWith(clearEssentiality: true),
-              );
-              Navigator.of(sheetContext).pop();
-            },
+          selected: filter.essentiality == null,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearEssentiality: true),
           ),
-          for (final e in Essentiality.values)
-            ListTile(
-              title: Text(e.label),
-              trailing: filter.essentiality == e
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                state.updateHistoryFilter(filter.copyWith(essentiality: e));
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+        ),
+        for (final e in Essentiality.values)
+          () {
+            final isSelected = filter.essentiality == e;
+            final color = tokens.colorForEssentiality(e);
+            return TocaSheetOption(
+              title: e.label,
+              subtitle: subtitleFor(e),
+              iconBackground: color.withValues(alpha: 0.16),
+              icon: Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              selected: isSelected,
+              onTap: () => state.updateHistoryFilter(
+                filter.copyWith(essentiality: e),
+              ),
+            );
+          }(),
+      ],
     );
   }
 
@@ -1080,46 +1292,45 @@ class _HistoryScreenState extends State<HistoryScreen> {
     AppState state,
     TxFilter filter,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por meio de pagamento',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Meio de pagamento',
+      options: [
+        TocaSheetOption(
+          title: 'Todos os meios',
+          subtitle: 'Pix, cartões, dinheiro, boleto e transferências',
+          icon: Icon(
+            Icons.payments_outlined,
+            size: 20,
+            color: filter.paymentMethod == null
+                ? scheme.primary
+                : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todos os meios'),
-            trailing: filter.paymentMethod == null
-                ? const Icon(Icons.check)
-                : null,
-            onTap: () {
-              state.updateHistoryFilter(
-                filter.copyWith(clearPaymentMethod: true),
-              );
-              Navigator.of(sheetContext).pop();
-            },
+          selected: filter.paymentMethod == null,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearPaymentMethod: true),
           ),
-          for (final pm in PaymentMethod.values)
-            ListTile(
+        ),
+        for (final pm in PaymentMethod.values)
+          () {
+            final isSelected = filter.paymentMethod == pm;
+            return TocaSheetOption(
               key: Key('pick_pm_${pm.name}'),
-              leading: Icon(iconForPaymentMethod(pm)),
-              title: Text(pm.label),
-              trailing: filter.paymentMethod == pm
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                state.updateHistoryFilter(filter.copyWith(paymentMethod: pm));
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+              title: pm.label,
+              icon: Icon(
+                iconForPaymentMethod(pm),
+                size: 20,
+                color: isSelected ? scheme.primary : scheme.onSurface,
+              ),
+              selected: isSelected,
+              onTap: () => state.updateHistoryFilter(
+                filter.copyWith(paymentMethod: pm),
+              ),
+            );
+          }(),
+      ],
     );
   }
 
@@ -1129,49 +1340,63 @@ class _HistoryScreenState extends State<HistoryScreen> {
     TxFilter filter,
   ) {
     final tags = state.allTags;
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
+
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar por tag',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar extrato',
+      title: 'Filtrar por tag',
+      options: [
+        TocaSheetOption(
+          title: 'Todas as tags',
+          subtitle: 'Exibir lançamentos com ou sem tags',
+          icon: Icon(
+            Icons.sell_outlined,
+            size: 20,
+            color: filter.tag == null ? scheme.primary : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todas as tags'),
-            trailing: filter.tag == null ? const Icon(Icons.check) : null,
-            onTap: () {
-              state.updateHistoryFilter(filter.copyWith(clearTag: true));
-              Navigator.of(sheetContext).pop();
-            },
+          selected: filter.tag == null,
+          onTap: () => state.updateHistoryFilter(
+            filter.copyWith(clearTag: true),
           ),
-          if (tags.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(GranaSpacing.lg),
+        ),
+        for (final tag in tags)
+          () {
+            final isSelected = filter.tag == tag;
+            return TocaSheetOption(
+              key: Key('pick_tag_$tag'),
+              title: '#$tag',
+              icon: Icon(
+                Icons.label_outline_rounded,
+                size: 20,
+                color: isSelected ? scheme.primary : scheme.onSurface,
+              ),
+              selected: isSelected,
+              onTap: () =>
+                  state.updateHistoryFilter(filter.copyWith(tag: tag)),
+            );
+          }(),
+      ],
+      emptyNotice: tags.isEmpty
+          ? Container(
+              padding: const EdgeInsets.all(GranaSpacing.md),
+              decoration: BoxDecoration(
+                color: isDark ? scheme.surfaceContainerLow : Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.fromBorderSide(granaLuxuryBorderSide(scheme)),
+              ),
               child: Text(
                 'Nenhuma tag cadastrada ainda. Adicione tags nos detalhes de '
                 'uma transação ou ao lançar um gasto em dinheiro.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: scheme.onSurfaceVariant,
+                  height: 1.4,
+                ),
               ),
             )
-          else
-            for (final tag in tags)
-              ListTile(
-                key: Key('pick_tag_$tag'),
-                leading: const Icon(Icons.label_outline_rounded),
-                title: Text('#$tag'),
-                trailing: filter.tag == tag ? const Icon(Icons.check) : null,
-                onTap: () {
-                  state.updateHistoryFilter(filter.copyWith(tag: tag));
-                  Navigator.of(sheetContext).pop();
-                },
-              ),
-        ],
-      ),
+          : null,
     );
   }
 }
@@ -1191,19 +1416,44 @@ class _FilterPickerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return FilterChip(
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label),
-          const SizedBox(width: 2),
-          const Icon(Icons.arrow_drop_down_rounded, size: 18),
-        ],
+    final fg = active ? Colors.white : scheme.onSurface;
+    return TocaPressScale(
+      pressedScale: 0.95,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(GranaRadius.pill),
+          child: AnimatedContainer(
+            duration: GranaMotion.duration(context, GranaMotion.fast),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.fromLTRB(13, 7, 9, 7),
+            decoration: granaFlamePillDecoration(context, selected: active),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: active
+                        ? granaBrandFontFamily
+                        : granaUiFontFamily,
+                    fontSize: 12.5,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.arrow_drop_down_rounded,
+                  size: 18,
+                  color: active ? Colors.white : scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
-      selected: active,
-      showCheckmark: false,
-      selectedColor: scheme.primaryContainer,
-      onSelected: (_) => onPressed(),
     );
   }
 }

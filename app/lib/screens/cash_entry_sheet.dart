@@ -8,6 +8,9 @@ import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
 import 'local_account_sheet.dart';
 
 /// Opens the quick manual entry sheet (physical cash in demo/server mode per
@@ -190,6 +193,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
     final activeDate = _selectedDate ?? state.originalDataset.today;
     final isOfflineServer = state.isServerMode && state.isOffline;
     final isLocalMode = state.isLocalDeviceMode;
@@ -198,6 +202,56 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
         ? _selectedAccountId
         : (accounts.isNotEmpty ? accounts.first.id : null);
 
+    Widget buildChoicePill({
+      required Key key,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+      Widget? leading,
+    }) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(GranaRadius.pill),
+          child: AnimatedContainer(
+            duration: GranaMotion.duration(context, GranaMotion.fast),
+            padding: EdgeInsets.fromLTRB(
+              leading != null ? 8 : 14,
+              leading != null ? 6 : 8,
+              14,
+              leading != null ? 6 : 8,
+            ),
+            decoration: granaFlamePillDecoration(
+              context,
+              selected: selected,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (leading != null) ...[
+                  leading,
+                  const SizedBox(width: 7),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: selected
+                        ? granaBrandFontFamily
+                        : granaUiFontFamily,
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? Colors.white : scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: [
         Padding(
@@ -205,32 +259,52 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
             GranaSpacing.lg,
             0,
             GranaSpacing.sm,
-            GranaSpacing.sm,
+            GranaSpacing.md,
           ),
           child: Row(
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 46,
+                height: 46,
                 decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
+                  color: isLocalMode && _kind == TxKind.income
+                      ? tokens.mata.withValues(alpha: 0.16)
+                      : (isDark
+                            ? scheme.surfaceContainerHighest
+                            : const Color(0xFFF2F2F6)),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(
-                  Icons.payments_outlined,
-                  color: scheme.onPrimaryContainer,
+                child: Center(
+                  child: isLocalMode && _kind == TxKind.income
+                      ? TocaIcon(
+                          TocaIconKind.arrowDown,
+                          size: 20,
+                          color: tokens.mata,
+                        )
+                      : CategoryClayIcon(
+                          category: _category,
+                          size: 32,
+                          fallbackIconSize: 20,
+                          fallbackColor: scheme.primary,
+                        ),
                 ),
               ),
-              const SizedBox(width: GranaSpacing.md),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
+                      'NOVO REGISTRO',
+                      style: granaSectionEyebrowStyle(scheme),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
                       isLocalMode
                           ? 'Lançar movimentação'
                           : 'Lançar gasto em dinheiro',
                       style: textTheme.titleMedium?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -246,19 +320,21 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Fechar',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close),
-              ),
+              const TocaCloseCircleButton(),
             ],
           ),
         ),
-        const Divider(height: 1),
+        Divider(height: 1, color: scheme.outlineVariant),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(GranaSpacing.lg),
-            children: [
+          child: TocaScrollFadeEdge(
+            topHeight: 14,
+            bottomHeight: 18,
+            color: isDark ? scheme.surface : const Color(0xFFFAF8F5),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(GranaSpacing.lg),
+              child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               if (isOfflineServer) ...[
                 Card(
                   key: const Key('cash_offline_outbox_notice'),
@@ -295,17 +371,17 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   spacing: GranaSpacing.sm,
                   runSpacing: GranaSpacing.sm,
                   children: [
-                    ChoiceChip(
+                    buildChoicePill(
                       key: const Key('entry_kind_expense'),
-                      label: const Text('Gasto'),
+                      label: 'Gasto',
                       selected: _kind == TxKind.expense,
-                      onSelected: (_) => setState(() => _kind = TxKind.expense),
+                      onTap: () => setState(() => _kind = TxKind.expense),
                     ),
-                    ChoiceChip(
+                    buildChoicePill(
                       key: const Key('entry_kind_income'),
-                      label: const Text('Receita'),
+                      label: 'Receita',
                       selected: _kind == TxKind.income,
-                      onSelected: (_) => setState(() => _kind = TxKind.income),
+                      onTap: () => setState(() => _kind = TxKind.income),
                     ),
                   ],
                 ),
@@ -331,8 +407,8 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 decoration: InputDecoration(
                   labelText: 'Descrição',
                   hintText: isLocalMode
-                      ? 'Ex.: Supermercado, Pix do aluguel ou salário'
-                      : 'Ex.: Feira livre ou café na padaria',
+                      ? 'Ex.: Mercado, Pix ou salário'
+                      : 'Ex.: Feira ou café na padaria',
                 ),
               ),
               if (isLocalMode) ...[
@@ -388,7 +464,8 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 Text(
                   'Meio de pagamento',
                   style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontFamily: granaBrandFontFamily,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
@@ -397,44 +474,70 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   runSpacing: GranaSpacing.sm,
                   children: [
                     for (final pm in _localPaymentMethods)
-                      ChoiceChip(
+                      buildChoicePill(
                         key: Key('entry_pm_${pm.name}'),
-                        label: Text(pm.label),
+                        label: pm.label,
                         selected: _paymentMethod == pm,
-                        onSelected: (_) => setState(() => _paymentMethod = pm),
+                        onTap: () => setState(() => _paymentMethod = pm),
                       ),
                   ],
                 ),
               ],
               const SizedBox(height: GranaSpacing.md),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.calendar_today_outlined),
-                title: Text(
-                  isLocalMode ? 'Data do lançamento' : 'Data do gasto',
+              Material(
+                color: isDark ? scheme.surfaceContainerLow : Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(color: scheme.outlineVariant),
                 ),
-                subtitle: Text(formatFullDate(activeDate)),
-                trailing: TextButton(
-                  onPressed: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: activeDate,
-                      firstDate: DateTime(2020, 1, 1),
-                      lastDate: DateTime(2030, 12, 31),
-                    );
-                    if (picked != null && mounted) {
-                      setState(() => _selectedDate = picked);
-                    }
-                  },
-                  child: const Text('Alterar'),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? scheme.surfaceContainerHighest
+                          : const Color(0xFFF2F2F6),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.calendar_today_outlined,
+                      size: 18,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  title: Text(
+                    isLocalMode ? 'Data do lançamento' : 'Data do gasto',
+                    style: TextStyle(
+                      fontFamily: granaBrandFontFamily,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(formatFullDate(activeDate)),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: activeDate,
+                        firstDate: DateTime(2020, 1, 1),
+                        lastDate: DateTime(2030, 12, 31),
+                      );
+                      if (picked != null && mounted) {
+                        setState(() => _selectedDate = picked);
+                      }
+                    },
+                    child: const Text('Alterar'),
+                  ),
                 ),
               ),
               if (!isLocalMode || _kind == TxKind.expense) ...[
-                const SizedBox(height: GranaSpacing.md),
+                const SizedBox(height: GranaSpacing.lg),
                 Text(
                   'Categoria',
                   style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontFamily: granaBrandFontFamily,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
@@ -443,11 +546,19 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   runSpacing: GranaSpacing.sm,
                   children: [
                     for (final c in SpendingCategory.values)
-                      ChoiceChip(
+                      buildChoicePill(
                         key: Key('cash_cat_${c.name}'),
-                        label: Text(c.label),
+                        label: c.label,
                         selected: _category == c,
-                        onSelected: (_) => setState(() => _category = c),
+                        leading: CategoryClayIcon(
+                          category: c,
+                          size: 22,
+                          fallbackIconSize: 16,
+                          fallbackColor: _category == c
+                              ? Colors.white
+                              : tokens.colorForCategory(c),
+                        ),
+                        onTap: () => setState(() => _category = c),
                       ),
                   ],
                 ),
@@ -455,7 +566,8 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 Text(
                   'Essencialidade',
                   style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontFamily: granaBrandFontFamily,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
@@ -464,11 +576,11 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   runSpacing: GranaSpacing.sm,
                   children: [
                     for (final e in Essentiality.values)
-                      ChoiceChip(
+                      buildChoicePill(
                         key: Key('cash_ess_${e.name}'),
-                        label: Text(e.label),
+                        label: e.label,
                         selected: _essentiality == e,
-                        onSelected: (_) => setState(() => _essentiality = e),
+                        onTap: () => setState(() => _essentiality = e),
                       ),
                   ],
                 ),
@@ -506,6 +618,8 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 ),
               ),
             ],
+            ),
+          ),
           ),
         ),
       ],
