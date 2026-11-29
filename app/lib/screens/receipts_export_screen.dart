@@ -369,8 +369,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                               maxLines: 5,
                               decoration: const InputDecoration(
                                 labelText: 'XML da NFC-e ou URL do QR Code',
-                                hintText:
-                                    'https://app.sefaz.es.gov.br/ConsultaNFCe/?p=...',
+                                hintText: 'Cole o XML ou link do QR Code',
                               ),
                             ),
                             const SizedBox(height: GranaSpacing.md),
@@ -745,7 +744,7 @@ class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
                 maxLines: 7,
                 decoration: const InputDecoration(
                   labelText: 'Conteúdo do Backup JSON',
-                  hintText: '{"version": 1, "app": "GranaPaCa", ...}',
+                  hintText: 'Cole o JSON do backup aqui...',
                 ),
               ),
               if (_error != null) ...[

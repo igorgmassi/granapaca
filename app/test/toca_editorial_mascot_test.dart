@@ -8,6 +8,7 @@ import 'package:granapaca/api/http_transport.dart';
 import 'package:granapaca/finance/model.dart';
 import 'package:granapaca/finance/taxonomy.dart';
 import 'package:granapaca/main.dart';
+import 'package:granapaca/screens/alerts_screen.dart';
 import 'package:granapaca/screens/app_lock_screen.dart';
 import 'package:granapaca/screens/onboarding_screen.dart';
 import 'package:granapaca/screens/server_auth_screen.dart';
@@ -933,6 +934,43 @@ void main() {
     );
 
     testWidgets(
+      'AnimatedPacocaMascot renders bundled 3D Clay poses for every PacocaMood',
+      (tester) async {
+        final expectedAssets = <PacocaMood, String>{
+          PacocaMood.welcome: 'assets/clay/pacoca_clay.png',
+          PacocaMood.trackingInput: 'assets/clay/pacoca_thinking.png',
+          PacocaMood.coveringEyes: 'assets/clay/pacoca_cover_eyes.png',
+          PacocaMood.peekingPassword: 'assets/clay/pacoca_peek.png',
+          PacocaMood.securityShield: 'assets/clay/pacoca_shield.png',
+          PacocaMood.calmError: 'assets/clay/pacoca_thinking.png',
+          PacocaMood.celebrating: 'assets/clay/pacoca_celebrate.png',
+          PacocaMood.portrait: 'assets/clay/pacoca_clay.png',
+        };
+
+        for (final entry in expectedAssets.entries) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: granaDarkTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: AnimatedPacocaMascot(
+                    mood: entry.key,
+                    size: 96,
+                    securityProgress: 0.75,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final image = tester.widget<Image>(find.byType(Image));
+          final provider = image.image as AssetImage;
+          expect(provider.assetName, entry.value);
+        }
+      },
+    );
+
+    testWidgets(
       'Dragging Floating Paçoca morphs the dock "+" into "×" with magnetic focus blur and offers Undo',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
@@ -997,43 +1035,6 @@ void main() {
     );
 
     testWidgets(
-      'AnimatedPacocaMascot renders bundled 3D Clay poses for every PacocaMood',
-      (tester) async {
-        final expectedAssets = <PacocaMood, String>{
-          PacocaMood.welcome: 'assets/clay/pacoca_clay.png',
-          PacocaMood.trackingInput: 'assets/clay/pacoca_thinking.png',
-          PacocaMood.coveringEyes: 'assets/clay/pacoca_cover_eyes.png',
-          PacocaMood.peekingPassword: 'assets/clay/pacoca_peek.png',
-          PacocaMood.securityShield: 'assets/clay/pacoca_shield.png',
-          PacocaMood.calmError: 'assets/clay/pacoca_thinking.png',
-          PacocaMood.celebrating: 'assets/clay/pacoca_celebrate.png',
-          PacocaMood.portrait: 'assets/clay/pacoca_clay.png',
-        };
-
-        for (final entry in expectedAssets.entries) {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: granaDarkTheme(),
-              home: Scaffold(
-                body: Center(
-                  child: AnimatedPacocaMascot(
-                    mood: entry.key,
-                    size: 96,
-                    securityProgress: 0.75,
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final image = tester.widget<Image>(find.byType(Image));
-          final provider = image.image as AssetImage;
-          expect(provider.assetName, entry.value);
-        }
-      },
-    );
-
-    testWidgets(
       'Outflow transactions render in semantic red matching green inflows',
       (tester) async {
         expect(GranaTokens.dark.outflow, const Color(0xFFF87171));
@@ -1062,6 +1063,48 @@ void main() {
           ),
           GranaTokens.light.outflow,
         );
+      },
+    );
+
+    testWidgets(
+      'AlertsScreen filters unread/read alerts, marks all read, and shows cozy empty state',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final state = AppState(
+          preferencesStore: InMemoryPreferencesStore(themeMode: ThemeMode.dark),
+        );
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              theme: granaDarkTheme(),
+              home: const AlertsScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Alertas e notificações'), findsOneWidget);
+        expect(find.text('2 aviso(s) aguardando você'), findsOneWidget);
+
+        // Tap "Ler tudo" -> clears all unread alerts cleanly!
+        await tester.tap(find.byKey(const Key('alerts_mark_all_read')));
+        await tester.pumpAndSettle();
+        expect(find.text('Tudo em dia por aqui'), findsOneWidget);
+
+        // Filter to "Não lidos" -> cozy empty state + custom rules below
+        await tester.tap(find.byKey(const Key('alerts_filter_unread')));
+        await tester.pumpAndSettle();
+        expect(find.text('Nenhum aviso não lido'), findsOneWidget);
+        await _scrollIntoView(
+          tester,
+          find.text('ALERTAS PERSONALIZADOS ATIVOS'),
+        );
+        expect(find.text('ALERTAS PERSONALIZADOS ATIVOS'), findsOneWidget);
       },
     );
 
