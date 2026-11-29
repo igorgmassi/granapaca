@@ -26,6 +26,11 @@ class WebPreferencesStore implements PreferencesStore {
   bool _hasActiveServerProfile = false;
   String? _appMode;
   bool _loadFailed = false;
+  bool _floatingPacocaEnabled = true;
+  DockActionStyle _dockActionStyle = DockActionStyle.integratedPearl;
+  bool _dockCompactIcons = false;
+  bool _ambientGlowEnabled = true;
+  bool _reduceAnimations = false;
 
   @override
   bool get hasLoadError => _loadFailed;
@@ -66,6 +71,25 @@ class WebPreferencesStore implements PreferencesStore {
       if (mode is String && mode.trim().isNotEmpty) {
         _appMode = mode.trim();
       }
+      final floatingPacoca = decoded['floatingPacocaEnabled'];
+      if (floatingPacoca is bool) {
+        _floatingPacocaEnabled = floatingPacoca;
+      }
+      final dockStyle = decoded['dockActionStyle'];
+      if (dockStyle is String) {
+        for (final s in DockActionStyle.values) {
+          if (s.name == dockStyle) {
+            _dockActionStyle = s;
+            break;
+          }
+        }
+      }
+      final dockCompact = decoded['dockCompactIcons'];
+      if (dockCompact is bool) _dockCompactIcons = dockCompact;
+      final ambientGlow = decoded['ambientGlowEnabled'];
+      if (ambientGlow is bool) _ambientGlowEnabled = ambientGlow;
+      final reduceAnim = decoded['reduceAnimations'];
+      if (reduceAnim is bool) _reduceAnimations = reduceAnim;
     } catch (_) {
       _loadFailed = true;
     }
@@ -82,6 +106,11 @@ class WebPreferencesStore implements PreferencesStore {
           'appLockConfig': _appLockConfig?.toJson(),
           'hasActiveServerProfile': _hasActiveServerProfile,
           'appMode': _appMode,
+          'floatingPacocaEnabled': _floatingPacocaEnabled,
+          'dockActionStyle': _dockActionStyle.name,
+          'dockCompactIcons': _dockCompactIcons,
+          'ambientGlowEnabled': _ambientGlowEnabled,
+          'reduceAnimations': _reduceAnimations,
         }),
       );
     } catch (_) {
@@ -140,6 +169,51 @@ class WebPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeAppMode(String? mode) async {
     _appMode = (mode == null || mode.trim().isEmpty) ? null : mode.trim();
+    _save();
+  }
+
+  @override
+  bool readFloatingPacocaEnabled() => _floatingPacocaEnabled;
+
+  @override
+  Future<void> writeFloatingPacocaEnabled(bool value) async {
+    _floatingPacocaEnabled = value;
+    _save();
+  }
+
+  @override
+  DockActionStyle readDockActionStyle() => _dockActionStyle;
+
+  @override
+  Future<void> writeDockActionStyle(DockActionStyle style) async {
+    _dockActionStyle = style;
+    _save();
+  }
+
+  @override
+  bool readDockCompactIcons() => _dockCompactIcons;
+
+  @override
+  Future<void> writeDockCompactIcons(bool value) async {
+    _dockCompactIcons = value;
+    _save();
+  }
+
+  @override
+  bool readAmbientGlowEnabled() => _ambientGlowEnabled;
+
+  @override
+  Future<void> writeAmbientGlowEnabled(bool value) async {
+    _ambientGlowEnabled = value;
+    _save();
+  }
+
+  @override
+  bool readReduceAnimations() => _reduceAnimations;
+
+  @override
+  Future<void> writeReduceAnimations(bool value) async {
+    _reduceAnimations = value;
     _save();
   }
 }

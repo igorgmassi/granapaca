@@ -15,6 +15,8 @@ import '../theme/grana_theme.dart';
 import 'demo_profiles.dart';
 import 'preferences_store.dart';
 
+export 'preferences_store.dart' show DockActionStyle;
+
 enum AlertTarget { connections, bankAurora, spending, settings }
 
 enum AppMode { demo, localDevice, server }
@@ -120,6 +122,11 @@ class AppState extends ChangeNotifier {
        _lastSyncedAt = initialLastSyncedAt {
     _hideValues = _preferences.readHideValues();
     _themeMode = _preferences.readThemeMode();
+    _floatingPacocaEnabled = _preferences.readFloatingPacocaEnabled();
+    _dockActionStyle = _preferences.readDockActionStyle();
+    _dockCompactIcons = _preferences.readDockCompactIcons();
+    _ambientGlowEnabled = _preferences.readAmbientGlowEnabled();
+    _reduceAnimations = _preferences.readReduceAnimations();
     _serverUrl = initialServerUrl ?? _preferences.readServerUrl();
     final savedMode = _preferences.readAppMode();
     _mode =
@@ -268,6 +275,11 @@ class AppState extends ChangeNotifier {
 
   late bool _hideValues;
   late ThemeMode _themeMode;
+  late bool _floatingPacocaEnabled;
+  late DockActionStyle _dockActionStyle;
+  late bool _dockCompactIcons;
+  late bool _ambientGlowEnabled;
+  late bool _reduceAnimations;
   int _selectedTab = 0;
   late DateTime _selectedMonth;
   late TxFilter _historyFilter;
@@ -412,6 +424,11 @@ class AppState extends ChangeNotifier {
 
   bool get hideValues => _hideValues;
   ThemeMode get themeMode => _themeMode;
+  bool get floatingPacocaEnabled => _floatingPacocaEnabled;
+  DockActionStyle get dockActionStyle => _dockActionStyle;
+  bool get dockCompactIcons => _dockCompactIcons;
+  bool get ambientGlowEnabled => _ambientGlowEnabled;
+  bool get reduceAnimations => _reduceAnimations;
   int get selectedTab => _selectedTab;
   DateTime get selectedMonth => _selectedMonth;
   TxFilter get historyFilter => _historyFilter;
@@ -2388,6 +2405,41 @@ class AppState extends ChangeNotifier {
     await _preferences.writeThemeMode(mode);
   }
 
+  Future<void> setFloatingPacocaEnabled(bool value) async {
+    if (_floatingPacocaEnabled == value) return;
+    _floatingPacocaEnabled = value;
+    notifyListeners();
+    await _preferences.writeFloatingPacocaEnabled(value);
+  }
+
+  Future<void> setDockActionStyle(DockActionStyle style) async {
+    if (_dockActionStyle == style) return;
+    _dockActionStyle = style;
+    notifyListeners();
+    await _preferences.writeDockActionStyle(style);
+  }
+
+  Future<void> setDockCompactIcons(bool value) async {
+    if (_dockCompactIcons == value) return;
+    _dockCompactIcons = value;
+    notifyListeners();
+    await _preferences.writeDockCompactIcons(value);
+  }
+
+  Future<void> setAmbientGlowEnabled(bool value) async {
+    if (_ambientGlowEnabled == value) return;
+    _ambientGlowEnabled = value;
+    notifyListeners();
+    await _preferences.writeAmbientGlowEnabled(value);
+  }
+
+  Future<void> setReduceAnimations(bool value) async {
+    if (_reduceAnimations == value) return;
+    _reduceAnimations = value;
+    notifyListeners();
+    await _preferences.writeReduceAnimations(value);
+  }
+
   void selectTab(int index) {
     if (_selectedTab == index) return;
     _selectedTab = index;
@@ -4238,6 +4290,36 @@ class AppState extends ChangeNotifier {
                 i == currentIdx ? previous : _alerts[i],
             ];
           }
+          rethrow;
+        }
+      });
+    }
+  }
+
+  void markAllAlertsRead() {
+    final unread = _alerts.where((a) => !a.isRead).toList();
+    if (unread.isEmpty) return;
+    final previous = List<AppAlert>.from(_alerts);
+    _alerts = [
+      for (final alert in _alerts)
+        alert.isRead ? alert : alert.copyWith(isRead: true),
+    ];
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    final serverUnreadIds = [
+      for (final alert in unread)
+        if (!_isLocalSyntheticId(alert.id)) alert.id,
+    ];
+    if (_shouldPersistToServer && serverUnreadIds.isNotEmpty) {
+      _enqueueServerMutation(() async {
+        try {
+          for (final id in serverUnreadIds) {
+            await _apiClient.markAlertRead(id);
+          }
+          await _persistEncryptedCache();
+        } on ApiException {
+          _alerts = previous;
           rethrow;
         }
       });

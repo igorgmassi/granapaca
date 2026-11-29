@@ -4,11 +4,15 @@ import '../demo/demo_data.dart';
 import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
+import '../widgets/toca_clay_art.dart';
 import 'grana_theme.dart';
+import 'pacoca_mascot.dart';
 
 /// Displays a monetary value in pt-BR with tabular figures.
 /// When [hideValues] is true, renders `R$ •••` visually and announces
 /// `valor oculto` to screen readers (RF-05).
+/// When [smallCents] is true, renders the decimal part (e.g. `,82`) at a
+/// smaller editorial scale while preserving a single plain-text value.
 class MoneyText extends StatelessWidget {
   const MoneyText({
     super.key,
@@ -20,6 +24,9 @@ class MoneyText extends StatelessWidget {
     this.colorOverride,
     this.textAlign,
     this.maxLines = 1,
+    this.smallCents = false,
+    this.centsScale = 0.62,
+    this.centsOpacity = 0.78,
   });
 
   final int cents;
@@ -30,6 +37,9 @@ class MoneyText extends StatelessWidget {
   final Color? colorOverride;
   final TextAlign? textAlign;
   final int maxLines;
+  final bool smallCents;
+  final double centsScale;
+  final double centsOpacity;
 
   String _format() {
     if (cents > 0 && showPlusSign) {
@@ -44,8 +54,9 @@ class MoneyText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final baseStyle = style ?? GranaTokens.of(context).valorLinha;
+    final resolvedColor = colorOverride ?? baseStyle.color;
     final resolvedStyle = baseStyle.copyWith(
-      color: colorOverride ?? baseStyle.color,
+      color: resolvedColor,
       fontFeatures: GranaTokens.tabularFeatures,
     );
 
@@ -64,8 +75,35 @@ class MoneyText extends StatelessWidget {
       );
     }
 
+    final formatted = _format();
+    if (smallCents) {
+      final commaIndex = formatted.lastIndexOf(',');
+      if (commaIndex > 0) {
+        final mainPart = formatted.substring(0, commaIndex);
+        final centsPart = formatted.substring(commaIndex);
+        final baseSize = resolvedStyle.fontSize ?? 24;
+        final centsStyle = resolvedStyle.copyWith(
+          fontSize: (baseSize * centsScale).clamp(11.0, baseSize),
+          fontWeight: FontWeight.w600,
+          color: resolvedColor?.withValues(alpha: centsOpacity),
+        );
+        return Text.rich(
+          TextSpan(
+            style: resolvedStyle,
+            children: [
+              TextSpan(text: mainPart),
+              TextSpan(text: centsPart, style: centsStyle),
+            ],
+          ),
+          textAlign: textAlign,
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+        );
+      }
+    }
+
     return Text(
-      _format(),
+      formatted,
       style: resolvedStyle,
       textAlign: textAlign,
       maxLines: maxLines,
@@ -98,26 +136,32 @@ class EssentialityBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
-    final color = tokens.colorForEssentiality(essentiality);
+    final baseColor = tokens.colorForEssentiality(essentiality);
+    // Lift darker caramel tones slightly in dark mode for crisp legibility.
+    final fgColor =
+        scheme.brightness == Brightness.dark &&
+            essentiality == Essentiality.flexible
+        ? Color.lerp(baseColor, scheme.onSurface, 0.34) ?? baseColor
+        : baseColor;
     final text = compact ? _dots : '$_dots ${essentiality.label}';
 
     return Semantics(
       label: essentiality.label,
       excludeSemantics: compact,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(GranaRadius.chip),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
+          color: baseColor.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(GranaRadius.pill),
         ),
         child: Text(
           text,
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: color,
+            color: fgColor,
           ),
         ),
       ),
@@ -143,8 +187,8 @@ class TxKindBadge extends StatelessWidget {
         bg = tokens.mata.withValues(alpha: 0.14);
         fg = tokens.mata;
       case TxKind.expense:
-        bg = scheme.surfaceContainerHighest;
-        fg = scheme.onSurfaceVariant;
+        bg = tokens.outflow.withValues(alpha: 0.14);
+        fg = tokens.outflow;
       case TxKind.refund:
         bg = tokens.rio.withValues(alpha: 0.14);
         fg = tokens.rio;
@@ -171,7 +215,8 @@ class TxKindBadge extends StatelessWidget {
   }
 }
 
-/// Fixed banner displayed on every screen in demo mode (RF-63).
+/// Subtle floating translucent demo pill displayed in demo mode (RF-63) so the
+/// top Obsidian ambient glow flows cleanly without a heavy warning strip.
 class DemoBanner extends StatelessWidget {
   const DemoBanner({super.key, this.onExploreGuide});
 
@@ -180,49 +225,89 @@ class DemoBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.tertiaryContainer,
-      child: SafeArea(
-        top: false,
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.xs,
+    final isDark = scheme.brightness == Brightness.dark;
+    final bg = isDark
+        ? Colors.white.withValues(alpha: 0.055)
+        : Colors.black.withValues(alpha: 0.04);
+    final fg = isDark
+        ? Colors.white.withValues(alpha: 0.82)
+        : const Color(0xFF27272A);
+    final pillBg = scheme.primary.withValues(alpha: isDark ? 0.20 : 0.12);
+
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          GranaSpacing.lg,
+          2,
+          GranaSpacing.lg,
+          6,
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(11, 5, 5, 5),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(GranaRadius.pill),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 0.85,
+            ),
           ),
           child: Row(
             children: [
-              Icon(
-                Icons.science_outlined,
-                size: 18,
-                color: scheme.onTertiaryContainer,
+              Container(
+                width: 6.5,
+                height: 6.5,
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: 0.7),
+                      blurRadius: 6,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(width: GranaSpacing.sm),
+              const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   'Modo demonstração: todos os dados são fictícios.',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: scheme.onTertiaryContainer,
-                    fontSize: 13,
+                    color: fg,
+                    fontSize: 10.8,
+                    letterSpacing: -0.1,
                     fontWeight: FontWeight.w600,
+                    height: 1.2,
                   ),
                 ),
               ),
               if (onExploreGuide != null) ...[
-                const SizedBox(width: GranaSpacing.sm),
+                const SizedBox(width: 6),
                 TextButton(
                   onPressed: onExploreGuide,
                   style: TextButton.styleFrom(
-                    foregroundColor: scheme.onTertiaryContainer,
+                    backgroundColor: pillBg,
+                    foregroundColor: scheme.primary,
+                    shape: const StadiumBorder(),
                     minimumSize: const Size(
                       GranaSpacing.alvoDeToque,
-                      GranaSpacing.alvoDeToque,
+                      28,
                     ),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                      horizontal: 9,
+                      vertical: 3,
                     ),
                     tapTargetSize: MaterialTapTargetSize.padded,
+                    textStyle: const TextStyle(
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   child: const Text('Primeiro acesso'),
                 ),
@@ -322,13 +407,18 @@ class OfflineBanner extends StatelessWidget {
   }
 }
 
-/// Clean empty state with icon, title, subtitle, and optional actions.
+/// Editorial empty state with 3D Clay Paçoca medallion, contextual floating
+/// badge, finite spring entrance, Outfit heading, and optional actions.
 class EmptyStateView extends StatelessWidget {
   const EmptyStateView({
     super.key,
     required this.icon,
     required this.title,
     required this.subtitle,
+    this.eyebrow,
+    this.positive = false,
+    this.showPacoca = true,
+    this.pacocaPose,
     this.actionLabel,
     this.onAction,
     this.secondaryActionLabel,
@@ -341,6 +431,10 @@ class EmptyStateView extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
+  final String? eyebrow;
+  final bool positive;
+  final bool showPacoca;
+  final PacocaClayPose? pacocaPose;
   final String? actionLabel;
   final VoidCallback? onAction;
   final String? secondaryActionLabel;
@@ -352,73 +446,234 @@ class EmptyStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final accent = positive ? tokens.mata : scheme.primary;
+    final compact =
+        secondaryActionLabel != null || tertiaryActionLabel != null;
+    final haloSize = compact ? 84.0 : 118.0;
+    final medallionSize = compact ? 66.0 : 88.0;
+    final pacocaSize = compact ? 54.0 : 72.0;
+    final badgeSize = compact ? 28.0 : 34.0;
+    final animDuration = GranaMotion.duration(
+      context,
+      const Duration(milliseconds: 420),
+    );
+
+    final content = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 22 : 28,
+        vertical: compact ? 18 : 32,
+      ),
+      decoration: BoxDecoration(
+        color: isDark ? scheme.surfaceContainerLow : Colors.white,
+        borderRadius: BorderRadius.circular(GranaRadius.sheet),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: isDark ? 0.9 : 0.65),
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: haloSize,
+            height: haloSize,
+            child: Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: haloSize,
+                  height: haloSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        accent.withValues(alpha: isDark ? 0.22 : 0.16),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+                Container(
+                  width: medallionSize,
+                  height: medallionSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.065)
+                        : const Color(0xFFF2F2F6),
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.26),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Center(
+                    child: showPacoca
+                        ? PacocaClayArtwork(
+                            size: pacocaSize,
+                            pose:
+                                pacocaPose ??
+                                (positive
+                                    ? PacocaClayPose.celebrate
+                                    : PacocaClayPose.cozy),
+                            fallbackMood: positive
+                                ? PacocaMood.welcome
+                                : PacocaMood.portrait,
+                          )
+                        : Icon(icon, size: compact ? 28 : 34, color: accent),
+                  ),
+                ),
+                if (showPacoca)
+                  Positioned(
+                    right: compact ? 4 : 8,
+                    bottom: compact ? 4 : 8,
+                    child: Container(
+                      width: badgeSize,
+                      height: badgeSize,
+                      decoration: BoxDecoration(
+                        color: accent,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isDark
+                              ? scheme.surfaceContainerLow
+                              : Colors.white,
+                          width: 2.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: accent.withValues(alpha: 0.34),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        icon,
+                        size: compact ? 14 : 17,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (eyebrow != null) ...[
+            SizedBox(height: compact ? GranaSpacing.xs : GranaSpacing.md),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 3),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: isDark ? 0.18 : 0.11),
+                borderRadius: BorderRadius.circular(GranaRadius.pill),
+              ),
+              child: Text(
+                eyebrow!.toUpperCase(),
+                style: granaSectionEyebrowStyle(scheme, color: accent),
+              ),
+            ),
+          ],
+          SizedBox(height: compact ? GranaSpacing.sm : GranaSpacing.md),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: textTheme.titleLarge?.copyWith(
+              fontFamily: granaBrandFontFamily,
+              fontSize: compact ? 18 : 20,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: textTheme.bodyMedium?.copyWith(
+              fontSize: compact ? 13 : 14,
+              color: scheme.onSurfaceVariant,
+              height: 1.42,
+            ),
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            SizedBox(height: compact ? GranaSpacing.md : GranaSpacing.xl),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: onAction,
+                child: Text(actionLabel!),
+              ),
+            ),
+          ],
+          if (secondaryActionLabel != null && onSecondaryAction != null) ...[
+            const SizedBox(height: GranaSpacing.sm),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: onSecondaryAction,
+                child: Text(secondaryActionLabel!),
+              ),
+            ),
+          ],
+          if (tertiaryActionLabel != null && onTertiaryAction != null) ...[
+            const SizedBox(height: GranaSpacing.sm),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                key: tertiaryActionKey,
+                onPressed: onTertiaryAction,
+                icon: const Icon(Icons.smartphone_outlined, size: 18),
+                label: Text(tertiaryActionLabel!),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
 
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(GranaSpacing.xl),
+        padding: EdgeInsets.all(compact ? GranaSpacing.md : GranaSpacing.xl),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
-                  shape: BoxShape.circle,
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: animDuration == Duration.zero
+              ? content
+              : TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0.0, end: 1.0),
+                  duration: animDuration,
+                  curve: Curves.easeOutCubic,
+                  builder: (context, t, child) => Opacity(
+                    opacity: t.clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      offset: Offset(0, 14 * (1 - t)),
+                      child: Transform.scale(
+                        scale: 0.96 + 0.04 * t,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                  child: content,
                 ),
-                child: Icon(icon, size: 30, color: scheme.onPrimaryContainer),
-              ),
-              const SizedBox(height: GranaSpacing.lg),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: GranaSpacing.sm),
-              Text(
-                subtitle,
-                textAlign: TextAlign.center,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              if (actionLabel != null && onAction != null) ...[
-                const SizedBox(height: GranaSpacing.xl),
-                FilledButton(onPressed: onAction, child: Text(actionLabel!)),
-              ],
-              if (secondaryActionLabel != null &&
-                  onSecondaryAction != null) ...[
-                const SizedBox(height: GranaSpacing.sm),
-                OutlinedButton(
-                  onPressed: onSecondaryAction,
-                  child: Text(secondaryActionLabel!),
-                ),
-              ],
-              if (tertiaryActionLabel != null && onTertiaryAction != null) ...[
-                const SizedBox(height: GranaSpacing.sm),
-                FilledButton.tonalIcon(
-                  key: tertiaryActionKey,
-                  onPressed: onTertiaryAction,
-                  icon: const Icon(Icons.smartphone_outlined, size: 18),
-                  label: Text(tertiaryActionLabel!),
-                ),
-              ],
-            ],
-          ),
         ),
       ),
     );
   }
 }
 
-/// Reusable transaction row with bank accent bar, category badge, written
-/// movement type, essentiality indicator, installment tag, and tabular amount.
-class TransactionRow extends StatelessWidget {
+/// Minimalist airy transaction row inspired by clean fintech cards:
+/// soft circular leading disc (with 3D clay category miniature or crisp
+/// Iconsax arrow + subtle bank color dot), clean title/subtitle, whisper-quiet
+/// metadata pills, and right-aligned tabular small-cents amount over payment
+/// method.
+class TransactionRow extends StatefulWidget {
   const TransactionRow({
     super.key,
     required this.tx,
@@ -437,61 +692,109 @@ class TransactionRow extends StatelessWidget {
   final Widget? leading;
 
   @override
+  State<TransactionRow> createState() => _TransactionRowState();
+}
+
+class _TransactionRowState extends State<TransactionRow> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
+    final tx = widget.tx;
+    final account = widget.account;
+    final bank = widget.bank;
+    final hideValues = widget.hideValues;
+    final onTap = widget.onTap;
+    final leading = widget.leading;
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
     final bankColor = Color(bank.colorValue);
 
-    final categoryColor = tx.category != null
-        ? tokens.colorForCategory(tx.category!)
-        : (tx.kind == TxKind.income ? tokens.mata : scheme.secondary);
-    final icon = tx.category != null
-        ? iconForCategory(tx.category!)
-        : iconForTxKind(tx.kind);
+    final amountColor = tokens.colorForTransactionAmount(
+      kind: tx.kind,
+      amountCents: tx.amountCents,
+      scheme: scheme,
+    );
 
-    final amountColor = tx.kind == TxKind.income
-        ? tokens.mata
-        : (tx.kind == TxKind.refund ? tokens.rio : scheme.onSurface);
+    final circleBg = isDark
+        ? scheme.surfaceContainerHighest
+        : const Color(0xFFF2F2F6);
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(GranaRadius.chip),
-      child: ConstrainedBox(
+    Widget buildLeadingGraphic() => TransactionClayIcon(
+      description: tx.description,
+      kind: tx.kind,
+      category: tx.category,
+      size: 32,
+    );
+
+    return AnimatedScale(
+      scale: _pressed ? 0.985 : 1.0,
+      duration: GranaMotion.duration(
+        context,
+        const Duration(milliseconds: 110),
+      ),
+      curve: Curves.easeOutCubic,
+      child: InkWell(
+        onTap: onTap,
+        onHighlightChanged: onTap == null
+            ? null
+            : (highlighted) {
+                if (_pressed != highlighted) {
+                  setState(() => _pressed = highlighted);
+                }
+              },
+        borderRadius: BorderRadius.circular(GranaRadius.card),
+        child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: GranaSpacing.alvoDeToque),
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: GranaSpacing.md,
-            vertical: GranaSpacing.md,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (leading != null) ...[
-                leading!,
+                leading,
                 const SizedBox(width: GranaSpacing.xs),
               ],
-              // 4px bank accent strip
-              Container(
-                width: 4,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: bankColor,
-                  borderRadius: BorderRadius.circular(2),
+              // Soft circular disc with subtle bank accent dot
+              SizedBox(
+                width: 46,
+                height: 46,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: circleBg,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(child: buildLeadingGraphic()),
+                    ),
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: bankColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isDark
+                                ? scheme.surfaceContainerLow
+                                : Colors.white,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: GranaSpacing.md),
-              // Category / kind circle icon
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: categoryColor.withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, size: 20, color: categoryColor),
-              ),
-              const SizedBox(width: GranaSpacing.md),
-              // Description + metadata badges
+              const SizedBox(width: 12),
+              // Title, clean subtitle & whisper-subtle metadata
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -502,11 +805,12 @@ class TransactionRow extends StatelessWidget {
                           child: Text(
                             tx.description,
                             style: TextStyle(
-                              fontSize: 15,
+                              fontFamily: granaBrandFontFamily,
+                              fontSize: 14.5,
                               fontWeight: FontWeight.w600,
                               color: scheme.onSurface,
                             ),
-                            maxLines: 2,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -516,17 +820,16 @@ class TransactionRow extends StatelessWidget {
                             message: 'Ajustada manualmente',
                             child: Icon(
                               Icons.edit_note_rounded,
-                              size: 16,
+                              size: 15,
                               color: scheme.primary,
                             ),
                           ),
                         ],
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
-                      '${formatShortDate(tx.date)} · ${account.name} · '
-                      '${bank.name} · ${tx.paymentMethod.label}',
+                      '${formatShortDate(tx.date)} · ${bank.name} · ${account.name}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -536,178 +839,153 @@ class TransactionRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Wrap(
-                      spacing: 6,
+                      spacing: 5,
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        TxKindBadge(kind: tx.kind),
+                        _SubtleMetaPill(
+                          label: tx.kind.label,
+                          bg: tx.kind == TxKind.income
+                              ? tokens.mata.withValues(alpha: 0.12)
+                              : (tx.kind == TxKind.expense
+                                    ? tokens.outflow.withValues(alpha: 0.12)
+                                    : (tx.kind == TxKind.refund
+                                          ? tokens.rio.withValues(alpha: 0.12)
+                                          : (isDark
+                                                ? scheme.surfaceContainerHighest
+                                                : const Color(0xFFF2F2F6)))),
+                          fg: tx.kind == TxKind.income
+                              ? tokens.mata
+                              : (tx.kind == TxKind.expense
+                                    ? tokens.outflow
+                                    : (tx.kind == TxKind.refund
+                                          ? tokens.rio
+                                          : scheme.onSurfaceVariant)),
+                        ),
                         if (tx.category != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: categoryColor.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              tx.category!.label,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: categoryColor,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label: tx.category!.label,
+                            bg: isDark
+                                ? scheme.surfaceContainerHighest
+                                : const Color(0xFFF2F2F6),
+                            fg: scheme.onSurfaceVariant,
                           )
                         else if (isSpendingKind(tx.kind))
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.milho.withValues(alpha: 0.22),
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              'Sem categoria',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.sobreMilho,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label: 'Sem categoria',
+                            bg: tokens.milho.withValues(alpha: 0.22),
+                            fg: tokens.sobreMilho,
                           ),
                         if (tx.essentiality != null)
                           EssentialityBadge(essentiality: tx.essentiality!),
                         if (tx.installment != null &&
                             tx.installmentCount != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              'Parcela ${tx.installment} de ${tx.installmentCount}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label:
+                                'Parcela ${tx.installment} de ${tx.installmentCount}',
+                            bg: isDark
+                                ? scheme.surfaceContainerHighest
+                                : const Color(0xFFF2F2F6),
+                            fg: scheme.onSurfaceVariant,
                           ),
                         if (tx.isAtypical)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.tertiaryContainer,
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              'Atípica',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onTertiaryContainer,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label: 'Atípica',
+                            bg: scheme.tertiaryContainer,
+                            fg: scheme.onTertiaryContainer,
                           ),
                         if (tx.splits.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.rio.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              'Dividida (${tx.splits.length})',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.rio,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label: 'Dividida (${tx.splits.length})',
+                            bg: tokens.rio.withValues(alpha: 0.14),
+                            fg: tokens.rio,
                           ),
                         if (tx.pendingSync)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.milho.withValues(alpha: 0.25),
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              'Pendente de envio',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.sobreMilho,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label: 'Pendente de envio',
+                            bg: tokens.milho.withValues(alpha: 0.25),
+                            fg: tokens.sobreMilho,
                           ),
                         for (final tag in tx.tags)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
-                              ),
-                            ),
-                            child: Text(
-                              '#$tag',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
+                          _SubtleMetaPill(
+                            label: '#$tag',
+                            bg: isDark
+                                ? scheme.surfaceContainerHighest
+                                : const Color(0xFFF2F2F6),
+                            fg: scheme.onSurfaceVariant,
                           ),
                       ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: GranaSpacing.md),
-              MoneyText(
-                cents: tx.amountCents,
-                hideValues: hideValues,
-                showPlusSign: tx.kind == TxKind.income,
-                useUnicodeMinus: true,
-                colorOverride: amountColor,
-                style: tokens.valorLinha,
-                textAlign: TextAlign.end,
+              const SizedBox(width: 10),
+              // Right-aligned bold amount with soft cents over muted payment method
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  MoneyText(
+                    cents: tx.amountCents,
+                    hideValues: hideValues,
+                    showPlusSign: tx.kind == TxKind.income,
+                    useUnicodeMinus: true,
+                    smallCents: true,
+                    centsScale: 0.72,
+                    centsOpacity: 0.48,
+                    colorOverride: amountColor,
+                    style: tokens.valorLinha.copyWith(
+                      fontFamily: granaBrandFontFamily,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    textAlign: TextAlign.end,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    tx.paymentMethod.label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+class _SubtleMetaPill extends StatelessWidget {
+  const _SubtleMetaPill({
+    required this.label,
+    required this.bg,
+    required this.fg,
+  });
+
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(GranaRadius.pill),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: fg,
         ),
       ),
     );

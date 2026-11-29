@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:granapaca/api/granapaca_api_client.dart';
 import 'package:granapaca/api/http_transport.dart';
+import 'package:granapaca/finance/model.dart';
+import 'package:granapaca/finance/taxonomy.dart';
 import 'package:granapaca/main.dart';
 import 'package:granapaca/screens/app_lock_screen.dart';
 import 'package:granapaca/screens/onboarding_screen.dart';
@@ -14,6 +16,7 @@ import 'package:granapaca/state/app_state.dart';
 import 'package:granapaca/state/preferences_store.dart';
 import 'package:granapaca/theme/grana_theme.dart';
 import 'package:granapaca/theme/pacoca_mascot.dart';
+import 'package:granapaca/widgets/toca_clay_art.dart';
 
 class _StubTransport extends HttpTransport {
   _StubTransport(this._handler);
@@ -38,39 +41,39 @@ Future<void> _scrollIntoView(WidgetTester tester, Finder finder) async {
 void main() {
   group('Toca Editorial theme tokens & Option B brand mark', () {
     test('light and dark schemes and typography match Toca Editorial tokens', () {
-      expect(granaLightColorScheme.surface, const Color(0xFFFAF8F5));
-      expect(granaLightColorScheme.primary, const Color(0xFFA84C19));
-      expect(granaLightColorScheme.onSurface, const Color(0xFF231C16));
-      expect(granaLightColorScheme.surfaceDim, const Color(0xFFEAE4DC));
+      expect(granaLightColorScheme.surface, const Color(0xFFF6F6F8));
+      expect(granaLightColorScheme.primary, const Color(0xFFE84E10));
+      expect(granaLightColorScheme.onSurface, const Color(0xFF111114));
+      expect(granaLightColorScheme.surfaceDim, const Color(0xFFEAEAEF));
       expect(granaLightColorScheme.surfaceBright, const Color(0xFFFFFFFF));
-      expect(granaLightColorScheme.inverseSurface, const Color(0xFF2F2721));
-      expect(granaLightColorScheme.onInverseSurface, const Color(0xFFF5F1EC));
-      expect(granaLightColorScheme.inversePrimary, const Color(0xFFE5965C));
-      expect(granaLightColorScheme.surfaceTint, const Color(0xFFA84C19));
-      expect(GranaTokens.light.mata, const Color(0xFF1D6B48));
+      expect(granaLightColorScheme.inverseSurface, const Color(0xFF141417));
+      expect(granaLightColorScheme.onInverseSurface, const Color(0xFFFAFAFA));
+      expect(granaLightColorScheme.inversePrimary, const Color(0xFFFF6B2B));
+      expect(granaLightColorScheme.surfaceTint, const Color(0xFFE84E10));
+      expect(GranaTokens.light.mata, const Color(0xFF12805C));
 
-      expect(granaDarkColorScheme.surface, const Color(0xFF14110F));
-      expect(granaDarkColorScheme.surfaceContainerLow, const Color(0xFF1E1A17));
-      expect(granaDarkColorScheme.primary, const Color(0xFFE5965C));
-      expect(granaDarkColorScheme.onSurface, const Color(0xFFF5F1EC));
-      expect(granaDarkColorScheme.surfaceDim, const Color(0xFF14110F));
-      expect(granaDarkColorScheme.surfaceBright, const Color(0xFF342E29));
-      expect(granaDarkColorScheme.inverseSurface, const Color(0xFFF5F1EC));
-      expect(granaDarkColorScheme.onInverseSurface, const Color(0xFF231C16));
-      expect(granaDarkColorScheme.inversePrimary, const Color(0xFFA84C19));
-      expect(granaDarkColorScheme.surfaceTint, const Color(0xFFE5965C));
-      expect(GranaTokens.dark.mata, const Color(0xFF62C493));
+      expect(granaDarkColorScheme.surface, const Color(0xFF09090B));
+      expect(granaDarkColorScheme.surfaceContainerLow, const Color(0xFF141417));
+      expect(granaDarkColorScheme.primary, const Color(0xFFFF6B2B));
+      expect(granaDarkColorScheme.onSurface, const Color(0xFFFAFAFA));
+      expect(granaDarkColorScheme.surfaceDim, const Color(0xFF09090B));
+      expect(granaDarkColorScheme.surfaceBright, const Color(0xFF2A2A30));
+      expect(granaDarkColorScheme.inverseSurface, const Color(0xFFFAFAFA));
+      expect(granaDarkColorScheme.onInverseSurface, const Color(0xFF111114));
+      expect(granaDarkColorScheme.inversePrimary, const Color(0xFFE84E10));
+      expect(granaDarkColorScheme.surfaceTint, const Color(0xFFFF6B2B));
+      expect(GranaTokens.dark.mata, const Color(0xFF34D399));
 
       final lightTheme = granaLightTheme();
-      expect(lightTheme.textTheme.displayMedium?.fontFamily, 'Plus Jakarta Sans');
+      expect(lightTheme.textTheme.displayMedium?.fontFamily, 'Outfit');
       expect(lightTheme.textTheme.displayMedium?.fontSize, 36);
-      expect(lightTheme.textTheme.headlineSmall?.fontFamily, 'Plus Jakarta Sans');
+      expect(lightTheme.textTheme.headlineSmall?.fontFamily, 'Outfit');
       expect(lightTheme.textTheme.headlineSmall?.fontSize, 18);
-      expect(lightTheme.textTheme.titleLarge?.fontFamily, 'Inter');
+      expect(lightTheme.textTheme.titleLarge?.fontFamily, 'Nunito Sans');
       expect(lightTheme.textTheme.titleLarge?.fontSize, 20);
-      expect(lightTheme.textTheme.bodyMedium?.fontFamily, 'Inter');
+      expect(lightTheme.textTheme.bodyMedium?.fontFamily, 'Nunito Sans');
       expect(lightTheme.textTheme.bodyMedium?.fontSize, 14);
-      expect(lightTheme.textTheme.labelSmall?.fontFamily, 'Inter');
+      expect(lightTheme.textTheme.labelSmall?.fontFamily, 'Nunito Sans');
       expect(lightTheme.textTheme.labelSmall?.fontSize, 11);
 
       expect(GranaTokens.light.valorDestaque.fontSize, 38);
@@ -79,7 +82,7 @@ void main() {
       expect(GranaTokens.light.valorGrande.fontWeight, FontWeight.w600);
       expect(GranaTokens.light.valorLinha.fontSize, 16);
       expect(GranaTokens.light.valorLinha.fontWeight, FontWeight.w600);
-      expect(GranaTokens.light.falaPacoca.fontFamily, 'Plus Jakarta Sans');
+      expect(GranaTokens.light.falaPacoca.fontFamily, 'Outfit');
       expect(GranaTokens.light.falaPacoca.fontSize, 16);
       expect(GranaTokens.light.falaPacoca.fontWeight, FontWeight.w500);
     });
@@ -483,7 +486,7 @@ void main() {
         final insightText = tester.widget<Text>(
           find.byKey(const Key('home_pacoca_insight_text')),
         );
-        expect(insightText.style?.fontFamily, 'Plus Jakarta Sans');
+        expect(insightText.style?.fontFamily, 'Outfit');
         expect(insightText.style?.fontSize, 16);
         expect(insightText.style?.fontWeight, FontWeight.w500);
       },
@@ -602,6 +605,186 @@ void main() {
         expect(find.byKey(const Key('auth_error_banner')), findsNothing);
         expect(readMascot().mood, PacocaMood.securityShield);
         expect(readMascot().securityProgress, closeTo(1.0, 0.01));
+      },
+    );
+  });
+
+  group('TocaLaunchIntroWrapper & PacocaClayArtwork reliability', () {
+    testWidgets(
+      'PacocaClayArtwork enables gaplessPlayback and renders 3D Clay asset directly without legacy 2D fallback',
+      (tester) async {
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: granaDarkTheme(),
+            home: const Scaffold(
+              body: Center(
+                child: PacocaClayArtwork(
+                  size: 94,
+                  pose: PacocaClayPose.welcome,
+                  fallbackMood: PacocaMood.welcome,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final image = tester.widget<Image>(find.byType(Image));
+        expect(image.gaplessPlayback, isTrue);
+        final provider = image.image as AssetImage;
+        expect(provider.assetName, 'assets/clay/pacoca_clay.png');
+        expect(find.byType(AnimatedPacocaMascot), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'AnimatedPacocaMascot renders bundled 3D Clay poses for every PacocaMood',
+      (tester) async {
+        final expectedAssets = <PacocaMood, String>{
+          PacocaMood.welcome: 'assets/clay/pacoca_clay.png',
+          PacocaMood.trackingInput: 'assets/clay/pacoca_thinking.png',
+          PacocaMood.coveringEyes: 'assets/clay/pacoca_cover_eyes.png',
+          PacocaMood.peekingPassword: 'assets/clay/pacoca_peek.png',
+          PacocaMood.securityShield: 'assets/clay/pacoca_shield.png',
+          PacocaMood.calmError: 'assets/clay/pacoca_thinking.png',
+          PacocaMood.celebrating: 'assets/clay/pacoca_celebrate.png',
+          PacocaMood.portrait: 'assets/clay/pacoca_clay.png',
+        };
+
+        for (final entry in expectedAssets.entries) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: granaDarkTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: AnimatedPacocaMascot(
+                    mood: entry.key,
+                    size: 96,
+                    securityProgress: 0.75,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final image = tester.widget<Image>(find.byType(Image));
+          final provider = image.image as AssetImage;
+          expect(provider.assetName, entry.value);
+        }
+      },
+    );
+
+    testWidgets(
+      'Outflow transactions render in semantic red matching green inflows',
+      (tester) async {
+        expect(GranaTokens.dark.outflow, const Color(0xFFF87171));
+        expect(GranaTokens.light.outflow, const Color(0xFFDC2626));
+        expect(
+          GranaTokens.dark.colorForTransactionAmount(
+            kind: TxKind.expense,
+            amountCents: -3401,
+            scheme: granaDarkColorScheme,
+          ),
+          GranaTokens.dark.outflow,
+        );
+        expect(
+          GranaTokens.dark.colorForTransactionAmount(
+            kind: TxKind.income,
+            amountCents: 120000,
+            scheme: granaDarkColorScheme,
+          ),
+          GranaTokens.dark.mata,
+        );
+        expect(
+          GranaTokens.light.colorForTransactionAmount(
+            kind: TxKind.billPayment,
+            amountCents: -14489,
+            scheme: granaLightColorScheme,
+          ),
+          GranaTokens.light.outflow,
+        );
+      },
+    );
+
+    test(
+      'Smart 3D Clay icon resolvers map TxKinds, merchants, and future goals cleanly',
+      () {
+        Transaction tx(
+          String desc,
+          TxKind kind, [
+          SpendingCategory? cat,
+        ]) => Transaction(
+          id: 1,
+          accountId: 'aurora-cc',
+          date: DateTime(2026, 3, 28),
+          description: desc,
+          amountCents: -1000,
+          kind: kind,
+          category: cat,
+        );
+
+        expect(
+          clayAssetForTransaction(tx('Salário', TxKind.income)),
+          'assets/clay/clay_income.png',
+        );
+        expect(
+          clayAssetForTransaction(tx('Pix para Siriema', TxKind.ownTransfer)),
+          'assets/clay/clay_transfer.png',
+        );
+        expect(
+          clayAssetForTransaction(
+            tx('Pagamento da fatura', TxKind.billPayment),
+          ),
+          'assets/clay/clay_credit_card.png',
+        );
+        expect(
+          clayAssetForTransaction(tx('Saque', TxKind.cashWithdrawal)),
+          'assets/clay/clay_cash.png',
+        );
+        expect(
+          clayAssetForTransaction(tx('Aplicação CDB', TxKind.investment)),
+          'assets/clay/clay_investment.png',
+        );
+        expect(
+          clayAssetForTransaction(
+            tx('Posto Estrada Real', TxKind.expense, SpendingCategory.transport),
+          ),
+          'assets/clay/clay_fuel.png',
+        );
+        expect(
+          clayAssetForTransaction(
+            tx('Corrida de app', TxKind.expense, SpendingCategory.transport),
+          ),
+          'assets/clay/clay_rideshare.png',
+        );
+        expect(
+          clayAssetForTransaction(
+            tx('Academia Movimento', TxKind.expense, SpendingCategory.health),
+          ),
+          'assets/clay/clay_gym.png',
+        );
+        expect(
+          clayAssetForTransaction(
+            tx('Notebook Loja Byte', TxKind.expense, SpendingCategory.shopping),
+          ),
+          'assets/clay/clay_laptop.png',
+        );
+        expect(
+          clayAssetForTransaction(
+            tx('Supermercado Bom Preço', TxKind.expense, SpendingCategory.food),
+          ),
+          'assets/clay/clay_grocery.png',
+        );
+        expect(
+          clayAssetForGoalName('Viagem nas férias'),
+          'assets/clay/clay_travel.png',
+        );
+        expect(
+          clayAssetForGoalName('Reserva de emergência'),
+          'assets/clay/clay_piggy_bank.png',
+        );
       },
     );
   });
