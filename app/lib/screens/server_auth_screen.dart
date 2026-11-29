@@ -5,6 +5,7 @@ import '../api/api_models.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/pacoca_mascot.dart';
+import '../widgets/toca_motion.dart';
 import '../widgets/totp_qr_code.dart';
 import 'app_shell.dart';
 
@@ -568,190 +569,411 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+  String _speechLineForPose(PacocaMood mood) {
+    switch (mood) {
+      case PacocaMood.coveringEyes:
+        return 'Olhos fechados! Sua senha fica só com você.';
+      case PacocaMood.peekingPassword:
+        return 'Ops... só uma espiadinha rápida!';
+      case PacocaMood.securityShield:
+        return 'Escudo duplo ativado para proteger sua toca.';
+      case PacocaMood.calmError:
+        return 'Sem pressa — confira os dados destacados abaixo.';
+      case PacocaMood.celebrating:
+        return 'Conta blindada! Guarde seus códigos com carinho.';
+      case PacocaMood.trackingInput:
+        return _step == _AuthFlowStep.server
+            ? 'Conectando direto à sua instância privada.'
+            : 'Anotando direitinho os dados de acesso.';
+      case PacocaMood.welcome:
+      case PacocaMood.portrait:
+        return 'Escolha como quer usar o GranaPaCá.';
+    }
+  }
+
+  Widget _buildAuthHeader(
+    BuildContext context, {
+    required bool isDark,
+    required bool compact,
+  }) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final pose = _mascotPose;
-    final compact = MediaQuery.sizeOf(context).height < 680;
+    final tokens = GranaTokens.of(context);
+    final canPop = Navigator.of(context).canPop();
+    final showBack = _step != _AuthFlowStep.server || canPop;
+    final progress = ((_stepIndex + 1) / 5.0).clamp(0.16, 1.0);
 
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: compact ? 44 : null,
-        title: Text(_title),
-        actions: compact
-            ? [
-                Padding(
-                  padding: const EdgeInsets.only(right: GranaSpacing.md),
-                  child: EditorialStepDots(total: 5, currentIndex: _stepIndex),
-                ),
-              ]
-            : null,
-      ),
-      body: Center(
-        child: SingleChildScrollView(
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540),
+        child: Padding(
           padding: EdgeInsets.fromLTRB(
-            GranaSpacing.md,
-            compact ? 2 : GranaSpacing.sm,
-            GranaSpacing.md,
-            GranaSpacing.lg,
+            10,
+            compact ? 4 : 10,
+            16,
+            compact ? 4 : 8,
           ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 540),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!compact) ...[
-                  Center(
-                    child: Column(
-                      children: [
-                        const GranaPacaLogo(compact: true),
-                        const SizedBox(height: GranaSpacing.sm),
-                        EditorialStepDots(total: 5, currentIndex: _stepIndex),
-                      ],
-                    ),
+          child: Row(
+            children: [
+              if (showBack)
+                IconButton(
+                  tooltip: _step == _AuthFlowStep.server ? 'Fechar' : 'Voltar',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          if (_step != _AuthFlowStep.server) {
+                            setState(() {
+                              _errorMessage = null;
+                              _step = _AuthFlowStep.server;
+                            });
+                          } else {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                  icon: Icon(
+                    _step == _AuthFlowStep.server
+                        ? Icons.close_rounded
+                        : Icons.arrow_back_rounded,
+                    size: 22,
+                    color: scheme.onSurface,
                   ),
-                  const SizedBox(height: GranaSpacing.xs),
-                ],
-
-                // Paçoca perched cleanly right on the top edge of the form card
-                Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      if (compact) ...[
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 8, right: 12),
-                          child: GranaPacaLogo(compact: true),
-                        ),
-                      ],
-                      AnimatedPacocaMascot(
-                        key: const Key('auth_pacoca_mascot'),
-                        mood: pose.mood,
-                        gazeX: pose.gazeX,
-                        gazeY: pose.gazeY,
-                        securityProgress: pose.securityProgress,
-                        errorSignal: _errorSignal,
-                        size: compact ? 74 : 112,
+                )
+              else
+                const SizedBox(width: 10),
+              const SizedBox(width: 6),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(GranaRadius.pill),
+                  child: Container(
+                    height: 10,
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.black.withValues(alpha: 0.09),
+                    alignment: Alignment.centerLeft,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: progress),
+                      duration: GranaMotion.duration(
+                        context,
+                        const Duration(milliseconds: 320),
                       ),
-                    ],
-                  ),
-                ),
-
-                Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(
-                      compact ? GranaSpacing.md : GranaSpacing.lg,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (state.sessionClearedNotice != null) ...[
-                          Card(
-                            key: const Key('session_cleared_notice'),
-                            color: scheme.errorContainer,
-                            child: Padding(
-                              padding: const EdgeInsets.all(GranaSpacing.md),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.shield_outlined,
-                                    color: scheme.onErrorContainer,
-                                  ),
-                                  const SizedBox(width: GranaSpacing.sm),
-                                  Expanded(
-                                    child: Text(
-                                      state.sessionClearedNotice!,
-                                      style: TextStyle(
-                                        color: scheme.onErrorContainer,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, factor, _) => FractionallySizedBox(
+                        widthFactor: factor,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [tokens.accentPillStart, scheme.primary],
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
                             ),
                           ),
-                          const SizedBox(height: GranaSpacing.sm),
-                        ],
-                        if (_infoMessage != null) ...[
-                          Card(
-                            color: scheme.secondaryContainer,
-                            child: Padding(
-                              padding: const EdgeInsets.all(GranaSpacing.md),
-                              child: Text(
-                                _infoMessage!,
-                                style: TextStyle(
-                                  color: scheme.onSecondaryContainer,
-                                  fontWeight: FontWeight.w600,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: Container(
+                              height: 3,
+                              margin: const EdgeInsets.fromLTRB(5, 2, 5, 0),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.30),
+                                borderRadius: BorderRadius.circular(
+                                  GranaRadius.pill,
                                 ),
                               ),
                             ),
                           ),
-                          const SizedBox(height: GranaSpacing.sm),
-                        ],
-                        if (_errorMessage != null) ...[
-                          Card(
-                            key: const Key('auth_error_banner'),
-                            color: scheme.errorContainer,
-                            child: Padding(
-                              padding: const EdgeInsets.all(GranaSpacing.md),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '${_stepIndex + 1} de 5',
+                style: TextStyle(
+                  fontFamily: granaBrandFontFamily,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSpeechBubble(
+    BuildContext context, {
+    required String text,
+    required bool isDark,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final bubbleColor = isDark ? const Color(0xFF232329) : Colors.white;
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.08);
+
+    Widget buildChip(String copy, {Key? key}) => Container(
+      key: key,
+      constraints: const BoxConstraints(maxWidth: 320),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: bubbleColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+      ),
+      child: Text(
+        copy,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontFamily: granaBrandFontFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          height: 1.28,
+          color: scheme.onSurface,
+        ),
+      ),
+    );
+
+    return Stack(
+      alignment: Alignment.bottomCenter,
+      children: [
+        IgnorePointer(
+          child: ExcludeSemantics(
+            child: Visibility(
+              visible: false,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: buildChip(
+                'Olhos fechados! Sua senha fica só com você.',
+              ),
+            ),
+          ),
+        ),
+        AnimatedSwitcher(
+          duration: GranaMotion.duration(
+            context,
+            const Duration(milliseconds: 200),
+          ),
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.bottomCenter,
+            children: [...previousChildren, ?currentChild],
+          ),
+          transitionBuilder: (child, anim) =>
+              FadeTransition(opacity: anim, child: child),
+          child: buildChip(text, key: ValueKey<String>(text)),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final pose = _mascotPose;
+    final compact = MediaQuery.sizeOf(context).height < 680;
+    final speechLine = _speechLineForPose(pose.mood);
+
+    return TocaAmbientBackdrop(
+      glowIntensity: 0.68,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildAuthHeader(context, isDark: isDark, compact: compact),
+              Expanded(
+                child: TocaScrollFadeEdge(
+                  topHeight: 6,
+                  bottomHeight: 16,
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        compact ? 4 : 10,
+                        20,
+                        24,
+                      ),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Free-standing unified 3D Clay Paçoca + locked-height
+                            // speech bubble (zero vertical jump on password peek!)
+                            Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Icons.error_outline_rounded,
-                                    color: scheme.onErrorContainer,
-                                  ),
-                                  const SizedBox(width: GranaSpacing.sm),
-                                  Expanded(
-                                    child: Text(
-                                      _errorMessage!,
-                                      style: TextStyle(
-                                        color: scheme.onErrorContainer,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                  if (!compact) ...[
+                                    _buildSpeechBubble(
+                                      context,
+                                      text: speechLine,
+                                      isDark: isDark,
                                     ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  AnimatedPacocaMascot(
+                                    key: const Key('auth_pacoca_mascot'),
+                                    mood: pose.mood,
+                                    gazeX: pose.gazeX,
+                                    gazeY: pose.gazeY,
+                                    securityProgress: pose.securityProgress,
+                                    errorSignal: _errorSignal,
+                                    size: compact ? 64 : 124,
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                          const SizedBox(height: GranaSpacing.sm),
-                        ],
+                            SizedBox(height: compact ? 4 : 14),
+                            Text(
+                              _title,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: granaBrandFontFamily,
+                                fontSize: compact ? 18.5 : 25,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.45,
+                                height: 1.15,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                            SizedBox(height: compact ? 8 : 18),
 
-                        switch (_step) {
-                          _AuthFlowStep.server => _buildServerStep(
-                            state,
-                            scheme,
-                            textTheme,
-                          ),
-                          _AuthFlowStep.ownerSetup => _buildOwnerSetupStep(
-                            state,
-                            scheme,
-                            textTheme,
-                          ),
-                          _AuthFlowStep.login => _buildLoginStep(
-                            state,
-                            scheme,
-                            textTheme,
-                          ),
-                          _AuthFlowStep.totpSetup => _buildTotpSetupStep(
-                            state,
-                            scheme,
-                            textTheme,
-                          ),
-                          _AuthFlowStep.recoveryCodes =>
-                            _buildRecoveryCodesStep(state, scheme, textTheme),
-                        },
-                      ],
+                            if (state.sessionClearedNotice != null) ...[
+                              Container(
+                                key: const Key('session_cleared_notice'),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: scheme.errorContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: scheme.error.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.shield_outlined,
+                                      color: scheme.onErrorContainer,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        state.sessionClearedNotice!,
+                                        style: TextStyle(
+                                          color: scheme.onErrorContainer,
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (_infoMessage != null) ...[
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: tokens.mata.withValues(
+                                    alpha: isDark ? 0.16 : 0.10,
+                                  ),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: tokens.mata.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Text(
+                                  _infoMessage!,
+                                  style: TextStyle(
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (_errorMessage != null) ...[
+                              Container(
+                                key: const Key('auth_error_banner'),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: scheme.errorContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: scheme.error.withValues(alpha: 0.40),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      color: scheme.onErrorContainer,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        _errorMessage!,
+                                        style: TextStyle(
+                                          color: scheme.onErrorContainer,
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+
+                            switch (_step) {
+                              _AuthFlowStep.server => _buildServerStep(
+                                state,
+                                scheme,
+                                textTheme,
+                              ),
+                              _AuthFlowStep.ownerSetup => _buildOwnerSetupStep(
+                                state,
+                                scheme,
+                                textTheme,
+                              ),
+                              _AuthFlowStep.login => _buildLoginStep(
+                                state,
+                                scheme,
+                                textTheme,
+                              ),
+                              _AuthFlowStep.totpSetup => _buildTotpSetupStep(
+                                state,
+                                scheme,
+                                textTheme,
+                              ),
+                              _AuthFlowStep.recoveryCodes =>
+                                _buildRecoveryCodesStep(
+                                  state,
+                                  scheme,
+                                  textTheme,
+                                ),
+                            },
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -764,246 +986,281 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
     TextTheme textTheme,
   ) {
     final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
+    final compact = MediaQuery.sizeOf(context).height < 680;
+    final cardPad = compact ? 11.0 : 16.0;
+    final cardGap = compact ? 8.0 : 12.0;
+
+    BoxDecoration modeCardDeco(bool focused) => BoxDecoration(
+      color: focused
+          ? scheme.primary.withValues(alpha: isDark ? 0.14 : 0.08)
+          : (isDark ? const Color(0xFF17171B) : Colors.white),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(
+        color: focused
+            ? scheme.primary
+            : (isDark
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.black.withValues(alpha: 0.09)),
+        width: focused ? 1.7 : 1.0,
+      ),
+    );
+
+    final primaryBtnStyle = FilledButton.styleFrom(
+      minimumSize: Size(double.infinity, compact ? 40 : 48),
+      visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
+      shape: const StadiumBorder(),
+    );
+    final secondaryBtnStyle = OutlinedButton.styleFrom(
+      minimumSize: Size(double.infinity, compact ? 38 : 46),
+      visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
+      shape: const StadiumBorder(),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Path 1: Zero-server encrypted local device mode (recommended for beginners)
         MouseRegion(
           onEnter: (_) => setState(() => _focusedMode = _ModeFocus.localDevice),
-          child: Card(
+          child: AnimatedContainer(
             key: const Key('mode_local_device_card'),
-            color: _focusedMode == _ModeFocus.localDevice
-                ? scheme.secondaryContainer
-                : scheme.surfaceContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(GranaRadius.card),
-              side: BorderSide(
-                color: _focusedMode == _ModeFocus.localDevice
-                    ? scheme.primary
-                    : scheme.outlineVariant,
-                width: _focusedMode == _ModeFocus.localDevice ? 1.5 : 1,
-              ),
-            ),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(GranaRadius.card),
-              onTap: () =>
-                  setState(() => _focusedMode = _ModeFocus.localDevice),
-              child: Padding(
-                padding: const EdgeInsets.all(GranaSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: GranaSpacing.sm,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.smartphone_outlined,
-                          size: 18,
-                          color: scheme.primary,
-                        ),
-                        Text(
-                          'Usar só neste aparelho',
-                          style: textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
+            duration: GranaMotion.duration(context, GranaMotion.fast),
+            decoration: modeCardDeco(_focusedMode == _ModeFocus.localDevice),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () =>
+                    setState(() => _focusedMode = _ModeFocus.localDevice),
+                child: Padding(
+                  padding: EdgeInsets.all(cardPad),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: GranaSpacing.sm,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.smartphone_outlined,
+                            size: 19,
+                            color: scheme.primary,
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.mata.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(
-                              GranaRadius.chip,
-                            ),
-                          ),
-                          child: Text(
-                            'Recomendado para começar',
+                          Text(
+                            'Usar só neste aparelho',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontFamily: granaBrandFontFamily,
+                              fontSize: 15.5,
                               fontWeight: FontWeight.w700,
-                              color: tokens.mata,
+                              color: scheme.onSurface,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Sem servidor, sem Docker e sem mensalidade. Seus dados ficam '
-                      'cifrados só no celular; importe extratos OFX/CSV ou lance '
-                      'gastos na hora.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.mata.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(
+                                GranaRadius.pill,
+                              ),
+                            ),
+                            child: Text(
+                              'Recomendado para começar',
+                              style: TextStyle(
+                                fontFamily: granaBrandFontFamily,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.mata,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: GranaSpacing.sm),
-                    FilledButton.icon(
-                      key: const Key('start_local_device_button'),
-                      onPressed: _busy ? null : () => _startLocalDevice(state),
-                      icon: const Icon(Icons.lock_outline_rounded, size: 18),
-                      label: const Text('Começar só neste aparelho'),
-                    ),
-                  ],
+                      const SizedBox(height: 4),
+                      Text(
+                        'Sem servidor, sem Docker e sem mensalidade. Seus dados ficam '
+                        'cifrados só no celular; importe extratos OFX/CSV ou lance '
+                        'gastos na hora.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.32,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      SizedBox(height: cardGap),
+                      FilledButton.icon(
+                        key: const Key('start_local_device_button'),
+                        style: primaryBtnStyle,
+                        onPressed: _busy
+                            ? null
+                            : () => _startLocalDevice(state),
+                        icon: const Icon(Icons.lock_outline_rounded, size: 18),
+                        label: const Text('Começar só neste aparelho'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        const SizedBox(height: GranaSpacing.sm),
+        SizedBox(height: cardGap),
 
         // Path 2: Connect to self-hosted server (inline URL field + validate CTA)
         MouseRegion(
           onEnter: (_) => setState(() => _focusedMode = _ModeFocus.server),
-          child: Card(
+          child: AnimatedContainer(
             key: const Key('mode_server_card'),
-            color: _focusedMode == _ModeFocus.server
-                ? scheme.secondaryContainer
-                : scheme.surfaceContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(GranaRadius.card),
-              side: BorderSide(
-                color: _focusedMode == _ModeFocus.server
-                    ? scheme.primary
-                    : scheme.outlineVariant,
-                width: _focusedMode == _ModeFocus.server ? 1.5 : 1,
-              ),
-            ),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(GranaRadius.card),
-              onTap: () => setState(() => _focusedMode = _ModeFocus.server),
-              child: Padding(
-                padding: const EdgeInsets.all(GranaSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.dns_outlined,
-                          size: 18,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: GranaSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            'Conectar ao meu servidor',
-                            style: textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+            duration: GranaMotion.duration(context, GranaMotion.fast),
+            decoration: modeCardDeco(_focusedMode == _ModeFocus.server),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => setState(() => _focusedMode = _ModeFocus.server),
+                child: Padding(
+                  padding: EdgeInsets.all(cardPad),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.dns_outlined,
+                            size: 19,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: GranaSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              'Conectar ao meu servidor',
+                              style: TextStyle(
+                                fontFamily: granaBrandFontFamily,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Para quem já roda sua instância com sincronização '
+                        'automática via Open Finance.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.32,
+                          color: scheme.onSurfaceVariant,
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Para quem já roda sua instância com sincronização '
-                      'automática via Open Finance.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
                       ),
-                    ),
-                    const SizedBox(height: GranaSpacing.sm),
-                    TextField(
-                      key: const Key('server_url_field'),
-                      controller: _serverUrlController,
-                      focusNode: _serverUrlFocus,
-                      keyboardType: TextInputType.url,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Endereço do servidor',
-                        hintText: 'https://financas.minha-rede.ts.net',
-                        prefixIcon: Icon(Icons.dns_outlined),
-                        isDense: true,
+                      SizedBox(height: cardGap),
+                      TextField(
+                        key: const Key('server_url_field'),
+                        controller: _serverUrlController,
+                        focusNode: _serverUrlFocus,
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Endereço do servidor',
+                          hintText: 'https://financas.minha-rede.ts.net',
+                          prefixIcon: Icon(Icons.dns_outlined),
+                          isDense: true,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: GranaSpacing.sm),
-                    FilledButton.icon(
-                      key: const Key('server_validate_button'),
-                      onPressed: _busy ? null : () => _validateServer(state),
-                      icon: _busy
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.check_circle_outline, size: 18),
-                      label: Text(
-                        _busy ? 'Validando servidor...' : 'Validar e continuar',
+                      SizedBox(height: cardGap),
+                      FilledButton.icon(
+                        key: const Key('server_validate_button'),
+                        style: primaryBtnStyle,
+                        onPressed: _busy ? null : () => _validateServer(state),
+                        icon: _busy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.check_circle_outline,
+                                size: 18,
+                              ),
+                        label: Text(
+                          _busy
+                              ? 'Validando servidor...'
+                              : 'Validar e continuar',
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        const SizedBox(height: GranaSpacing.sm),
+        SizedBox(height: cardGap),
 
         // Path 3: Explore deterministic demo
         MouseRegion(
           onEnter: (_) => setState(() => _focusedMode = _ModeFocus.demo),
-          child: Card(
+          child: AnimatedContainer(
             key: const Key('mode_demo_card'),
-            color: _focusedMode == _ModeFocus.demo
-                ? scheme.secondaryContainer
-                : scheme.surfaceContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(GranaRadius.card),
-              side: BorderSide(
-                color: _focusedMode == _ModeFocus.demo
-                    ? scheme.primary
-                    : scheme.outlineVariant,
-                width: _focusedMode == _ModeFocus.demo ? 1.5 : 1,
-              ),
-            ),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(GranaRadius.card),
-              onTap: () => setState(() => _focusedMode = _ModeFocus.demo),
-              child: Padding(
-                padding: const EdgeInsets.all(GranaSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.science_outlined,
-                          size: 18,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: GranaSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            'Explorar a demonstração',
-                            style: textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+            duration: GranaMotion.duration(context, GranaMotion.fast),
+            decoration: modeCardDeco(_focusedMode == _ModeFocus.demo),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => setState(() => _focusedMode = _ModeFocus.demo),
+                child: Padding(
+                  padding: EdgeInsets.all(cardPad),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.science_outlined,
+                            size: 19,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: GranaSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              'Explorar a demonstração',
+                              style: TextStyle(
+                                fontFamily: granaBrandFontFamily,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Teste com dados fictícios antes de colocar os seus.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: GranaSpacing.sm),
-                    OutlinedButton.icon(
-                      key: const Key('server_explore_demo_button'),
-                      onPressed: _busy ? null : () => _exploreDemo(state),
-                      icon: const Icon(Icons.science_outlined, size: 18),
-                      label: const Text('Explorar a demonstração'),
-                    ),
-                  ],
+                      const SizedBox(height: 3),
+                      Text(
+                        'Teste com dados fictícios antes de colocar os seus.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.32,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      SizedBox(height: cardGap),
+                      OutlinedButton.icon(
+                        key: const Key('server_explore_demo_button'),
+                        style: secondaryBtnStyle,
+                        onPressed: _busy ? null : () => _exploreDemo(state),
+                        icon: const Icon(Icons.science_outlined, size: 18),
+                        label: const Text('Explorar a demonstração'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1160,6 +1417,10 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
         const SizedBox(height: GranaSpacing.lg),
         FilledButton(
           key: const Key('setup_owner_submit_button'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, 50),
+            shape: const StadiumBorder(),
+          ),
           onPressed: _busy ? null : () => _submitOwnerSetup(state),
           child: Text(_busy ? 'Criando conta...' : 'Criar conta proprietária'),
         ),
@@ -1260,7 +1521,7 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
                 : 'Código do autenticador (2FA)',
             hintText: _useRecoveryCode
                 ? 'Ex.: ABCD-EFGH'
-                : '6 dígitos (dispensado no primeiro acesso)',
+                : '6 dígitos (opcional no 1º acesso)',
             prefixIcon: Icon(
               _useRecoveryCode
                   ? Icons.vpn_key_outlined
@@ -1287,6 +1548,10 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
         const SizedBox(height: GranaSpacing.md),
         FilledButton(
           key: const Key('login_submit_button'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, 50),
+            shape: const StadiumBorder(),
+          ),
           onPressed: _busy ? null : () => _submitLogin(state),
           child: Text(_busy ? 'Entrando...' : 'Entrar'),
         ),
@@ -1390,6 +1655,10 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
         const SizedBox(height: GranaSpacing.md),
         FilledButton(
           key: const Key('totp_confirm_button'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, 50),
+            shape: const StadiumBorder(),
+          ),
           onPressed: _busy ? null : () => _confirmTotp(state),
           child: Text(_busy ? 'Confirmando...' : 'Confirmar e ativar 2FA'),
         ),
@@ -1470,6 +1739,10 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
         const SizedBox(height: GranaSpacing.md),
         FilledButton(
           key: const Key('recovery_codes_continue_button'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, 50),
+            shape: const StadiumBorder(),
+          ),
           onPressed: _savedRecoveryCodes
               ? () async {
                   try {
