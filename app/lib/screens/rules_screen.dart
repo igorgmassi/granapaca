@@ -4,6 +4,8 @@ import '../finance/model.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_motion.dart';
 import 'onboarding_screen.dart';
 
 /// Rule management screen for user-created and profile rules (RF-27).
@@ -19,6 +21,7 @@ class RulesScreen extends StatelessWidget {
     final profileRules = state.rules
         .where((r) => r.layer == RuleLayer.profile)
         .toList(growable: false);
+    final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
@@ -35,6 +38,7 @@ class RulesScreen extends StatelessWidget {
           Expanded(
             child: state.rules.isEmpty
                 ? EmptyStateView(
+                    eyebrow: 'REGRAS AUTOMÁTICAS',
                     icon: Icons.rule_outlined,
                     title: 'Nenhuma regra personalizada ainda',
                     subtitle:
@@ -48,44 +52,66 @@ class RulesScreen extends StatelessWidget {
                       ),
                     ),
                   )
-                : Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: GranaSpacing.maxContentWidth,
-                      ),
-                      child: ListView(
+                : TocaScrollFadeEdge(
+                    topHeight: 14,
+                    bottomHeight: 20,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: GranaSpacing.maxContentWidth,
+                        ),
+                        child: ListView(
                         padding: const EdgeInsets.all(GranaSpacing.lg),
                         children: [
                           if (userRules.isNotEmpty) ...[
                             Text(
+                              'CRIADAS POR VOCÊ',
+                              style: granaSectionEyebrowStyle(scheme),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
                               'Minhas regras',
                               style: textTheme.titleMedium?.copyWith(
+                                fontFamily: granaBrandFontFamily,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: GranaSpacing.sm),
-                            for (final r in userRules) ...[
-                              _RuleCard(rule: r, state: state),
-                              const SizedBox(height: GranaSpacing.sm),
+                            for (final (i, r) in userRules.indexed) ...[
+                              TocaEntrance(
+                                delayMs: (i * 40).clamp(0, 200),
+                                child: _RuleCard(rule: r, state: state),
+                              ),
+                              const SizedBox(height: 10),
                             ],
                             const SizedBox(height: GranaSpacing.lg),
                           ],
                           if (profileRules.isNotEmpty) ...[
                             Text(
+                              'PERFIL INICIAL',
+                              style: granaSectionEyebrowStyle(scheme),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
                               'Regras do perfil',
                               style: textTheme.titleMedium?.copyWith(
+                                fontFamily: granaBrandFontFamily,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: GranaSpacing.sm),
-                            for (final r in profileRules) ...[
-                              _RuleCard(rule: r, state: state),
-                              const SizedBox(height: GranaSpacing.sm),
+                            for (final (i, r) in profileRules.indexed) ...[
+                              TocaEntrance(
+                                delayMs: (i * 40).clamp(0, 200),
+                                child: _RuleCard(rule: r, state: state),
+                              ),
+                              const SizedBox(height: 10),
                             ],
                           ],
                         ],
                       ),
                     ),
+                  ),
                   ),
           ),
         ],
@@ -103,9 +129,26 @@ class _RuleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
     final matchCount = state.ruleMatchCount(rule);
 
-    return Card(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: isDark ? scheme.surfaceContainerLow : Colors.white,
+        borderRadius: BorderRadius.circular(GranaRadius.card),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.60),
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+      ),
       child: Padding(
         padding: const EdgeInsets.all(GranaSpacing.lg),
         child: Column(
@@ -114,22 +157,63 @@ class _RuleCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? scheme.surfaceContainerHighest
+                        : const Color(0xFFF2F2F6),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: () {
+                      final clay = clayAssetForMerchantOrCategory(
+                        description: '${rule.merchantKey} ${rule.name}',
+                        category: rule.category,
+                      );
+                      if (clay != null) {
+                        return Image.asset(
+                          clay,
+                          width: 28,
+                          height: 28,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.medium,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.rule_outlined,
+                            size: 19,
+                            color: scheme.primary,
+                          ),
+                        );
+                      }
+                      return Icon(
+                        Icons.rule_outlined,
+                        size: 19,
+                        color: scheme.primary,
+                      );
+                    }(),
+                  ),
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         rule.name,
-                        style: const TextStyle(
+                        style: TextStyle(
+                          fontFamily: granaBrandFontFamily,
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
                       Text(
                         rule.explanation,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 12.5,
+                          height: 1.35,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
@@ -151,14 +235,30 @@ class _RuleCard extends StatelessWidget {
             ),
             const SizedBox(height: GranaSpacing.sm),
             Wrap(
-              spacing: GranaSpacing.sm,
-              runSpacing: 4,
+              spacing: 6,
+              runSpacing: 5,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (rule.category != null)
-                  Chip(
-                    label: Text(rule.category!.label),
-                    visualDensity: VisualDensity.compact,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? scheme.surfaceContainerHighest
+                          : const Color(0xFFF2F2F6),
+                      borderRadius: BorderRadius.circular(GranaRadius.pill),
+                    ),
+                    child: Text(
+                      rule.category!.label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
                   ),
                 if (rule.essentiality != null)
                   EssentialityBadge(essentiality: rule.essentiality!),
@@ -166,7 +266,7 @@ class _RuleCard extends StatelessWidget {
                 Text(
                   'Aplica-se a $matchCount transação(ões)',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     color: scheme.onSurfaceVariant,
                   ),
                 ),

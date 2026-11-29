@@ -5,6 +5,8 @@ import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
 import 'bank_detail_screen.dart';
 import 'local_account_sheet.dart';
 import 'receipts_export_screen.dart';
@@ -150,24 +152,34 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
         ),
         actions: [
           if (state.isLocalDeviceMode)
-            IconButton(
+            TocaCircleActionButton(
               tooltip: 'Adicionar conta local',
+              primaryAccent: true,
               onPressed: () => showAddLocalAccountSheet(context),
-              icon: const Icon(Icons.add_card_outlined),
+              icon: TocaIcon(
+                TocaIconKind.plus,
+                size: 19,
+                color: scheme.onPrimary,
+              ),
             )
           else
-            IconButton(
-              key: const Key('connections_sync_button'),
+            TocaCircleActionButton(
+              buttonKey: const Key('connections_sync_button'),
               tooltip: 'Sincronizar agora',
               onPressed: _syncing ? null : () => _handleRefresh(state),
               icon: _syncing
                   ? const SizedBox(
-                      width: 18,
-                      height: 18,
+                      width: 17,
+                      height: 17,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.sync_rounded),
+                  : Icon(
+                      Icons.sync_rounded,
+                      size: 19,
+                      color: scheme.onSurface,
+                    ),
             ),
+          const SizedBox(width: GranaSpacing.md),
         ],
       ),
       body: Column(

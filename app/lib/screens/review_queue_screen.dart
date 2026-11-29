@@ -5,6 +5,9 @@ import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
 
 /// Dedicated Review Queue ("A revisar") screen grouping uncategorized expenses
 /// by normalized merchant name with count, quick categorization, and
@@ -20,9 +23,19 @@ class ReviewQueueScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('A revisar')),
+      appBar: AppBar(
+        toolbarHeight: 62,
+        title: Text(
+          'A revisar',
+          style: textTheme.titleLarge?.copyWith(
+            fontFamily: granaBrandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
       body: Column(
         children: [
           if (state.isDemoMode)
@@ -34,174 +47,299 @@ class ReviewQueueScreen extends StatelessWidget {
             ),
           Expanded(
             child: groups.isEmpty
-                ? const EmptyStateView(
-                    icon: Icons.check_circle_outline_rounded,
-                    title: 'Tudo classificado por aqui!',
-                    subtitle:
-                        'Todas as suas despesas já possuem categoria. Quando '
-                        'aparecerem compras sem categoria, elas serão '
-                        'agrupadas aqui por estabelecimento.',
+                ? const TocaEntrance(
+                    delayMs: 30,
+                    durationMs: 360,
+                    slideY: 14,
+                    beginScale: 0.96,
+                    child: EmptyStateView(
+                      eyebrow: 'TUDO EM DIA',
+                      positive: true,
+                      icon: Icons.check_rounded,
+                      title: 'Tudo classificado por aqui!',
+                      subtitle:
+                          'Todas as suas despesas já possuem categoria. Quando '
+                          'aparecerem compras sem categoria, elas serão '
+                          'agrupadas aqui por estabelecimento.',
+                    ),
                   )
-                : Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: GranaSpacing.maxContentWidth,
-                      ),
-                      child: ListView(
-                        padding: const EdgeInsets.all(GranaSpacing.lg),
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(GranaSpacing.md),
+                : TocaScrollFadeEdge(
+                    topHeight: 14,
+                    bottomHeight: 20,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: GranaSpacing.maxContentWidth,
+                        ),
+                        child: ListView(
+                          padding: const EdgeInsets.all(GranaSpacing.lg),
+                          children: [
+                            TocaEntrance(
+                              delayMs: 0,
+                              durationMs: 280,
+                              child: Container(
+                            padding: const EdgeInsets.all(GranaSpacing.lg),
                             decoration: BoxDecoration(
-                              color: scheme.surfaceContainer,
+                              color: isDark
+                                  ? scheme.surfaceContainerLow
+                                  : Colors.white,
                               borderRadius: BorderRadius.circular(
-                                GranaRadius.chip,
+                                GranaRadius.bento,
                               ),
+                              border: Border.all(
+                                color: scheme.outlineVariant.withValues(
+                                  alpha: isDark ? 0.9 : 0.65,
+                                ),
+                              ),
+                              boxShadow: isDark
+                                  ? null
+                                  : [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.032,
+                                        ),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
                             ),
                             child: Row(
                               children: [
-                                Icon(
-                                  Icons.pending_actions_outlined,
-                                  color: scheme.primary,
-                                ),
-                                const SizedBox(width: GranaSpacing.md),
-                                Expanded(
-                                  child: Text(
-                                    '${groups.length} '
-                                    '${groups.length == 1 ? 'estabelecimento' : 'estabelecimentos'} '
-                                    '· $totalTxs '
-                                    '${totalTxs == 1 ? 'transação' : 'transações'} '
-                                    'sem categoria',
-                                    key: const Key('review_queue_summary'),
-                                    style: textTheme.titleSmall?.copyWith(
-                                      fontWeight: FontWeight.w700,
+                                Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: scheme.primary.withValues(
+                                      alpha: 0.14,
                                     ),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Center(
+                                    child: TocaIcon(
+                                      TocaIconKind.checklist,
+                                      size: 20,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'FILA DE REVISÃO',
+                                        style: granaSectionEyebrowStyle(scheme),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${groups.length} '
+                                        '${groups.length == 1 ? 'estabelecimento' : 'estabelecimentos'} '
+                                        '· $totalTxs '
+                                        '${totalTxs == 1 ? 'transação' : 'transações'} '
+                                        'sem categoria',
+                                        key: const Key('review_queue_summary'),
+                                        style: textTheme.titleSmall?.copyWith(
+                                          fontFamily: granaBrandFontFamily,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: GranaSpacing.lg),
-                          for (final group in groups) ...[
-                            Card(
-                              child: InkWell(
-                                key: Key('review_group_${group.merchantKey}'),
+                        ),
+                        const SizedBox(height: GranaSpacing.lg),
+                          for (final (idx, group) in groups.indexed) ...[
+                            TocaEntrance(
+                              delayMs: (55 + idx * 40).clamp(0, 220),
+                              durationMs: 300,
+                              child: TocaPressScale(
+                                pressedScale: 0.985,
+                                child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? scheme.surfaceContainerLow
+                                    : Colors.white,
                                 borderRadius: BorderRadius.circular(
                                   GranaRadius.card,
                                 ),
-                                onTap: () => _openQuickClassifySheet(
-                                  context,
-                                  state,
-                                  group,
+                                border: Border.all(
+                                  color: scheme.outlineVariant.withValues(
+                                    alpha: isDark ? 0.85 : 0.55,
+                                  ),
                                 ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(GranaSpacing.lg),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 44,
-                                        height: 44,
-                                        decoration: BoxDecoration(
-                                          color: tokens.milho.withValues(
-                                            alpha: 0.22,
+                                boxShadow: isDark
+                                    ? null
+                                    : [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.03,
                                           ),
-                                          shape: BoxShape.circle,
+                                          blurRadius: 14,
+                                          offset: const Offset(0, 4),
                                         ),
-                                        child: Icon(
-                                          Icons.help_outline_rounded,
-                                          color: tokens.sobreMilho,
-                                        ),
-                                      ),
-                                      const SizedBox(width: GranaSpacing.md),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              group.displayName,
-                                              style: textTheme.titleSmall
-                                                  ?.copyWith(
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
+                                      ],
+                              ),
+                              child: Material(
+                                color: Colors.transparent,
+                                borderRadius: BorderRadius.circular(
+                                  GranaRadius.card,
+                                ),
+                                child: InkWell(
+                                  key: Key('review_group_${group.merchantKey}'),
+                                  borderRadius: BorderRadius.circular(
+                                    GranaRadius.card,
+                                  ),
+                                  onTap: () => _openQuickClassifySheet(
+                                    context,
+                                    state,
+                                    group,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 44,
+                                          height: 44,
+                                          decoration: BoxDecoration(
+                                            color: tokens.milho.withValues(
+                                              alpha: 0.20,
                                             ),
-                                            const SizedBox(height: 4),
-                                            Wrap(
-                                              spacing: GranaSpacing.sm,
-                                              runSpacing: 4,
-                                              crossAxisAlignment:
-                                                  WrapCrossAlignment.center,
-                                              children: [
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 8,
-                                                        vertical: 2,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color: scheme
-                                                        .secondaryContainer,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          GranaRadius.chip,
-                                                        ),
-                                                  ),
-                                                  child: Text(
-                                                    '${group.count} '
-                                                    '${group.count == 1 ? 'transação' : 'transações'}',
-                                                    style: TextStyle(
-                                                      fontSize: 11,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            Icons.help_outline_rounded,
+                                            color: tokens.sobreMilho,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                group.displayName,
+                                                style: textTheme.titleSmall
+                                                    ?.copyWith(
+                                                      fontFamily:
+                                                          granaBrandFontFamily,
                                                       fontWeight:
                                                           FontWeight.w700,
-                                                      color: scheme
-                                                          .onSecondaryContainer,
+                                                    ),
+                                              ),
+                                              const SizedBox(height: 5),
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 4,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 2,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: isDark
+                                                          ? scheme
+                                                                .surfaceContainerHighest
+                                                          : const Color(
+                                                              0xFFF2F2F6,
+                                                            ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            GranaRadius.pill,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      '${group.count} '
+                                                      '${group.count == 1 ? 'transação' : 'transações'}',
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: scheme
+                                                            .onSurfaceVariant,
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
-                                                Text(
-                                                  'Sem categoria',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    color: scheme
-                                                        .onSurfaceVariant,
+                                                  Text(
+                                                    'Sem categoria',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
                                                   ),
+                                                ],
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: GranaSpacing.md),
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.end,
+                                          children: [
+                                            MoneyText(
+                                              cents: group.totalCents,
+                                              hideValues: state.hideValues,
+                                              smallCents: true,
+                                              centsScale: 0.74,
+                                              centsOpacity: 0.52,
+                                              style: tokens.valorLinha.copyWith(
+                                                fontFamily:
+                                                    granaBrandFontFamily,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 5),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 3,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: scheme.primary
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      GranaRadius.pill,
+                                                    ),
+                                              ),
+                                              child: Text(
+                                                'Classificar',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: scheme.primary,
                                                 ),
-                                              ],
+                                              ),
                                             ),
                                           ],
                                         ),
-                                      ),
-                                      const SizedBox(width: GranaSpacing.md),
-                                      Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.end,
-                                        children: [
-                                          MoneyText(
-                                            cents: group.totalCents,
-                                            hideValues: state.hideValues,
-                                            style: tokens.valorLinha,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'Classificar',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: scheme.primary,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: GranaSpacing.sm),
+                            ),
+                            ),
+                            const SizedBox(height: 10),
                           ],
                         ],
                       ),
                     ),
+                  ),
                   ),
           ),
         ],
@@ -321,6 +459,7 @@ class _QuickClassifySheetState extends State<_QuickClassifySheet> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
 
     return Padding(
@@ -336,8 +475,14 @@ class _QuickClassifySheetState extends State<_QuickClassifySheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
+              'CLASSIFICAÇÃO RÁPIDA',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
               widget.group.displayName,
               style: textTheme.titleLarge?.copyWith(
+                fontFamily: granaBrandFontFamily,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -352,7 +497,10 @@ class _QuickClassifySheetState extends State<_QuickClassifySheet> {
             const SizedBox(height: GranaSpacing.lg),
             Text(
               'Escolha uma categoria',
-              style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: textTheme.labelLarge?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(height: GranaSpacing.sm),
             Wrap(
@@ -360,18 +508,66 @@ class _QuickClassifySheetState extends State<_QuickClassifySheet> {
               runSpacing: GranaSpacing.sm,
               children: [
                 for (final c in SpendingCategory.values)
-                  ChoiceChip(
-                    key: Key('review_cat_${c.name}'),
-                    label: Text(c.label),
-                    selected: _selectedCategory == c,
-                    onSelected: (_) => setState(() => _selectedCategory = c),
-                  ),
+                  () {
+                    final selected = _selectedCategory == c;
+                    return Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: Key('review_cat_${c.name}'),
+                        onTap: () => setState(() => _selectedCategory = c),
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        child: AnimatedContainer(
+                          duration: GranaMotion.duration(
+                            context,
+                            GranaMotion.fast,
+                          ),
+                          padding: const EdgeInsets.fromLTRB(8, 6, 13, 6),
+                          decoration: granaFlamePillDecoration(
+                            context,
+                            selected: selected,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CategoryClayIcon(
+                                category: c,
+                                size: 22,
+                                fallbackIconSize: 16,
+                                fallbackColor: selected
+                                    ? Colors.white
+                                    : tokens.colorForCategory(c),
+                              ),
+                              const SizedBox(width: 7),
+                              Text(
+                                c.label,
+                                style: TextStyle(
+                                  fontFamily: selected
+                                      ? granaBrandFontFamily
+                                      : granaUiFontFamily,
+                                  fontSize: 12.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: selected
+                                      ? Colors.white
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }(),
               ],
             ),
             const SizedBox(height: GranaSpacing.lg),
             Text(
               'Essencialidade (opcional e independente)',
-              style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: textTheme.labelLarge?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(height: GranaSpacing.sm),
             Wrap(
@@ -379,16 +575,49 @@ class _QuickClassifySheetState extends State<_QuickClassifySheet> {
               runSpacing: GranaSpacing.sm,
               children: [
                 for (final e in Essentiality.values)
-                  ChoiceChip(
-                    key: Key('review_ess_${e.name}'),
-                    label: Text(e.label),
-                    selected: _selectedEssentiality == e,
-                    onSelected: (_) => setState(() {
-                      _selectedEssentiality = _selectedEssentiality == e
-                          ? null
-                          : e;
-                    }),
-                  ),
+                  () {
+                    final selected = _selectedEssentiality == e;
+                    return Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: Key('review_ess_${e.name}'),
+                        onTap: () => setState(() {
+                          _selectedEssentiality =
+                              _selectedEssentiality == e ? null : e;
+                        }),
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        child: AnimatedContainer(
+                          duration: GranaMotion.duration(
+                            context,
+                            GranaMotion.fast,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: granaFlamePillDecoration(
+                            context,
+                            selected: selected,
+                          ),
+                          child: Text(
+                            e.label,
+                            style: TextStyle(
+                              fontFamily: selected
+                                  ? granaBrandFontFamily
+                                  : granaUiFontFamily,
+                              fontSize: 12.5,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: selected
+                                  ? Colors.white
+                                  : scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }(),
               ],
             ),
             const SizedBox(height: GranaSpacing.xl),
