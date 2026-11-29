@@ -9,6 +9,10 @@ import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
+import '../widgets/toca_option_sheet.dart';
 import 'spending_analytics_widgets.dart';
 import 'spending_planning_tab.dart';
 
@@ -35,43 +39,186 @@ class _SpendingScreenState extends State<SpendingScreen> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            GranaSpacing.lg,
-            GranaSpacing.md,
-            GranaSpacing.lg,
-            GranaSpacing.sm,
-          ),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<int>(
-              key: const Key('spending_subtab_switcher'),
-              segments: const [
-                ButtonSegment<int>(
-                  value: 0,
-                  label: Text('Análise'),
-                  icon: Icon(Icons.pie_chart_outline_rounded),
-                ),
-                ButtonSegment<int>(
-                  value: 1,
-                  label: Text('Planejamento'),
-                  icon: Icon(Icons.flag_outlined),
-                ),
-              ],
-              selected: {_selectedSubTab},
-              onSelectionChanged: (selected) =>
-                  setState(() => _selectedSubTab = selected.first),
+    Widget buildSubTabPill({
+      required int value,
+      required String label,
+      required Widget icon,
+    }) {
+      final selected = _selectedSubTab == value;
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => setState(() => _selectedSubTab = value),
+            borderRadius: BorderRadius.circular(GranaRadius.pill),
+            child: AnimatedContainer(
+              duration: GranaMotion.duration(context, GranaMotion.fast),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                gradient: selected
+                    ? LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [tokens.accentPillStart, tokens.accentPillEnd],
+                      )
+                    : null,
+                borderRadius: BorderRadius.circular(GranaRadius.pill),
+                boxShadow: selected
+                    ? [
+                        BoxShadow(
+                          color: tokens.accentGlow.withValues(
+                            alpha: isDark ? 0.34 : 0.28,
+                          ),
+                          blurRadius: 14,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  icon,
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: granaBrandFontFamily,
+                        fontSize: 13.5,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w600,
+                        color: selected
+                            ? Colors.white
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+      );
+    }
+
+    return Column(
+      children: [
+        TocaEntrance(
+          delayMs: 20,
+          durationMs: 420,
+          slideY: 20,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              GranaSpacing.lg,
+              GranaSpacing.md,
+              GranaSpacing.lg,
+              GranaSpacing.sm,
+            ),
+            child: Container(
+              key: const Key('spending_subtab_switcher'),
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: isDark ? scheme.surfaceContainerLow : Colors.white,
+                borderRadius: BorderRadius.circular(GranaRadius.pill),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(
+                    alpha: isDark ? 0.9 : 0.7,
+                  ),
+                ),
+                boxShadow: isDark
+                    ? null
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.035),
+                          blurRadius: 14,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+              ),
+              child: Row(
+                children: [
+                  buildSubTabPill(
+                    value: 0,
+                    label: 'Análise',
+                    icon: TocaIcon(
+                      TocaIconKind.analytics,
+                      size: 17,
+                      filled: _selectedSubTab == 0,
+                      color: _selectedSubTab == 0
+                          ? Colors.white
+                          : scheme.onSurfaceVariant,
+                      cutoutColor: const Color(0xFFEF5D1B),
+                    ),
+                  ),
+                  buildSubTabPill(
+                    value: 1,
+                    label: 'Planejamento',
+                    icon: Icon(
+                      Icons.flag_rounded,
+                      size: 17,
+                      color: _selectedSubTab == 1
+                          ? Colors.white
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
         Expanded(
-          child: _selectedSubTab == 0
-              ? _buildAnalysisTab(context, state)
-              : const SpendingPlanningTab(),
+          child: TocaScrollFadeEdge(
+            topHeight: 16,
+            bottomHeight: 22,
+            child: AnimatedSwitcher(
+              duration: GranaMotion.duration(
+                context,
+                const Duration(milliseconds: 105),
+              ),
+              reverseDuration: GranaMotion.duration(
+                context,
+                const Duration(milliseconds: 105),
+              ),
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) {
+                final isIncoming =
+                    child.key == ValueKey<int>(_selectedSubTab);
+                if (isIncoming) {
+                  return child;
+                }
+                final dir = _selectedSubTab == 1 ? 1.0 : -1.0;
+                return FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: Offset(-dir * 0.025, 0.0),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.985,
+                        end: 1.0,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                );
+              },
+              child: KeyedSubtree(
+                key: ValueKey<int>(_selectedSubTab),
+                child: _selectedSubTab == 0
+                    ? _buildAnalysisTab(context, state)
+                    : const SpendingPlanningTab(),
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -163,6 +310,67 @@ class _SpendingScreenState extends State<SpendingScreen> {
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 840;
 
+        final scheme = Theme.of(context).colorScheme;
+
+        Widget buildFilterPill({
+          required Key key,
+          required String label,
+          required bool selected,
+          required VoidCallback onTap,
+          bool hasDropdown = false,
+        }) {
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: key,
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(GranaRadius.pill),
+              child: AnimatedContainer(
+                duration: GranaMotion.duration(context, GranaMotion.fast),
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  7,
+                  hasDropdown ? 10 : 14,
+                  7,
+                ),
+                decoration: granaFlamePillDecoration(
+                  context,
+                  selected: selected,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: selected
+                            ? granaBrandFontFamily
+                            : granaUiFontFamily,
+                        fontSize: 12.5,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w600,
+                        color: selected
+                            ? Colors.white
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (hasDropdown) ...[
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.arrow_drop_down_rounded,
+                        size: 18,
+                        color: selected
+                            ? Colors.white
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
         final filterBar = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -172,11 +380,11 @@ class _SpendingScreenState extends State<SpendingScreen> {
                 children: [
                   for (final (i, m) in state.availableMonths.indexed) ...[
                     if (i > 0) const SizedBox(width: GranaSpacing.sm),
-                    ChoiceChip(
+                    buildFilterPill(
                       key: Key('spending_month_${m.year}_${m.month}'),
-                      label: Text(formatShortMonth(m)),
+                      label: formatShortMonth(m),
                       selected: m.year == month.year && m.month == month.month,
-                      onSelected: (_) => state.setSpendingFilters(month: m),
+                      onTap: () => state.setSpendingFilters(month: m),
                     ),
                   ],
                 ],
@@ -187,42 +395,33 @@ class _SpendingScreenState extends State<SpendingScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  ChoiceChip(
+                  buildFilterPill(
                     key: const Key('spending_bank_all'),
-                    label: const Text('Todos os bancos'),
+                    label: 'Todos os bancos',
                     selected: state.spendingBankId == null,
-                    onSelected: (_) => state.setSpendingFilters(
+                    onTap: () => state.setSpendingFilters(
                       clearBank: true,
                       clearAccount: true,
                     ),
                   ),
                   for (final b in data.banks) ...[
                     const SizedBox(width: GranaSpacing.sm),
-                    ChoiceChip(
+                    buildFilterPill(
                       key: Key('spending_bank_${b.id}'),
-                      label: Text(b.name),
+                      label: b.name,
                       selected: state.spendingBankId == b.id,
-                      onSelected: (_) => state.setSpendingFilters(bankId: b.id),
+                      onTap: () => state.setSpendingFilters(bankId: b.id),
                     ),
                   ],
-                  const SizedBox(width: GranaSpacing.md),
-                  FilterChip(
+                  const SizedBox(width: GranaSpacing.sm),
+                  buildFilterPill(
                     key: const Key('spending_account_picker'),
-                    label: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          state.spendingAccountId == null
-                              ? 'Todas as contas'
-                              : data.account(state.spendingAccountId!).name,
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(Icons.arrow_drop_down_rounded, size: 18),
-                      ],
-                    ),
+                    label: state.spendingAccountId == null
+                        ? 'Todas as contas'
+                        : data.account(state.spendingAccountId!).name,
                     selected: state.spendingAccountId != null,
-                    showCheckmark: false,
-                    onSelected: (_) => _pickAccount(
+                    hasDropdown: true,
+                    onTap: () => _pickAccount(
                       context,
                       state,
                       availableAccounts,
@@ -242,6 +441,7 @@ class _SpendingScreenState extends State<SpendingScreen> {
               filterBar,
               const SizedBox(height: GranaSpacing.xl),
               EmptyStateView(
+                eyebrow: 'PERÍODO TRANQUILO',
                 icon: Icons.pie_chart_outline_rounded,
                 title: 'Sem gastos neste período',
                 subtitle:
@@ -297,50 +497,128 @@ class _SpendingScreenState extends State<SpendingScreen> {
         return ListView(
           padding: const EdgeInsets.all(GranaSpacing.lg),
           children: [
-            filterBar,
+            TocaEntrance(
+              delayMs: 85,
+              durationMs: 460,
+              slideY: 26,
+              child: filterBar,
+            ),
             const SizedBox(height: GranaSpacing.lg),
             if (isDesktop) ...[
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: donutCard),
+                  Expanded(
+                    child: TocaEntrance(
+                      delayMs: 170,
+                      durationMs: 520,
+                      slideY: 36,
+                      beginScale: 0.94,
+                      child: donutCard,
+                    ),
+                  ),
                   const SizedBox(width: GranaSpacing.lg),
-                  Expanded(child: rankingCard),
+                  Expanded(
+                    child: TocaEntrance(
+                      delayMs: 265,
+                      durationMs: 520,
+                      slideY: 34,
+                      beginScale: 0.945,
+                      child: rankingCard,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: GranaSpacing.lg),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: heatmapCard),
+                  Expanded(
+                    child: TocaEntrance(
+                      delayMs: 345,
+                      durationMs: 500,
+                      slideY: 30,
+                      child: heatmapCard,
+                    ),
+                  ),
                   const SizedBox(width: GranaSpacing.lg),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        ruleCard,
+                        TocaEntrance(
+                          delayMs: 420,
+                          durationMs: 500,
+                          slideY: 30,
+                          child: ruleCard,
+                        ),
                         const SizedBox(height: GranaSpacing.lg),
-                        comparisonCard,
+                        TocaEntrance(
+                          delayMs: 495,
+                          durationMs: 500,
+                          slideY: 30,
+                          child: comparisonCard,
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
             ] else ...[
-              donutCard,
+              TocaEntrance(
+                delayMs: 170,
+                durationMs: 520,
+                slideY: 36,
+                beginScale: 0.94,
+                child: donutCard,
+              ),
               const SizedBox(height: GranaSpacing.lg),
-              rankingCard,
+              TocaEntrance(
+                delayMs: 270,
+                durationMs: 520,
+                slideY: 34,
+                beginScale: 0.945,
+                child: rankingCard,
+              ),
               const SizedBox(height: GranaSpacing.lg),
-              heatmapCard,
+              TocaEntrance(
+                delayMs: 45,
+                durationMs: 420,
+                slideY: 22,
+                child: heatmapCard,
+              ),
               const SizedBox(height: GranaSpacing.lg),
-              ruleCard,
+              TocaEntrance(
+                delayMs: 45,
+                durationMs: 420,
+                slideY: 22,
+                child: ruleCard,
+              ),
               const SizedBox(height: GranaSpacing.lg),
-              comparisonCard,
+              TocaEntrance(
+                delayMs: 45,
+                durationMs: 420,
+                slideY: 22,
+                child: comparisonCard,
+              ),
             ],
           ],
         );
       },
     );
+  }
+
+  IconData _iconForAccountKind(AccountKind kind) {
+    switch (kind) {
+      case AccountKind.checking:
+        return Icons.account_balance_wallet_outlined;
+      case AccountKind.savings:
+        return Icons.savings_outlined;
+      case AccountKind.creditCard:
+        return Icons.credit_card_outlined;
+      case AccountKind.cash:
+        return Icons.payments_outlined;
+    }
   }
 
   Future<void> _pickAccount(
@@ -349,42 +627,45 @@ class _SpendingScreenState extends State<SpendingScreen> {
     List<Account> accounts,
     Dataset data,
   ) {
-    return showModalBottomSheet<void>(
+    final scheme = Theme.of(context).colorScheme;
+    return showTocaOptionSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: GranaSpacing.lg),
-        children: [
-          const ListTile(
-            title: Text(
-              'Filtrar gastos por conta',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+      eyebrow: 'Filtrar gastos',
+      title: 'Filtrar por conta',
+      options: [
+        TocaSheetOption(
+          title: 'Todas as contas',
+          subtitle: 'Somar gastos de todas as contas e cartões',
+          icon: TocaIcon(
+            TocaIconKind.wallet,
+            size: 20,
+            color: state.spendingAccountId == null
+                ? scheme.primary
+                : scheme.onSurface,
           ),
-          ListTile(
-            title: const Text('Todas as contas'),
-            trailing: state.spendingAccountId == null
-                ? const Icon(Icons.check)
-                : null,
-            onTap: () {
-              state.setSpendingFilters(clearAccount: true);
-              Navigator.of(sheetContext).pop();
-            },
-          ),
-          for (final a in accounts)
-            ListTile(
-              title: Text('${a.name} (${data.bank(a.bankId).name})'),
-              trailing: state.spendingAccountId == a.id
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                state.setSpendingFilters(accountId: a.id);
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-        ],
-      ),
+          selected: state.spendingAccountId == null,
+          onTap: () => state.setSpendingFilters(clearAccount: true),
+        ),
+        for (final a in accounts)
+          () {
+            final isSelected = state.spendingAccountId == a.id;
+            final bankName = data.bank(a.bankId).name;
+            final subtitle = bankName == a.name
+                ? a.kind.label
+                : '$bankName · ${a.kind.label}';
+            return TocaSheetOption(
+              title: a.name,
+              subtitle: subtitle,
+              icon: Icon(
+                _iconForAccountKind(a.kind),
+                size: 20,
+                color: isSelected ? scheme.primary : scheme.onSurface,
+              ),
+              selected: isSelected,
+              onTap: () => state.setSpendingFilters(accountId: a.id),
+            );
+          }(),
+      ],
     );
   }
 }
@@ -493,15 +774,26 @@ class DonutChartWidget extends StatelessWidget {
         .map((s) => '${s.label}: ${formatPercent(s.share)}')
         .join(', ');
 
+    final isDark = scheme.brightness == Brightness.dark;
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(GranaSpacing.xl),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
+              'DISTRIBUIÇÃO',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
               'Distribuição por categoria',
               style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -524,35 +816,57 @@ class DonutChartWidget extends StatelessWidget {
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        CustomPaint(
-                          size: const Size.square(chartSize),
-                          painter: _DonutPainter(
-                            segments: segments,
-                            gapColor: scheme.surfaceContainerLow,
+                        TweenAnimationBuilder<double>(
+                          key: ValueKey<String>(
+                            'donut-$totalCents-${segments.length}',
+                          ),
+                          tween: Tween<double>(begin: 0.0, end: 1.0),
+                          duration: GranaMotion.duration(
+                            context,
+                            const Duration(milliseconds: 460),
+                          ),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, progress, _) => CustomPaint(
+                            size: const Size.square(chartSize),
+                            painter: _DonutPainter(
+                              segments: segments,
+                              gapColor: scheme.surfaceContainerLow,
+                              progress: progress,
+                            ),
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.all(40),
+                          padding: const EdgeInsets.all(38),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
                                 'Total',
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                   color: scheme.onSurfaceVariant,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              MoneyText(
-                                key: const Key('spending_donut_total'),
-                                cents: totalCents,
-                                hideValues: hideValues,
-                                style: tokens.valorGrande.copyWith(
-                                  fontSize: 18,
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: TocaAnimatedMoneyText(
+                                  key: const Key('spending_donut_total'),
+                                  cents: totalCents,
+                                  hideValues: hideValues,
+                                  smallCents: true,
+                                  centsScale: 0.72,
+                                  centsOpacity: 0.55,
+                                  animateFromZero: true,
+                                  duration: const Duration(milliseconds: 520),
+                                  style: tokens.valorGrande.copyWith(
+                                    fontFamily: granaBrandFontFamily,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                  textAlign: TextAlign.center,
                                 ),
-                                textAlign: TextAlign.center,
                               ),
                             ],
                           ),
@@ -577,49 +891,95 @@ class DonutChartWidget extends StatelessWidget {
                   category: seg.category,
                   uncategorizedOnly: seg.isUncategorized,
                 ),
-                borderRadius: BorderRadius.circular(GranaRadius.chip),
+                borderRadius: BorderRadius.circular(14),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: GranaSpacing.sm,
-                    vertical: 10,
+                    horizontal: GranaSpacing.xs,
+                    vertical: 8,
                   ),
                   child: Row(
                     children: [
                       Container(
-                        width: 12,
-                        height: 12,
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? scheme.surfaceContainerHighest
+                              : const Color(0xFFF2F2F6),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: seg.category != null &&
+                                  clayAssetForCategory(seg.category) != null
+                              ? CategoryClayIcon(
+                                  category: seg.category,
+                                  size: 24,
+                                  fallbackColor: seg.color,
+                                )
+                              : Container(
+                                  width: 11,
+                                  height: 11,
+                                  decoration: BoxDecoration(
+                                    color: seg.color,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        width: 8,
+                        height: 8,
                         decoration: BoxDecoration(
                           color: seg.color,
                           shape: BoxShape.circle,
                         ),
                       ),
-                      const SizedBox(width: GranaSpacing.md),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           seg.label,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontFamily: granaBrandFontFamily,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
+                          ),
                         ),
                       ),
                       if (!hideValues) ...[
                         MoneyText(
                           cents: seg.cents,
                           hideValues: false,
-                          style: tokens.valorLinha.copyWith(fontSize: 14),
+                          smallCents: true,
+                          centsScale: 0.76,
+                          centsOpacity: 0.52,
+                          style: tokens.valorLinha.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        const SizedBox(width: GranaSpacing.md),
+                        const SizedBox(width: GranaSpacing.sm),
                       ],
                       SizedBox(
-                        width: 48,
+                        width: 44,
                         child: Text(
                           formatPercent(seg.share),
                           textAlign: TextAlign.end,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w700,
                             color: scheme.onSurfaceVariant,
                             fontFeatures: GranaTokens.tabularFeatures,
                           ),
                         ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
                       ),
                     ],
                   ),
@@ -633,13 +993,21 @@ class DonutChartWidget extends StatelessWidget {
 }
 
 class _DonutPainter extends CustomPainter {
-  const _DonutPainter({required this.segments, required this.gapColor});
+  const _DonutPainter({
+    required this.segments,
+    required this.gapColor,
+    this.progress = 1.0,
+  });
 
   final List<_DonutSegment> segments;
   final Color gapColor;
+  final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    if (p <= 0.0) return;
+
     final center = Offset(size.width / 2, size.height / 2);
     const strokeWidth = 28.0;
     final radius = size.width / 2 - strokeWidth / 2 - 4;
@@ -650,22 +1018,31 @@ class _DonutPainter extends CustomPainter {
     var startAngle = -math.pi / 2;
 
     for (final seg in segments) {
-      final rawSweep = seg.share * 2 * math.pi;
-      final sweep = math.max(0.01, rawSweep - gapRadians);
+      final rawSweep = seg.share * 2 * math.pi * p;
+      final effectiveGap = gapRadians * p;
+      final sweep = math.max(0.005, rawSweep - effectiveGap);
       final paint = Paint()
         ..color = seg.color
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.butt;
 
-      canvas.drawArc(rect, startAngle + gapRadians / 2, sweep, false, paint);
+      canvas.drawArc(
+        rect,
+        startAngle + effectiveGap / 2,
+        sweep,
+        false,
+        paint,
+      );
       startAngle += rawSweep;
     }
   }
 
   @override
   bool shouldRepaint(_DonutPainter oldDelegate) =>
-      oldDelegate.segments != segments || oldDelegate.gapColor != gapColor;
+      oldDelegate.segments != segments ||
+      oldDelegate.gapColor != gapColor ||
+      oldDelegate.progress != progress;
 }
 
 /// Horizontal bar ranking showing ALL categories (including "Sem categoria")
@@ -690,15 +1067,26 @@ class CategoryRankingWidget extends StatelessWidget {
     final maxCents = ranking.first.cents;
     final animDuration = GranaMotion.duration(context);
 
+    final isDark = scheme.brightness == Brightness.dark;
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(GranaSpacing.xl),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
+              'RANKING',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
               'Ranking de categorias',
               style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -716,30 +1104,46 @@ class CategoryRankingWidget extends StatelessWidget {
                       : 'ranking_row_uncategorized',
                 ),
                 onTap: () => onSelectCategory(item.category),
-                borderRadius: BorderRadius.circular(GranaRadius.chip),
+                borderRadius: BorderRadius.circular(14),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: GranaSpacing.sm,
-                    vertical: 10,
+                    horizontal: GranaSpacing.xs,
+                    vertical: 9,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          Icon(
-                            iconForOptionalCategory(item.category),
-                            size: 18,
-                            color: tokens.colorForOptionalCategory(
-                              item.category,
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? scheme.surfaceContainerHighest
+                                  : const Color(0xFFF2F2F6),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(
+                              child: CategoryClayIcon(
+                                category: item.category,
+                                size: 24,
+                                fallbackIconSize: 17,
+                                fallbackColor: tokens.colorForOptionalCategory(
+                                  item.category,
+                                ),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: GranaSpacing.sm),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               spendingCategoryLabel(item.category),
-                              style: const TextStyle(
+                              style: TextStyle(
+                                fontFamily: granaBrandFontFamily,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w600,
+                                color: scheme.onSurface,
                               ),
                             ),
                           ),
@@ -747,17 +1151,24 @@ class CategoryRankingWidget extends StatelessWidget {
                             MoneyText(
                               cents: item.cents,
                               hideValues: false,
-                              style: tokens.valorLinha.copyWith(fontSize: 14),
+                              smallCents: true,
+                              centsScale: 0.76,
+                              centsOpacity: 0.52,
+                              style: tokens.valorLinha.copyWith(
+                                fontFamily: granaBrandFontFamily,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                            const SizedBox(width: GranaSpacing.md),
+                            const SizedBox(width: GranaSpacing.sm),
                           ],
                           SizedBox(
-                            width: 48,
+                            width: 44,
                             child: Text(
                               formatPercent(item.share),
                               textAlign: TextAlign.end,
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
                                 color: scheme.onSurfaceVariant,
                                 fontFeatures: GranaTokens.tabularFeatures,
@@ -770,7 +1181,7 @@ class CategoryRankingWidget extends StatelessWidget {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(GranaRadius.pill),
                         child: Container(
-                          height: 10,
+                          height: 8,
                           color: scheme.surfaceContainerHighest,
                           alignment: Alignment.centerLeft,
                           child: TweenAnimationBuilder<double>(
@@ -783,8 +1194,13 @@ class CategoryRankingWidget extends StatelessWidget {
                                 FractionallySizedBox(
                                   widthFactor: value.clamp(0.02, 1.0),
                                   child: Container(
-                                    color: tokens.colorForOptionalCategory(
-                                      item.category,
+                                    decoration: BoxDecoration(
+                                      color: tokens.colorForOptionalCategory(
+                                        item.category,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        GranaRadius.pill,
+                                      ),
                                     ),
                                   ),
                                 ),

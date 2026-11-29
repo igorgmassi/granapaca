@@ -7,6 +7,8 @@ import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_motion.dart';
 
 /// Planejamento tab inside Gastos: End-of-Month Projection (excluding
 /// atypical expenses), Monthly Category Budgets, Financial Goals with
@@ -103,54 +105,129 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
       (sum, s) => sum + s.averageCents,
     );
 
+    final isDark = scheme.brightness == Brightness.dark;
+
     return ListView(
-      padding: const EdgeInsets.all(GranaSpacing.lg),
+      padding: const EdgeInsets.fromLTRB(
+        GranaSpacing.lg,
+        GranaSpacing.md,
+        GranaSpacing.lg,
+        GranaSpacing.xxl,
+      ),
       children: [
         // Month selector
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final (i, m) in state.availableMonths.indexed) ...[
-                if (i > 0) const SizedBox(width: GranaSpacing.sm),
-                ChoiceChip(
-                  key: Key('planning_month_${m.year}_${m.month}'),
-                  label: Text(formatShortMonth(m)),
-                  selected: m.year == month.year && m.month == month.month,
-                  onSelected: (_) => state.setSpendingFilters(month: m),
-                ),
+        TocaEntrance(
+          delayMs: 0,
+          durationMs: 400,
+          slideY: 16,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (i, m) in state.availableMonths.indexed) ...[
+                  if (i > 0) const SizedBox(width: GranaSpacing.sm),
+                  () {
+                    final isSelected =
+                        m.year == month.year && m.month == month.month;
+                    return Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: Key('planning_month_${m.year}_${m.month}'),
+                        onTap: () => state.setSpendingFilters(month: m),
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        child: AnimatedContainer(
+                          duration: GranaMotion.duration(
+                            context,
+                            GranaMotion.fast,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
+                          decoration: granaFlamePillDecoration(
+                            context,
+                            selected: isSelected,
+                          ),
+                          child: Text(
+                            formatShortMonth(m),
+                            style: TextStyle(
+                              fontFamily: isSelected
+                                  ? granaBrandFontFamily
+                                  : granaUiFontFamily,
+                              fontSize: 12.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: isSelected
+                                  ? Colors.white
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }(),
+                ],
               ],
-            ],
+            ),
           ),
         ),
         const SizedBox(height: GranaSpacing.lg),
 
         // 1. End-of-Month Projection (excluding atypical expenses)
-        Card(
-          key: const Key('planning_projection_card'),
+        TocaEntrance(
+          delayMs: 70,
+          child: Card(
+            key: const Key('planning_projection_card'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(GranaRadius.bento),
+            side: granaLuxuryBorderSide(scheme),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(GranaSpacing.xl),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.trending_up_rounded, color: scheme.primary),
-                    const SizedBox(width: GranaSpacing.sm),
                     Expanded(
-                      child: Text(
-                        'Projeção de fim do mês',
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'RITMO DO MÊS',
+                            style: granaSectionEyebrowStyle(scheme),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Projeção de fim do mês',
+                            style: textTheme.titleMedium?.copyWith(
+                              fontFamily: granaBrandFontFamily,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      'Dia ${projection.elapsedDays} de ${projection.totalDays}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : const Color(0xFFF2F2F6),
+                        borderRadius: BorderRadius.circular(GranaRadius.pill),
+                      ),
+                      child: Text(
+                        'Dia ${projection.elapsedDays} de ${projection.totalDays}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ],
@@ -180,11 +257,19 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        MoneyText(
+                        TocaAnimatedMoneyText(
                           key: const Key('planning_projected_regular'),
                           cents: projection.projectedRegularCents,
                           hideValues: state.hideValues,
-                          style: tokens.valorGrande,
+                          smallCents: true,
+                          centsScale: 0.68,
+                          centsOpacity: 0.52,
+                          animateFromZero: true,
+                          duration: const Duration(milliseconds: 520),
+                          style: tokens.valorGrande.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ],
                     ),
@@ -198,11 +283,19 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        MoneyText(
+                        const SizedBox(height: 4),
+                        TocaAnimatedMoneyText(
                           cents: projection.regularSpentCents,
                           hideValues: state.hideValues,
-                          style: tokens.valorLinha,
+                          smallCents: true,
+                          centsScale: 0.74,
+                          centsOpacity: 0.52,
+                          animateFromZero: true,
+                          duration: const Duration(milliseconds: 520),
+                          style: tokens.valorLinha.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ],
                     ),
@@ -251,12 +344,19 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
               ],
             ),
           ),
+          ),
         ),
         const SizedBox(height: GranaSpacing.lg),
 
         // 2. Monthly Category Budgets
-        Card(
-          key: const Key('planning_budgets_card'),
+        TocaEntrance(
+          delayMs: 145,
+          child: Card(
+            key: const Key('planning_budgets_card'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(GranaRadius.bento),
+            side: granaLuxuryBorderSide(scheme),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(GranaSpacing.xl),
             child: Column(
@@ -265,11 +365,22 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'Orçamentos mensais',
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'LIMITES',
+                            style: granaSectionEyebrowStyle(scheme),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Orçamentos mensais',
+                            style: textTheme.titleMedium?.copyWith(
+                              fontFamily: granaBrandFontFamily,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     TextButton.icon(
@@ -310,19 +421,35 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                           children: [
                             Row(
                               children: [
-                                Icon(
-                                  iconForCategory(budget.category),
-                                  size: 18,
-                                  color: tokens.colorForCategory(
-                                    budget.category,
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.06)
+                                        : const Color(0xFFF2F2F6),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Center(
+                                    child: CategoryClayIcon(
+                                      category: budget.category,
+                                      size: 24,
+                                      fallbackIconSize: 17,
+                                      fallbackColor: tokens.colorForCategory(
+                                        budget.category,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: GranaSpacing.sm),
+                                const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
                                     budget.category.label,
-                                    style: const TextStyle(
+                                    style: TextStyle(
+                                      fontFamily: granaBrandFontFamily,
+                                      fontSize: 14,
                                       fontWeight: FontWeight.w700,
+                                      color: scheme.onSurface,
                                     ),
                                   ),
                                 ),
@@ -419,9 +546,45 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                         height: 10,
                                         color: scheme.surfaceContainerHighest,
                                         alignment: Alignment.centerLeft,
-                                        child: FractionallySizedBox(
-                                          widthFactor: ratio.clamp(0.0, 1.0),
-                                          child: Container(color: barColor),
+                                        child: TweenAnimationBuilder<double>(
+                                          tween: Tween<double>(
+                                            begin: 0.0,
+                                            end: ratio.clamp(0.0, 1.0),
+                                          ),
+                                          duration: GranaMotion.duration(
+                                            context,
+                                            const Duration(milliseconds: 440),
+                                          ),
+                                          curve: Curves.easeOutCubic,
+                                          builder: (context, factor, _) =>
+                                              FractionallySizedBox(
+                                                widthFactor: factor,
+                                                child: Container(
+                                                  decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      colors: [
+                                                        Color.lerp(
+                                                              barColor,
+                                                              Colors.black,
+                                                              0.12,
+                                                            ) ??
+                                                            barColor,
+                                                        barColor,
+                                                        Color.lerp(
+                                                              barColor,
+                                                              Colors.white,
+                                                              0.22,
+                                                            ) ??
+                                                            barColor,
+                                                      ],
+                                                    ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          GranaRadius.pill,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
                                         ),
                                       ),
                                     ),
@@ -447,12 +610,17 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
               ],
             ),
           ),
+          ),
         ),
         const SizedBox(height: GranaSpacing.lg),
 
         // 3. Financial Goals
-        Card(
-          key: const Key('planning_goals_card'),
+        TocaEntrance(
+          delayMs: 40,
+          durationMs: 360,
+          slideY: 14,
+          child: Card(
+            key: const Key('planning_goals_card'),
           child: Padding(
             padding: const EdgeInsets.all(GranaSpacing.xl),
             child: Column(
@@ -492,6 +660,23 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         children: [
                           Row(
                             children: [
+                              Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.06)
+                                      : const Color(0xFFF2F2F6),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Center(
+                                  child: GoalClayIcon(
+                                    goalName: goal.name,
+                                    size: 26,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   goal.name,
@@ -597,12 +782,17 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
               ],
             ),
           ),
+          ),
         ),
         const SizedBox(height: GranaSpacing.lg),
 
         // 4. Detected Recurring Subscriptions
-        Card(
-          key: const Key('planning_subscriptions_card'),
+        TocaEntrance(
+          delayMs: 40,
+          durationMs: 360,
+          slideY: 14,
+          child: Card(
+            key: const Key('planning_subscriptions_card'),
           child: Padding(
             padding: const EdgeInsets.all(GranaSpacing.xl),
             child: Column(
@@ -666,12 +856,17 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
               ],
             ),
           ),
+          ),
         ),
         const SizedBox(height: GranaSpacing.lg),
 
         // 5. Custom Natural-Language Spending Alerts
-        Card(
-          key: const Key('planning_alert_rules_card'),
+        TocaEntrance(
+          delayMs: 40,
+          durationMs: 360,
+          slideY: 14,
+          child: Card(
+            key: const Key('planning_alert_rules_card'),
           child: Padding(
             padding: const EdgeInsets.all(GranaSpacing.xl),
             child: Column(
@@ -703,8 +898,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         onSubmitted: (_) => _addCustomAlertRule(state),
                         decoration: InputDecoration(
                           labelText: 'Regra em linguagem natural',
-                          hintText:
-                              'Ex.: me avise quando delivery passar de R\$ 300',
+                          hintText: 'Ex.: delivery passar de R\$ 300',
                           errorText: _alertInputError,
                         ),
                       ),
@@ -793,6 +987,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                 ],
               ],
             ),
+          ),
           ),
         ),
       ],

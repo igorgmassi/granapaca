@@ -8,6 +8,8 @@ import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_motion.dart';
 import 'receipts_export_screen.dart';
 
 /// Opens the transaction detail & manual adjustment bottom sheet
@@ -236,6 +238,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
     final canSave = _hasPendingChanges(tx);
     final showSpendingFields = isSpendingKind(_kind);
 
@@ -246,66 +249,132 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
             GranaSpacing.lg,
             0,
             GranaSpacing.sm,
-            GranaSpacing.sm,
+            GranaSpacing.md,
           ),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? scheme.surfaceContainerHighest
+                            : const Color(0xFFF2F2F6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(
+                        child: TransactionClayIcon(
+                          description: tx.description,
+                          kind: tx.kind,
+                          category: tx.category,
+                          size: 34,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        width: 13,
+                        height: 13,
+                        decoration: BoxDecoration(
+                          color: Color(bank.colorValue),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isDark ? scheme.surface : Colors.white,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       tx.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: textTheme.titleLarge?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     MoneyText(
                       cents: tx.amountCents,
                       hideValues: state.hideValues,
                       showPlusSign: tx.kind == TxKind.income,
                       useUnicodeMinus: true,
-                      style: tokens.valorGrande,
-                      colorOverride: tx.kind == TxKind.income
-                          ? tokens.mata
-                          : scheme.onSurface,
+                      smallCents: true,
+                      centsScale: 0.68,
+                      centsOpacity: 0.52,
+                      style: tokens.valorGrande.copyWith(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      colorOverride: tokens.colorForTransactionAmount(
+                        kind: tx.kind,
+                        amountCents: tx.amountCents,
+                        scheme: scheme,
+                      ),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                onPressed: () => Navigator.of(context).pop(),
-                tooltip: 'Fechar',
-                icon: const Icon(Icons.close),
-              ),
+              const TocaCloseCircleButton(),
             ],
           ),
         ),
-        const Divider(height: 1),
+        Divider(height: 1, color: scheme.outlineVariant),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(GranaSpacing.lg),
-            children: [
+          child: TocaScrollFadeEdge(
+            topHeight: 14,
+            bottomHeight: 18,
+            color: isDark ? scheme.surface : const Color(0xFFFAF8F5),
+            child: ListView(
+              padding: const EdgeInsets.all(GranaSpacing.lg),
+              children: [
               // Immutable bank data section
               Card(
                 color: scheme.surfaceContainer,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(GranaRadius.bento),
+                  side: BorderSide(color: scheme.outlineVariant),
+                ),
                 child: Padding(
                   padding: const EdgeInsets.all(GranaSpacing.lg),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Text(
+                        'REGISTRO ORIGINAL',
+                        style: granaSectionEyebrowStyle(scheme),
+                      ),
+                      const SizedBox(height: 2),
                       Row(
                         children: [
                           Icon(
                             Icons.lock_outline,
-                            size: 18,
+                            size: 17,
                             color: scheme.onSurfaceVariant,
                           ),
-                          const SizedBox(width: GranaSpacing.sm),
+                          const SizedBox(width: 6),
                           Text(
                             'Dados originais do banco',
                             style: textTheme.titleSmall?.copyWith(
+                              fontFamily: granaBrandFontFamily,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -371,14 +440,24 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
               // Classification provenance
               if (isSpendingKind(tx.kind)) ...[
                 Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(GranaRadius.bento),
+                    side: BorderSide(color: scheme.outlineVariant),
+                  ),
                   child: Padding(
                     padding: const EdgeInsets.all(GranaSpacing.lg),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
+                          'ORIGEM',
+                          style: granaSectionEyebrowStyle(scheme),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
                           'Origem da classificação',
                           style: textTheme.titleSmall?.copyWith(
+                            fontFamily: granaBrandFontFamily,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -403,8 +482,14 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
 
               // Manual correction form (RF-22, RF-23, RF-24)
               Text(
+                'AJUSTE MANUAL',
+                style: granaSectionEyebrowStyle(scheme),
+              ),
+              const SizedBox(height: 2),
+              Text(
                 'Corrigir transação',
                 style: textTheme.titleMedium?.copyWith(
+                  fontFamily: granaBrandFontFamily,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -478,7 +563,8 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                 Text(
                   'Categoria',
                   style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontFamily: granaBrandFontFamily,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
@@ -487,19 +573,67 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                   runSpacing: GranaSpacing.sm,
                   children: [
                     for (final c in SpendingCategory.values)
-                      ChoiceChip(
-                        key: Key('cat_choice_${c.name}'),
-                        label: Text(c.label),
-                        selected: _category == c,
-                        onSelected: (_) => setState(() => _category = c),
-                      ),
+                      () {
+                        final selected = _category == c;
+                        return Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: Key('cat_choice_${c.name}'),
+                            onTap: () => setState(() => _category = c),
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            child: AnimatedContainer(
+                              duration: GranaMotion.duration(
+                                context,
+                                GranaMotion.fast,
+                              ),
+                              padding: const EdgeInsets.fromLTRB(8, 6, 13, 6),
+                              decoration: granaFlamePillDecoration(
+                                context,
+                                selected: selected,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CategoryClayIcon(
+                                    category: c,
+                                    size: 22,
+                                    fallbackIconSize: 16,
+                                    fallbackColor: selected
+                                        ? Colors.white
+                                        : tokens.colorForCategory(c),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    c.label,
+                                    style: TextStyle(
+                                      fontFamily: selected
+                                          ? granaBrandFontFamily
+                                          : granaUiFontFamily,
+                                      fontSize: 12.5,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                      color: selected
+                                          ? Colors.white
+                                          : scheme.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }(),
                   ],
                 ),
                 const SizedBox(height: GranaSpacing.lg),
                 Text(
                   'Essencialidade (independente da categoria)',
                   style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontFamily: granaBrandFontFamily,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
@@ -508,12 +642,48 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                   runSpacing: GranaSpacing.sm,
                   children: [
                     for (final e in Essentiality.values)
-                      ChoiceChip(
-                        key: Key('ess_choice_${e.name}'),
-                        label: Text(e.label),
-                        selected: _essentiality == e,
-                        onSelected: (_) => setState(() => _essentiality = e),
-                      ),
+                      () {
+                        final selected = _essentiality == e;
+                        return Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: Key('ess_choice_${e.name}'),
+                            onTap: () => setState(() => _essentiality = e),
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            child: AnimatedContainer(
+                              duration: GranaMotion.duration(
+                                context,
+                                GranaMotion.fast,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              decoration: granaFlamePillDecoration(
+                                context,
+                                selected: selected,
+                              ),
+                              child: Text(
+                                e.label,
+                                style: TextStyle(
+                                  fontFamily: selected
+                                      ? granaBrandFontFamily
+                                      : granaUiFontFamily,
+                                  fontSize: 12.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: selected
+                                      ? Colors.white
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }(),
                   ],
                 ),
               ],
@@ -614,7 +784,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                 controller: _reasonController,
                 decoration: const InputDecoration(
                   labelText: 'Justificativa (opcional)',
-                  hintText: 'Ex.: almoço de trabalho ou compra compartilhada',
+                  hintText: 'Ex.: almoço ou compra dividida',
                 ),
               ),
               const SizedBox(height: GranaSpacing.lg),
@@ -826,6 +996,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                   const SizedBox(height: GranaSpacing.sm),
                 ],
             ],
+          ),
           ),
         ),
       ],
