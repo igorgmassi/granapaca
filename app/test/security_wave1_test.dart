@@ -42,13 +42,9 @@ class _StubHttpTransport extends HttpTransport {
 }
 
 class _FakeBiometricAuth implements BiometricAuthenticator {
-  _FakeBiometricAuth({
-    this.available = true,
-    this.result = BiometricAuthResult.authenticated,
-  });
+  _FakeBiometricAuth({this.available = true});
 
   bool available;
-  BiometricAuthResult result;
   int authenticateCalls = 0;
 
   @override
@@ -59,7 +55,7 @@ class _FakeBiometricAuth implements BiometricAuthenticator {
     required String localizedReason,
   }) async {
     authenticateCalls++;
-    return result;
+    return BiometricAuthResult.authenticated;
   }
 }
 

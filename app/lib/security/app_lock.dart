@@ -39,7 +39,7 @@ class UnavailableBiometricAuthenticator implements BiometricAuthenticator {
 class AppLockController extends ChangeNotifier {
   AppLockController({
     BiometricAuthenticator? biometricAuthenticator,
-    PreferencesStore? preferencesStore,
+    this._preferencesStore,
     DateTime Function()? clock,
     this.onLockoutSessionCleared,
     this.onPinConfigured,
@@ -49,14 +49,11 @@ class AppLockController extends ChangeNotifier {
     this.onLocked,
     this.isLocalOnlyMode,
     this.isPinRequiredForVault,
-    Duration inactivityTimeout = defaultInactivityTimeout,
-    int hashIterations = defaultHashIterations,
+    this._inactivityTimeout = defaultInactivityTimeout,
+    this._hashIterations = defaultHashIterations,
   }) : _biometricAuthenticator =
            biometricAuthenticator ?? const UnavailableBiometricAuthenticator(),
-       _preferencesStore = preferencesStore,
-       _clock = clock ?? DateTime.now,
-       _inactivityTimeout = inactivityTimeout,
-       _hashIterations = hashIterations {
+       _clock = clock ?? DateTime.now {
     if (_hashIterations < 1) {
       throw ArgumentError.value(
         _hashIterations,

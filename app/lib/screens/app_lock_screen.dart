@@ -647,10 +647,11 @@ class _AppLockSettingsSheetState extends State<_AppLockSettingsSheet> {
               OutlinedButton.icon(
                 key: const Key('app_lock_disable_button'),
                 onPressed: () async {
+                  final navigator = Navigator.of(context);
                   try {
                     await lock.disableLock();
                     if (!mounted) return;
-                    Navigator.of(context).pop();
+                    navigator.pop();
                   } catch (_) {
                     if (!mounted) return;
                     setState(
