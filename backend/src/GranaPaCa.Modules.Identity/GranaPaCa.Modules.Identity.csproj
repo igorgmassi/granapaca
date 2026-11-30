@@ -9,4 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\GranaPaCa.Modules.Keyring\GranaPaCa.Modules.Keyring.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="GranaPaCa.Tests" />
+  </ItemGroup>
 </Project>

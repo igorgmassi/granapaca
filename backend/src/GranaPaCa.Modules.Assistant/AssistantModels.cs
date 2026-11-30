@@ -82,14 +82,17 @@ internal sealed record ProviderConfigDto(
     string Model,
     string? BaseUrl,
     bool HasApiKey,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    bool PrivacyConsentAccepted = false,
+    DateTimeOffset? ConsentAcceptedAt = null);
 
 internal sealed record UpdateProviderConfigRequest(
     string? Provider,
     string? Model,
     string? BaseUrl,
     string? ApiKey,
-    bool? ClearApiKey);
+    bool? ClearApiKey,
+    bool? PrivacyConsentAccepted = null);
 
 internal sealed record CitedNumberDto(
     string Label,

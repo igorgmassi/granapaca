@@ -526,11 +526,11 @@ public sealed class Wave2BackendTests : IAsyncLifetime
         }, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongTotp.StatusCode);
 
-        // 5. Valid password + valid TOTP + exact confirmation text -> 204 No Content.
+        // 5. Valid password + valid TOTP (fresh time-step) + exact confirmation text -> 204 No Content.
         var purgeResp = await client.PostAsJsonAsync("/api/v1/account/purge", new
         {
             password,
-            totpCode = KeyringAndIdentityTests.ComputeTotp(manualKey),
+            totpCode = KeyringAndIdentityTests.ComputeTotp(manualKey, stepOffset: 1),
             confirmationText = "APAGAR TUDO",
         }, Ct);
         Assert.Equal(HttpStatusCode.NoContent, purgeResp.StatusCode);

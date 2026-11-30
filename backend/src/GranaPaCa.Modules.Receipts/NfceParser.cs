@@ -23,6 +23,9 @@ internal sealed record NfceParseResult(
 /// </summary>
 internal static partial class NfceParser
 {
+    internal const int MaxDetItems = 1000;
+    private const int MaxXmlDepth = 64;
+
     private static readonly IReadOnlyDictionary<string, string> IbgeUfCodes =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -156,7 +159,20 @@ internal static partial class NfceParser
                 IgnoreProcessingInstructions = true
             };
 
-            using var stringReader = new StringReader(xml.Trim());
+            var trimmedXml = xml.Trim();
+            using (var depthStringReader = new StringReader(trimmedXml))
+            using (var depthXmlReader = XmlReader.Create(depthStringReader, settings))
+            {
+                while (depthXmlReader.Read())
+                {
+                    if (depthXmlReader.Depth > MaxXmlDepth)
+                    {
+                        return (false, "XML da NFC-e excede a profundidade máxima permitida.", null);
+                    }
+                }
+            }
+
+            using var stringReader = new StringReader(trimmedXml);
             using var xmlReader = XmlReader.Create(stringReader, settings);
             doc = XDocument.Load(xmlReader);
         }
@@ -190,6 +206,11 @@ internal static partial class NfceParser
         long? totalCents = null;
         if (TryParseDecimalCents(ChildValue(icmsTot, "vNF"), out var vNfCents, out var vNfOverflow))
         {
+            if (vNfCents < 0)
+            {
+                return (false, "Valor total negativo não é permitido na NFC-e.", null);
+            }
+
             totalCents = vNfCents;
         }
         else if (vNfOverflow)
@@ -198,8 +219,18 @@ internal static partial class NfceParser
         }
         else if (TryParseDecimalCents(ChildValue(icmsTot, "vProd"), out var vProdCents, out var vProdOverflow))
         {
+            if (vProdCents < 0)
+            {
+                return (false, "Valor dos produtos negativo não é permitido na NFC-e.", null);
+            }
+
             if (TryParseDecimalCents(ChildValue(icmsTot, "vDesc"), out var desc, out var vDescOverflow))
             {
+                if (desc < 0)
+                {
+                    return (false, "Valor de desconto negativo não é permitido na NFC-e.", null);
+                }
+
                 totalCents = Math.Max(0L, vProdCents - desc);
             }
             else if (vDescOverflow)
@@ -227,6 +258,12 @@ internal static partial class NfceParser
 
         var items = new List<ParsedNfceItemDto>();
         var detElements = infNFe.Elements().Where(e => e.Name.LocalName == "det").ToList();
+        if (detElements.Count > MaxDetItems)
+        {
+            return (false, $"A NFC-e excede o limite máximo de {MaxDetItems} itens.", null);
+        }
+
+        var usedIndices = new HashSet<int>();
         var fallbackIndex = 1;
 
         foreach (var det in detElements)
@@ -243,12 +280,42 @@ internal static partial class NfceParser
                 continue;
             }
 
-            var itemIndex = int.TryParse(det.Attribute("nItem")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedIdx) && parsedIdx > 0
-                ? parsedIdx
-                : fallbackIndex;
+            int itemIndex;
+            var rawNItem = det.Attribute("nItem")?.Value;
+            if (!string.IsNullOrWhiteSpace(rawNItem))
+            {
+                if (!int.TryParse(rawNItem.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedIdx) ||
+                    parsedIdx <= 0)
+                {
+                    return (false, "Atributo nItem inválido na NFC-e.", null);
+                }
+
+                if (!usedIndices.Add(parsedIdx))
+                {
+                    return (false, $"Item duplicado (nItem={parsedIdx}) na NFC-e.", null);
+                }
+
+                itemIndex = parsedIdx;
+            }
+            else
+            {
+                while (!usedIndices.Add(fallbackIndex))
+                {
+                    fallbackIndex++;
+                }
+
+                itemIndex = fallbackIndex;
+            }
+
             fallbackIndex = Math.Max(fallbackIndex + 1, itemIndex + 1);
 
-            var quantity = TryParseNfceDecimal(ChildValue(prod, "qCom"), out var qCom) && qCom > 0m
+            var hasQuantity = TryParseNfceDecimal(ChildValue(prod, "qCom"), out var qCom);
+            if (hasQuantity && qCom < 0m)
+            {
+                return (false, $"Quantidade negativa não é permitida no item #{itemIndex} da NFC-e.", null);
+            }
+
+            var quantity = hasQuantity && qCom > 0m
                 ? Math.Round(qCom, 3, MidpointRounding.AwayFromZero)
                 : 1m;
 
@@ -258,6 +325,13 @@ internal static partial class NfceParser
             if (unitOverflow || totalOverflow || discountOverflow)
             {
                 return (false, $"Valor numérico do item #{itemIndex} da NFC-e excede o limite suportado.", null);
+            }
+
+            if ((hasUnitPrice && unitPriceCents < 0) ||
+                (hasItemTotal && itemTotalCents < 0) ||
+                (hasDiscount && itemDiscountCents < 0))
+            {
+                return (false, $"Valores monetários negativos não são permitidos no item #{itemIndex} da NFC-e.", null);
             }
 
             if (!hasDiscount)
@@ -297,7 +371,7 @@ internal static partial class NfceParser
                 suggestedCategory));
         }
 
-        if (totalCents is null && items.Count > 0)
+        if (items.Count > 0)
         {
             try
             {
@@ -307,7 +381,7 @@ internal static partial class NfceParser
                     runningSum = checked(runningSum + item.TotalCents);
                 }
 
-                totalCents = runningSum;
+                totalCents ??= runningSum;
             }
             catch (OverflowException)
             {
@@ -354,6 +428,11 @@ internal static partial class NfceParser
                 {
                     if (TryParseDecimalCents(segments[4], out var offlineTotal, out var offlineOverflow))
                     {
+                        if (offlineTotal < 0)
+                        {
+                            return (false, "Valor total negativo não é permitido na NFC-e.", null);
+                        }
+
                         totalCents = offlineTotal;
                     }
                     else if (offlineOverflow)
@@ -379,6 +458,11 @@ internal static partial class NfceParser
             {
                 if (TryParseDecimalCents(vNfParam, out var vNfCents, out var vNfOverflow))
                 {
+                    if (vNfCents < 0)
+                    {
+                        return (false, "Valor total negativo não é permitido na NFC-e.", null);
+                    }
+
                     totalCents = vNfCents;
                 }
                 else if (vNfOverflow)

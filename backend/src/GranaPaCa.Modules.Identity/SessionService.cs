@@ -8,6 +8,7 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
 {
     internal static readonly TimeSpan AccessTokenLifetime = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(30);
+    internal static readonly TimeSpan AbsoluteSessionLifetime = TimeSpan.FromDays(180);
 
     public async Task<AuthenticatedSession?> ValidateAccessTokenAsync(
         string accessToken,
@@ -34,6 +35,7 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
             WHERE s.access_token_hash = @AccessTokenHash
               AND s.revoked_at IS NULL
               AND s.expires_at > now()
+              AND s.created_at + interval '180 days' > now()
             """,
             new { AccessTokenHash = tokenHash },
             cancellationToken: cancellationToken));
@@ -145,6 +147,7 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
                    s.owner_id AS OwnerId,
                    s.household_id AS HouseholdId,
                    s.token_family_id AS TokenFamilyId,
+                   s.created_at AS CreatedAt,
                    s.refresh_expires_at AS RefreshExpiresAt,
                    s.revoked_at AS RevokedAt,
                    o.email AS Email,
@@ -170,15 +173,21 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
         }
 
         var nowUtc = DateTime.UtcNow;
-        if (session.RevokedAt is not null || DateTime.SpecifyKind(session.RefreshExpiresAt, DateTimeKind.Utc) <= nowUtc)
+        var createdAtUtc = DateTime.SpecifyKind(session.CreatedAt, DateTimeKind.Utc);
+        var absoluteExpiresAt = createdAtUtc.Add(AbsoluteSessionLifetime);
+        var refreshExpiresAtUtc = DateTime.SpecifyKind(session.RefreshExpiresAt, DateTimeKind.Utc);
+
+        if (session.RevokedAt is not null || refreshExpiresAtUtc <= nowUtc || absoluteExpiresAt <= nowUtc)
         {
             return null;
         }
 
         var newAccessToken = TokenCrypto.GenerateOpaqueToken();
         var newRefreshToken = TokenCrypto.GenerateOpaqueToken();
-        var newAccessExpiresAt = nowUtc.Add(AccessTokenLifetime);
-        var newRefreshExpiresAt = nowUtc.Add(RefreshTokenLifetime);
+        var slidingAccessExpiresAt = nowUtc.Add(AccessTokenLifetime);
+        var slidingRefreshExpiresAt = nowUtc.Add(RefreshTokenLifetime);
+        var newAccessExpiresAt = slidingAccessExpiresAt <= absoluteExpiresAt ? slidingAccessExpiresAt : absoluteExpiresAt;
+        var newRefreshExpiresAt = slidingRefreshExpiresAt <= absoluteExpiresAt ? slidingRefreshExpiresAt : absoluteExpiresAt;
 
         await connection.ExecuteAsync(new CommandDefinition(
             """
@@ -259,6 +268,7 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
             WHERE owner_id = @OwnerId
               AND revoked_at IS NULL
               AND refresh_expires_at > now()
+              AND created_at + interval '180 days' > now()
             ORDER BY created_at DESC
             """,
             new { OwnerId = ownerId },
@@ -325,6 +335,7 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
         public Guid OwnerId { get; init; }
         public Guid HouseholdId { get; init; }
         public Guid TokenFamilyId { get; init; }
+        public DateTime CreatedAt { get; init; }
         public DateTime RefreshExpiresAt { get; init; }
         public DateTime? RevokedAt { get; init; }
         public string Email { get; init; } = string.Empty;

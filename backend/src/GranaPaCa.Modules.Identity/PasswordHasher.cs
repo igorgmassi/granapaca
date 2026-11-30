@@ -7,6 +7,7 @@ namespace GranaPaCa.Modules.Identity;
 
 internal static class PasswordHasher
 {
+    internal const int MaxPasswordLength = 256;
     private const int SaltLengthBytes = 16;
     private const int HashLengthBytes = 32;
     private const int DefaultMemorySizeKiB = 65536; // 64 MiB
@@ -31,7 +32,7 @@ internal static class PasswordHasher
 
     internal static bool Verify(string password, string encodedHash)
     {
-        if (string.IsNullOrEmpty(password) || string.IsNullOrEmpty(encodedHash))
+        if (string.IsNullOrEmpty(password) || password.Length > MaxPasswordLength || string.IsNullOrEmpty(encodedHash))
         {
             return false;
         }
@@ -54,7 +55,10 @@ internal static class PasswordHasher
 
     internal static void VerifyDummy(string? password)
     {
-        _ = Verify(string.IsNullOrEmpty(password) ? "invalid-placeholder" : password, LazyDummyHash.Value);
+        var safeCandidate = string.IsNullOrEmpty(password) || password.Length > MaxPasswordLength
+            ? "invalid-placeholder"
+            : password;
+        _ = Verify(safeCandidate, LazyDummyHash.Value);
     }
 
     private static byte[] ComputeHash(

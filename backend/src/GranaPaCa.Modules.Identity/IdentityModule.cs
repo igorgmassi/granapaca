@@ -24,6 +24,7 @@ public static class IdentityModule
         services.AddSingleton(sp => new IdentityService(
             sp.GetRequiredService<NpgsqlDataSource>(),
             sp.GetRequiredService<IEnvelopeEncryptor>(),
+            sp.GetRequiredService<IKeyedHashService>(),
             sp.GetRequiredService<SessionService>(),
             sp.GetService<IConfiguration>() ?? configuration));
         services.AddSingleton<IIdentityPurgeService>(sp => sp.GetRequiredService<IdentityService>());

@@ -21,6 +21,8 @@ internal sealed class ExternalAiProviderClient(
     HttpClient httpClient,
     ILogger<ExternalAiProviderClient> logger)
 {
+    internal const int MaxResponseBytes = 2 * 1024 * 1024; // 2 MiB ceiling to prevent memory DoS.
+
     public async Task<string?> TryCompleteAsync(
         ExternalCompletionRequest request,
         CancellationToken cancellationToken)
@@ -63,7 +65,13 @@ internal sealed class ExternalAiProviderClient(
                 _ => null
             };
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (
+            ex is HttpRequestException
+                or TaskCanceledException
+                or JsonException
+                or InvalidOperationException
+                or FormatException
+                or UriFormatException)
         {
             logger.LogWarning(
                 "External AI provider '{Provider}' did not return a valid completion; falling back to local financial engine.",
@@ -80,15 +88,12 @@ internal sealed class ExternalAiProviderClient(
         bool addOpenRouterHeaders,
         CancellationToken cancellationToken)
     {
-        if (requireApiKey && string.IsNullOrWhiteSpace(req.ApiKey))
+        if (!TrySanitizeApiKey(req.ApiKey, requireApiKey, out var apiKey))
         {
             return null;
         }
 
-        var rawBaseUrl = string.IsNullOrWhiteSpace(req.BaseUrl)
-            ? defaultBaseUrl
-            : req.BaseUrl.Trim();
-        if (string.IsNullOrWhiteSpace(rawBaseUrl))
+        if (!TryResolveValidatedBaseUrl(req.Provider, req.BaseUrl, defaultBaseUrl, out var rawBaseUrl))
         {
             return null;
         }
@@ -96,10 +101,10 @@ internal sealed class ExternalAiProviderClient(
         var endpoint = BuildEndpointUrl(rawBaseUrl, "/chat/completions");
         var model = string.IsNullOrWhiteSpace(req.Model) ? defaultModel : req.Model.Trim();
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        if (!string.IsNullOrWhiteSpace(req.ApiKey))
+        using var httpRequest = CreateRequest(req.Provider, endpoint);
+        if (apiKey is not null)
         {
-            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", req.ApiKey.Trim());
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         }
 
         if (addOpenRouterHeaders)
@@ -122,14 +127,11 @@ internal sealed class ExternalAiProviderClient(
             Encoding.UTF8,
             "application/json");
 
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        using var doc = await SendAndReadBoundedJsonAsync(httpRequest, cancellationToken);
+        if (doc is null)
         {
             return null;
         }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
         if (doc.RootElement.TryGetProperty("choices", out var choices) &&
             choices.ValueKind == JsonValueKind.Array &&
@@ -148,20 +150,26 @@ internal sealed class ExternalAiProviderClient(
         ExternalCompletionRequest req,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(req.ApiKey))
+        if (!TrySanitizeApiKey(req.ApiKey, requireApiKey: true, out var apiKey) || apiKey is null)
         {
             return null;
         }
 
-        var baseUrl = string.IsNullOrWhiteSpace(req.BaseUrl)
-            ? AssistantProviderPresets.DefaultAnthropicBaseUrl.TrimEnd('/')
-            : req.BaseUrl.TrimEnd('/');
+        if (!TryResolveValidatedBaseUrl(
+                req.Provider,
+                req.BaseUrl,
+                AssistantProviderPresets.DefaultAnthropicBaseUrl,
+                out var rawBaseUrl))
+        {
+            return null;
+        }
+
         var model = string.IsNullOrWhiteSpace(req.Model)
             ? AssistantProviderPresets.DefaultAnthropicModel
             : req.Model.Trim();
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, BuildEndpointUrl(baseUrl, "/messages"));
-        httpRequest.Headers.Add("x-api-key", req.ApiKey);
+        using var httpRequest = CreateRequest(req.Provider, BuildEndpointUrl(rawBaseUrl, "/messages"));
+        httpRequest.Headers.Add("x-api-key", apiKey);
         httpRequest.Headers.Add("anthropic-version", "2023-06-01");
         var payload = new
         {
@@ -178,14 +186,11 @@ internal sealed class ExternalAiProviderClient(
             Encoding.UTF8,
             "application/json");
 
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        using var doc = await SendAndReadBoundedJsonAsync(httpRequest, cancellationToken);
+        if (doc is null)
         {
             return null;
         }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
         if (doc.RootElement.TryGetProperty("content", out var contentArr) &&
             contentArr.ValueKind == JsonValueKind.Array &&
@@ -203,22 +208,29 @@ internal sealed class ExternalAiProviderClient(
         ExternalCompletionRequest req,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(req.ApiKey))
+        if (!TrySanitizeApiKey(req.ApiKey, requireApiKey: true, out var apiKey) || apiKey is null)
         {
             return null;
         }
 
-        var baseUrl = string.IsNullOrWhiteSpace(req.BaseUrl)
-            ? AssistantProviderPresets.DefaultGoogleBaseUrl
-            : req.BaseUrl.TrimEnd('/');
+        if (!TryResolveValidatedBaseUrl(
+                req.Provider,
+                req.BaseUrl,
+                AssistantProviderPresets.DefaultGoogleBaseUrl,
+                out var rawBaseUrl))
+        {
+            return null;
+        }
+
+        var baseUrl = rawBaseUrl.TrimEnd('/');
         var model = string.IsNullOrWhiteSpace(req.Model)
             ? AssistantProviderPresets.DefaultGoogleModel
             : req.Model.Trim();
 
-        using var httpRequest = new HttpRequestMessage(
-            HttpMethod.Post,
+        using var httpRequest = CreateRequest(
+            req.Provider,
             $"{baseUrl}/models/{Uri.EscapeDataString(model)}:generateContent");
-        httpRequest.Headers.Add("x-goog-api-key", req.ApiKey);
+        httpRequest.Headers.Add("x-goog-api-key", apiKey);
 
         var payload = new
         {
@@ -240,14 +252,11 @@ internal sealed class ExternalAiProviderClient(
             Encoding.UTF8,
             "application/json");
 
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        using var doc = await SendAndReadBoundedJsonAsync(httpRequest, cancellationToken);
+        if (doc is null)
         {
             return null;
         }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
         if (doc.RootElement.TryGetProperty("candidates", out var candidates) &&
             candidates.ValueKind == JsonValueKind.Array &&
@@ -269,14 +278,20 @@ internal sealed class ExternalAiProviderClient(
         ExternalCompletionRequest req,
         CancellationToken cancellationToken)
     {
-        var baseUrl = string.IsNullOrWhiteSpace(req.BaseUrl)
-            ? AssistantProviderPresets.DefaultOllamaBaseUrl
-            : req.BaseUrl.Trim();
+        if (!TryResolveValidatedBaseUrl(
+                req.Provider,
+                req.BaseUrl,
+                AssistantProviderPresets.DefaultOllamaBaseUrl,
+                out var rawBaseUrl))
+        {
+            return null;
+        }
+
         var model = string.IsNullOrWhiteSpace(req.Model)
             ? AssistantProviderPresets.DefaultOllamaModel
             : req.Model.Trim();
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, BuildEndpointUrl(baseUrl, "/api/chat"));
+        using var httpRequest = CreateRequest(req.Provider, BuildEndpointUrl(rawBaseUrl, "/api/chat"));
         var payload = new
         {
             model,
@@ -292,14 +307,11 @@ internal sealed class ExternalAiProviderClient(
             Encoding.UTF8,
             "application/json");
 
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        using var doc = await SendAndReadBoundedJsonAsync(httpRequest, cancellationToken);
+        if (doc is null)
         {
             return null;
         }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
         if (doc.RootElement.TryGetProperty("message", out var message) &&
             message.TryGetProperty("content", out var content) &&
@@ -309,6 +321,102 @@ internal sealed class ExternalAiProviderClient(
         }
 
         return null;
+    }
+
+    private async Task<JsonDocument?> SendAndReadBoundedJsonAsync(
+        HttpRequestMessage httpRequest,
+        CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.SendAsync(
+            httpRequest,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        if (response.Content.Headers.ContentLength is > MaxResponseBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        var totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > MaxResponseBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        buffer.Position = 0;
+        return await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
+    }
+
+    private static HttpRequestMessage CreateRequest(string provider, string endpointUrl)
+    {
+        var uri = new Uri(endpointUrl, UriKind.Absolute);
+        var request = new HttpRequestMessage(HttpMethod.Post, uri);
+        var allowLocal = ExternalAiNetworkGuard.ShouldAllowLocalNetwork(provider, uri);
+        request.Options.Set(ExternalAiNetworkGuard.AllowLocalNetworkOptionKey, allowLocal);
+        return request;
+    }
+
+    private static bool TryResolveValidatedBaseUrl(
+        string provider,
+        string? configuredBaseUrl,
+        string? defaultBaseUrl,
+        out string validatedBaseUrl)
+    {
+        validatedBaseUrl = string.Empty;
+        var candidate = string.IsNullOrWhiteSpace(configuredBaseUrl)
+            ? defaultBaseUrl
+            : configuredBaseUrl.Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        if (!AssistantService.TryValidateProviderBaseUrl(provider, candidate, out var verified, out _) ||
+            string.IsNullOrWhiteSpace(verified))
+        {
+            return false;
+        }
+
+        validatedBaseUrl = verified;
+        return true;
+    }
+
+    private static bool TrySanitizeApiKey(string? rawApiKey, bool requireApiKey, out string? apiKey)
+    {
+        apiKey = null;
+        if (string.IsNullOrWhiteSpace(rawApiKey))
+        {
+            return !requireApiKey;
+        }
+
+        if (!ExternalAiNetworkGuard.TryValidateApiKey(rawApiKey, out var sanitized, out _))
+        {
+            return false;
+        }
+
+        apiKey = sanitized;
+        return true;
     }
 
     private static string BuildEndpointUrl(string rawBaseUrl, string suffixPath)

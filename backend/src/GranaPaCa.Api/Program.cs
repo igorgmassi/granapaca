@@ -1,7 +1,9 @@
+using System.Net;
 using DbUp;
 using DbUp.Postgresql;
 using GranaPaCa.Modules.Alerts;
 using GranaPaCa.Modules.Assistant;
+using GranaPaCa.Modules.Assistant.Contracts;
 using GranaPaCa.Modules.Banking;
 using GranaPaCa.Modules.Categorization;
 using GranaPaCa.Modules.Identity;
@@ -9,6 +11,7 @@ using GranaPaCa.Modules.Keyring;
 using GranaPaCa.Modules.Planning;
 using GranaPaCa.Modules.Receipts;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Npgsql;
 
 namespace GranaPaCa.Api;
@@ -47,6 +50,13 @@ public sealed class Program
                 _ => { });
         builder.Services.AddAuthorization();
         builder.Services.AddProblemDetails();
+        builder.Services.AddExceptionHandler<BadRequestExceptionHandler>();
+        builder.Services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.Converters.Add(new RejectNullCharStringJsonConverter());
+        });
+        builder.Services.AddOptions<ForwardedHeadersOptions>()
+            .Configure<IConfiguration>(ConfigureForwardedHeaders);
         builder.Services.AddOpenApi();
 
         builder.Services.AddKeyringModule(builder.Configuration);
@@ -56,6 +66,7 @@ public sealed class Program
         builder.Services.AddBankingModule(builder.Configuration);
         builder.Services.AddPlanningModule();
         builder.Services.AddReceiptsModule(builder.Configuration);
+        builder.Services.AddSingleton<IAssistantIdentityReader, HouseholdIdentityReaderAdapter>();
         builder.Services.AddAssistantModule(builder.Configuration);
         builder.Services.AddSingleton<BackupStatusMonitor>();
         builder.Services.AddHostedService<BackupStatusMonitorWorker>();
@@ -85,11 +96,35 @@ public sealed class Program
             throw new InvalidOperationException("Database migration failed, so the API will not start.", migration.Error);
         }
 
+        app.UseForwardedHeaders();
+        app.UseExceptionHandler();
+        app.UseStatusCodePages();
+
+        app.Use(async (context, next) =>
+        {
+            if (ContainsNullCharacterInRequestTarget(context.Request))
+            {
+                await Results.Problem(
+                    title: "Requisição inválida",
+                    detail: "A requisição contém caractere nulo (\\u0000) inválido.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_request" })
+                    .ExecuteAsync(context);
+                return;
+            }
+
+            await next();
+        });
+
         app.UseAuthentication();
         app.UseAuthorization();
 
         app.MapHealthChecks("/health").AllowAnonymous();
-        app.MapOpenApi().AllowAnonymous();
+        if (app.Environment.IsDevelopment())
+        {
+            app.MapOpenApi().AllowAnonymous();
+        }
+
         app.MapIdentityEndpoints();
         app.MapAlertsEndpoints();
         app.MapCategorizationEndpoints();
@@ -100,6 +135,97 @@ public sealed class Program
         app.MapAccountPurgeEndpoints();
 
         app.Run();
+    }
+
+    internal static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, IConfiguration configuration)
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+
+        foreach (var rawProxy in ReadConfiguredEntries(configuration, "Proxy:KnownProxies", "ForwardedHeaders:KnownProxies"))
+        {
+            if (IPAddress.TryParse(rawProxy, out var ip))
+            {
+                options.KnownProxies.Add(ip);
+            }
+        }
+
+        foreach (var rawNetwork in ReadConfiguredEntries(configuration, "Proxy:KnownNetworks", "ForwardedHeaders:KnownNetworks"))
+        {
+            if (System.Net.IPNetwork.TryParse(rawNetwork, out var network))
+            {
+                options.KnownIPNetworks.Add(network);
+            }
+        }
+
+        if (configuration.GetValue<bool>("Proxy:TrustDockerNetworks"))
+        {
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("172.16.0.0/12"));
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("10.0.0.0/8"));
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("192.168.0.0/16"));
+        }
+    }
+
+    private static IEnumerable<string> ReadConfiguredEntries(IConfiguration configuration, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            var direct = configuration[key];
+            if (!string.IsNullOrWhiteSpace(direct))
+            {
+                foreach (var item in direct.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!string.IsNullOrWhiteSpace(item))
+                    {
+                        yield return item;
+                    }
+                }
+            }
+
+            foreach (var child in configuration.GetSection(key).GetChildren())
+            {
+                var value = child.Value?.Trim();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    yield return value;
+                }
+            }
+        }
+    }
+
+    private static bool ContainsNullCharacterInRequestTarget(HttpRequest request)
+    {
+        if (request.Path.Value is { Length: > 0 } path &&
+            (path.Contains('\0', StringComparison.Ordinal) ||
+             path.Contains("%00", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (request.QueryString.Value is { Length: > 0 } rawQuery &&
+            (rawQuery.Contains('\0', StringComparison.Ordinal) ||
+             rawQuery.Contains("%00", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        foreach (var pair in request.Query)
+        {
+            if (pair.Key.Contains('\0', StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            foreach (var value in pair.Value)
+            {
+                if (value is not null && value.Contains('\0', StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static int CheckOwnHealth()

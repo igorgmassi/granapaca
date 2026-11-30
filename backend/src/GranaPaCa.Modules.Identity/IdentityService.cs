@@ -1,5 +1,6 @@
 using System.Net.Mail;
 using System.Security.Cryptography;
+using System.Text;
 using Dapper;
 using GranaPaCa.Modules.Identity.Contracts;
 using GranaPaCa.Modules.Keyring.Contracts;
@@ -12,6 +13,7 @@ namespace GranaPaCa.Modules.Identity;
 internal sealed class IdentityService(
     NpgsqlDataSource dataSource,
     IEnvelopeEncryptor envelopeEncryptor,
+    IKeyedHashService keyedHashService,
     SessionService sessionService,
     IConfiguration configuration) : IIdentityPurgeService, IHouseholdDirectory
 {
@@ -21,14 +23,16 @@ internal sealed class IdentityService(
     private const string DefaultTimezone = "America/Sao_Paulo";
     private const string DefaultDeviceName = "Dispositivo desconhecido";
     private const string TotpPurpose = "identity.totp";
+    private const string RecoveryCodeHashPurpose = "identity.recovery_code";
     private const string OwnerTable = "identity.owner";
     private const string TotpSecretColumn = "totp_secret_enc";
     private const long SetupAdvisoryLockKey = 7284910321L;
-    private const int MaxFailedAttemptsWindow = 5;
-    private const int RateLimitWindowMinutes = 15;
+    private const int MaxFailedAttemptsPerEmailWindow = 5;
+    private const int MaxFailedAttemptsPerIpWindow = 10;
     private const int RecoveryCodeCount = 8;
 
     private static readonly TimeSpan PendingTotpLifetime = TimeSpan.FromMinutes(15);
+    private static readonly long CleanupIntervalTicks = TimeSpan.FromMinutes(15).Ticks;
 
     private static readonly ErrorResponse InvalidCredentialsError = new(
         "invalid_credentials",
@@ -37,6 +41,8 @@ internal sealed class IdentityService(
     private static readonly ErrorResponse RateLimitedError = new(
         "rate_limited",
         "Muitas tentativas de acesso. Tente novamente em alguns minutos.");
+
+    private long _lastCleanupUtcTicks;
 
     internal async Task<ServerInfoResponse> GetServerInfoAsync(CancellationToken cancellationToken)
     {
@@ -170,11 +176,14 @@ internal sealed class IdentityService(
         CancellationToken cancellationToken)
     {
         var email = NormalizeEmail(request?.Email);
-        var clientKey = BuildClientKey(clientIp, email);
+        var normalizedIp = NormalizeClientIp(clientIp);
+        var ipKey = BuildIpRateLimitKey(normalizedIp);
+        var emailKey = BuildEmailRateLimitKey(email);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await MaybeCleanupExpiredRecordsAsync(connection, cancellationToken);
 
-        if (await IsRateLimitedAsync(connection, clientKey, cancellationToken))
+        if (await IsRateLimitedAsync(connection, ipKey, emailKey, cancellationToken))
         {
             return TooManyRequestsResult();
         }
@@ -182,7 +191,14 @@ internal sealed class IdentityService(
         if (request is null || string.IsNullOrEmpty(email) || string.IsNullOrEmpty(request.Password))
         {
             PasswordHasher.VerifyDummy(request?.Password);
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
+            return UnauthorizedCredentialsResult();
+        }
+
+        // Enforce password length ceiling before Argon2id hashing to prevent unauthenticated CPU/RAM DoS.
+        if (request.Password.Length > PasswordHasher.MaxPasswordLength)
+        {
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return UnauthorizedCredentialsResult();
         }
 
@@ -204,13 +220,13 @@ internal sealed class IdentityService(
         if (owner is null)
         {
             PasswordHasher.VerifyDummy(request.Password);
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return UnauthorizedCredentialsResult();
         }
 
         if (!PasswordHasher.Verify(request.Password, owner.PasswordHash))
         {
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return UnauthorizedCredentialsResult();
         }
 
@@ -237,7 +253,7 @@ internal sealed class IdentityService(
                 },
                 cancellationToken: cancellationToken));
 
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: true, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: true, cancellationToken);
 
             return Results.Ok(new PendingTotpLoginResponse("totp_setup_required", pendingToken));
         }
@@ -251,7 +267,7 @@ internal sealed class IdentityService(
 
         if (!secondFactorValid)
         {
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return UnauthorizedCredentialsResult();
         }
 
@@ -263,7 +279,7 @@ internal sealed class IdentityService(
             deviceName,
             cancellationToken);
 
-        await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: true, cancellationToken);
+        await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: true, cancellationToken);
 
         return Results.Ok(new AuthenticatedLoginResponse(
             "authenticated",
@@ -286,7 +302,7 @@ internal sealed class IdentityService(
         var tokenHash = TokenCrypto.HashToken(request.PendingToken);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        var pending = await QueryPendingSessionAsync(connection, tokenHash, cancellationToken);
+        var pending = await QueryPendingSessionAsync(connection, tokenHash, transaction: null, lockOwner: false, cancellationToken);
         if (pending is null || pending.TotpEnabled)
         {
             return UnauthorizedCredentialsResult();
@@ -342,22 +358,36 @@ internal sealed class IdentityService(
         }
 
         var tokenHash = TokenCrypto.HashToken(request.PendingToken);
+        var normalizedIp = NormalizeClientIp(clientIp);
+        var ipKey = BuildIpRateLimitKey(normalizedIp);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        var pending = await QueryPendingSessionAsync(connection, tokenHash, cancellationToken);
-        if (pending is null || pending.TotpEnabled || pending.TotpSecretEnc is null)
+        var initialPending = await QueryPendingSessionAsync(connection, tokenHash, transaction: null, lockOwner: false, cancellationToken);
+        if (initialPending is null || initialPending.TotpEnabled)
         {
             return UnauthorizedCredentialsResult();
         }
 
-        var clientKey = BuildClientKey(clientIp, pending.Email);
-        if (await IsRateLimitedAsync(connection, clientKey, cancellationToken))
+        var emailKey = BuildEmailRateLimitKey(initialPending.Email);
+        if (await IsRateLimitedAsync(connection, ipKey, emailKey, cancellationToken))
         {
             return TooManyRequestsResult();
         }
 
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        // Lock identity.owner inside the transaction before reading totp_secret_enc to prevent TOCTOU with BeginTotpSetupAsync.
+        var pending = await QueryPendingSessionAsync(connection, tokenHash, transaction, lockOwner: true, cancellationToken);
+        if (pending is null || pending.TotpEnabled || pending.TotpSecretEnc is null)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return UnauthorizedCredentialsResult();
+        }
+
         bool validCode;
+        long matchedStep;
         var decryptedSecret = await envelopeEncryptor.DecryptAsync(
+            pending.HouseholdId,
             pending.TotpSecretEnc,
             OwnerTable,
             TotpSecretColumn,
@@ -365,7 +395,7 @@ internal sealed class IdentityService(
             cancellationToken);
         try
         {
-            validCode = TotpService.VerifyCode(decryptedSecret, request.TotpCode);
+            validCode = TotpService.VerifyCode(decryptedSecret, request.TotpCode, out matchedStep);
         }
         finally
         {
@@ -374,29 +404,32 @@ internal sealed class IdentityService(
 
         if (!validCode)
         {
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await transaction.RollbackAsync(cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return UnauthorizedCredentialsResult();
         }
-
-        var recoveryCodes = TokenCrypto.GenerateRecoveryCodes(RecoveryCodeCount);
-
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         var enabled = await connection.ExecuteAsync(new CommandDefinition(
             """
             UPDATE identity.owner
-            SET totp_enabled = true
+            SET totp_enabled = true,
+                last_totp_step = @MatchedStep
             WHERE id = @OwnerId
               AND totp_enabled = false
+              AND (last_totp_step IS NULL OR last_totp_step < @MatchedStep)
             """,
-            new { OwnerId = pending.OwnerId },
+            new { OwnerId = pending.OwnerId, MatchedStep = matchedStep },
             transaction: transaction,
             cancellationToken: cancellationToken));
 
         if (enabled == 0)
         {
+            await transaction.RollbackAsync(cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return UnauthorizedCredentialsResult();
         }
+
+        var recoveryCodes = TokenCrypto.GenerateRecoveryCodes(RecoveryCodeCount);
 
         await connection.ExecuteAsync(new CommandDefinition(
             "DELETE FROM identity.recovery_code WHERE owner_id = @OwnerId",
@@ -415,7 +448,7 @@ internal sealed class IdentityService(
                 {
                     Id = Guid.CreateVersion7(),
                     OwnerId = pending.OwnerId,
-                    CodeHash = TokenCrypto.HashRecoveryCode(code),
+                    CodeHash = HashRecoveryCodeKeyed(code),
                 },
                 transaction: transaction,
                 cancellationToken: cancellationToken));
@@ -435,7 +468,7 @@ internal sealed class IdentityService(
             pending.DeviceName,
             cancellationToken);
 
-        await RecordAuthAttemptAsync(connection, transaction, clientKey, succeeded: true, cancellationToken);
+        await RecordAuthAttemptAsync(connection, transaction, ipKey, emailKey, succeeded: true, cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
 
@@ -480,7 +513,11 @@ internal sealed class IdentityService(
     {
         if (ownerId == Guid.Empty || householdId == Guid.Empty)
         {
-            PasswordHasher.VerifyDummy(password);
+            if (password is null || password.Length <= PasswordHasher.MaxPasswordLength)
+            {
+                PasswordHasher.VerifyDummy(password);
+            }
+
             return OwnerCredentialVerificationStatus.InvalidCredentials;
         }
 
@@ -501,37 +538,50 @@ internal sealed class IdentityService(
             new { OwnerId = ownerId, HouseholdId = householdId },
             cancellationToken: cancellationToken));
 
-        var normalizedClientIp = string.IsNullOrWhiteSpace(clientIp) ? "local" : clientIp.Trim();
-        var clientKey = owner is not null
-            ? BuildClientKey(normalizedClientIp, owner.Email)
-            : BuildClientKey(normalizedClientIp, ownerId.ToString("D"));
+        var normalizedIp = NormalizeClientIp(clientIp);
+        var ipKey = BuildIpRateLimitKey(normalizedIp);
+        var emailKey = owner is not null
+            ? BuildEmailRateLimitKey(owner.Email)
+            : BuildEmailRateLimitKey(ownerId.ToString("D"));
 
-        if (await IsRateLimitedAsync(connection, clientKey, cancellationToken))
+        if (await IsRateLimitedAsync(connection, ipKey, emailKey, cancellationToken))
         {
             return OwnerCredentialVerificationStatus.RateLimited;
         }
 
         if (owner is null || string.IsNullOrEmpty(password) || string.IsNullOrWhiteSpace(totpCode))
         {
-            PasswordHasher.VerifyDummy(password);
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            if (password is null || password.Length <= PasswordHasher.MaxPasswordLength)
+            {
+                PasswordHasher.VerifyDummy(password);
+            }
+
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
+            return OwnerCredentialVerificationStatus.InvalidCredentials;
+        }
+
+        if (password.Length > PasswordHasher.MaxPasswordLength)
+        {
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return OwnerCredentialVerificationStatus.InvalidCredentials;
         }
 
         if (!PasswordHasher.Verify(password, owner.PasswordHash))
         {
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return OwnerCredentialVerificationStatus.InvalidCredentials;
         }
 
         if (!owner.TotpEnabled || owner.TotpSecretEnc is null)
         {
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return OwnerCredentialVerificationStatus.InvalidCredentials;
         }
 
         bool validCode;
+        long matchedStep;
         var decryptedSecret = await envelopeEncryptor.DecryptAsync(
+            owner.HouseholdId,
             owner.TotpSecretEnc,
             OwnerTable,
             TotpSecretColumn,
@@ -539,7 +589,7 @@ internal sealed class IdentityService(
             cancellationToken);
         try
         {
-            validCode = TotpService.VerifyCode(decryptedSecret, totpCode);
+            validCode = TotpService.VerifyCode(decryptedSecret, totpCode, out matchedStep);
         }
         finally
         {
@@ -548,11 +598,18 @@ internal sealed class IdentityService(
 
         if (!validCode)
         {
-            await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: false, cancellationToken);
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
             return OwnerCredentialVerificationStatus.InvalidCredentials;
         }
 
-        await RecordAuthAttemptAsync(connection, transaction: null, clientKey, succeeded: true, cancellationToken);
+        var claimed = await TryClaimTotpStepAsync(connection, owner.Id, matchedStep, cancellationToken);
+        if (!claimed)
+        {
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
+            return OwnerCredentialVerificationStatus.InvalidCredentials;
+        }
+
+        await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: true, cancellationToken);
         return OwnerCredentialVerificationStatus.Valid;
     }
 
@@ -582,6 +639,19 @@ internal sealed class IdentityService(
             new { HouseholdId = householdId },
             transaction: transaction,
             cancellationToken: cancellationToken));
+
+        // If no households remain in this single-owner instance, also clear IP-scoped auth attempts.
+        var hasOtherHouseholds = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT 1 FROM identity.household)",
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+        if (!hasOtherHouseholds)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                "DELETE FROM identity.auth_attempt WHERE client_key LIKE 'ip:%'",
+                transaction: transaction,
+                cancellationToken: cancellationToken));
+        }
     }
 
     public async Task<IReadOnlyList<Guid>> ListHouseholdIdsAsync(CancellationToken cancellationToken = default)
@@ -591,6 +661,48 @@ internal sealed class IdentityService(
             "SELECT id FROM identity.household ORDER BY created_at ASC",
             cancellationToken: cancellationToken));
         return ids.AsList();
+    }
+
+    public async Task<HouseholdPrivacyProfile?> GetPrivacyProfileAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default)
+    {
+        if (householdId == Guid.Empty)
+        {
+            return null;
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var householdName = await connection.QuerySingleOrDefaultAsync<string?>(new CommandDefinition(
+            "SELECT name FROM identity.household WHERE id = @HouseholdId",
+            new { HouseholdId = householdId },
+            cancellationToken: cancellationToken));
+
+        if (householdName is null)
+        {
+            return null;
+        }
+
+        var owners = (await connection.QueryAsync<OwnerPrivacyRow>(new CommandDefinition(
+            """
+            SELECT display_name AS DisplayName,
+                   email AS Email
+            FROM identity.owner
+            WHERE household_id = @HouseholdId
+            """,
+            new { HouseholdId = householdId },
+            cancellationToken: cancellationToken))).ToList();
+
+        return new HouseholdPrivacyProfile(
+            householdName,
+            owners.Select(o => o.DisplayName).Where(s => !string.IsNullOrWhiteSpace(s)).ToArray(),
+            owners.Select(o => o.Email).Where(s => !string.IsNullOrWhiteSpace(s)).ToArray());
+    }
+
+    internal async Task CleanupExpiredRecordsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await ExecuteCleanupAsync(connection, cancellationToken);
     }
 
     private async Task<bool> VerifySecondFactorAsync(
@@ -607,7 +719,10 @@ internal sealed class IdentityService(
                 return false;
             }
 
+            bool validCode;
+            long matchedStep;
             var decryptedSecret = await envelopeEncryptor.DecryptAsync(
+                owner.HouseholdId,
                 owner.TotpSecretEnc,
                 OwnerTable,
                 TotpSecretColumn,
@@ -615,12 +730,19 @@ internal sealed class IdentityService(
                 cancellationToken);
             try
             {
-                return TotpService.VerifyCode(decryptedSecret, totpCode);
+                validCode = TotpService.VerifyCode(decryptedSecret, totpCode, out matchedStep);
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(decryptedSecret);
             }
+
+            if (!validCode)
+            {
+                return false;
+            }
+
+            return await TryClaimTotpStepAsync(connection, owner.Id, matchedStep, cancellationToken);
         }
 
         if (!string.IsNullOrWhiteSpace(recoveryCode))
@@ -631,7 +753,7 @@ internal sealed class IdentityService(
                 return false;
             }
 
-            var codeHash = TokenCrypto.HashToken(normalized);
+            var candidateHashes = BuildRecoveryCodeCandidateHashes(normalized);
             var consumedId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
                 """
                 UPDATE identity.recovery_code
@@ -640,14 +762,14 @@ internal sealed class IdentityService(
                     SELECT id
                     FROM identity.recovery_code
                     WHERE owner_id = @OwnerId
-                      AND code_hash = @CodeHash
+                      AND code_hash = ANY(@CandidateHashes)
                       AND used_at IS NULL
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                 )
                 RETURNING id
                 """,
-                new { OwnerId = owner.Id, CodeHash = codeHash },
+                new { OwnerId = owner.Id, CandidateHashes = candidateHashes },
                 cancellationToken: cancellationToken));
 
             return consumedId is not null;
@@ -656,55 +778,152 @@ internal sealed class IdentityService(
         return false;
     }
 
+    private static async Task<bool> TryClaimTotpStepAsync(
+        NpgsqlConnection connection,
+        Guid ownerId,
+        long matchedStep,
+        CancellationToken cancellationToken)
+    {
+        var updated = await connection.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE identity.owner
+            SET last_totp_step = @MatchedStep
+            WHERE id = @OwnerId
+              AND (last_totp_step IS NULL OR last_totp_step < @MatchedStep)
+            """,
+            new { OwnerId = ownerId, MatchedStep = matchedStep },
+            cancellationToken: cancellationToken));
+
+        return updated == 1;
+    }
+
+    private string HashRecoveryCodeKeyed(string code)
+    {
+        var normalized = TokenCrypto.NormalizeRecoveryCode(code);
+        var bytes = Encoding.UTF8.GetBytes(normalized);
+        try
+        {
+            return keyedHashService.ComputeHash(RecoveryCodeHashPurpose, bytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    private string[] BuildRecoveryCodeCandidateHashes(string normalizedCode)
+    {
+        var bytes = Encoding.UTF8.GetBytes(normalizedCode);
+        try
+        {
+            var keyed = keyedHashService.ComputeCandidateHashes(RecoveryCodeHashPurpose, bytes);
+            if (normalizedCode.Length == 8)
+            {
+                // Keep upgrade compatibility for pre-existing 8-char recovery codes while new codes are 12-char HMAC-SHA256.
+                var list = new string[keyed.Count + 1];
+                for (var i = 0; i < keyed.Count; i++)
+                {
+                    list[i] = keyed[i];
+                }
+
+                list[keyed.Count] = TokenCrypto.HashToken(normalizedCode);
+                return list;
+            }
+
+            return keyed as string[] ?? keyed.ToArray();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
     private static Task<PendingSessionRow?> QueryPendingSessionAsync(
         NpgsqlConnection connection,
         string tokenHash,
-        CancellationToken cancellationToken) =>
-        connection.QuerySingleOrDefaultAsync<PendingSessionRow>(new CommandDefinition(
-            """
-            SELECT p.id AS PendingSessionId,
-                   p.owner_id AS OwnerId,
-                   p.device_name AS DeviceName,
-                   o.household_id AS HouseholdId,
-                   o.email AS Email,
-                   o.display_name AS DisplayName,
-                   o.totp_secret_enc AS TotpSecretEnc,
-                   o.totp_enabled AS TotpEnabled
-            FROM identity.pending_totp_session p
-            INNER JOIN identity.owner o ON o.id = p.owner_id
-            WHERE p.token_hash = @TokenHash
-              AND p.expires_at > now()
-            """,
+        NpgsqlTransaction? transaction,
+        bool lockOwner,
+        CancellationToken cancellationToken)
+    {
+        var sql = lockOwner
+            ? """
+              SELECT p.id AS PendingSessionId,
+                     p.owner_id AS OwnerId,
+                     p.device_name AS DeviceName,
+                     o.household_id AS HouseholdId,
+                     o.email AS Email,
+                     o.display_name AS DisplayName,
+                     o.totp_secret_enc AS TotpSecretEnc,
+                     o.totp_enabled AS TotpEnabled
+              FROM identity.pending_totp_session p
+              INNER JOIN identity.owner o ON o.id = p.owner_id
+              WHERE p.token_hash = @TokenHash
+                AND p.expires_at > now()
+              FOR UPDATE OF o
+              """
+            : """
+              SELECT p.id AS PendingSessionId,
+                     p.owner_id AS OwnerId,
+                     p.device_name AS DeviceName,
+                     o.household_id AS HouseholdId,
+                     o.email AS Email,
+                     o.display_name AS DisplayName,
+                     o.totp_secret_enc AS TotpSecretEnc,
+                     o.totp_enabled AS TotpEnabled
+              FROM identity.pending_totp_session p
+              INNER JOIN identity.owner o ON o.id = p.owner_id
+              WHERE p.token_hash = @TokenHash
+                AND p.expires_at > now()
+              """;
+
+        return connection.QuerySingleOrDefaultAsync<PendingSessionRow>(new CommandDefinition(
+            sql,
             new { TokenHash = tokenHash },
+            transaction: transaction,
             cancellationToken: cancellationToken));
+    }
 
     private static async Task<bool> IsRateLimitedAsync(
         NpgsqlConnection connection,
-        string clientKey,
+        string ipKey,
+        string? emailKey,
         CancellationToken cancellationToken)
     {
-        var windowStart = DateTime.UtcNow.AddMinutes(-RateLimitWindowMinutes);
-        var failedCount = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+        var keys = string.IsNullOrEmpty(emailKey)
+            ? new[] { ipKey }
+            : new[] { ipKey, emailKey };
+
+        var counts = await connection.QuerySingleAsync<RateLimitCountsRow>(new CommandDefinition(
             """
-            SELECT COUNT(*)
+            SELECT
+                COUNT(*) FILTER (WHERE client_key = @IpKey) AS IpFailures,
+                COUNT(*) FILTER (WHERE client_key = @EmailKey) AS EmailFailures
             FROM identity.auth_attempt
-            WHERE client_key = @ClientKey
+            WHERE client_key = ANY(@Keys)
               AND succeeded = false
-              AND attempted_at >= @WindowStart
+              AND attempted_at >= now() - interval '15 minutes'
             """,
-            new { ClientKey = clientKey, WindowStart = windowStart },
+            new
+            {
+                IpKey = ipKey,
+                EmailKey = emailKey ?? string.Empty,
+                Keys = keys,
+            },
             cancellationToken: cancellationToken));
 
-        return failedCount >= MaxFailedAttemptsWindow;
+        return counts.IpFailures >= MaxFailedAttemptsPerIpWindow
+            || (!string.IsNullOrEmpty(emailKey) && counts.EmailFailures >= MaxFailedAttemptsPerEmailWindow);
     }
 
-    private static Task RecordAuthAttemptAsync(
+    private static async Task RecordAuthAttemptAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
-        string clientKey,
+        string ipKey,
+        string? emailKey,
         bool succeeded,
-        CancellationToken cancellationToken) =>
-        connection.ExecuteAsync(new CommandDefinition(
+        CancellationToken cancellationToken)
+    {
+        await connection.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO identity.auth_attempt (id, client_key, succeeded)
             VALUES (@Id, @ClientKey, @Succeeded)
@@ -712,11 +931,72 @@ internal sealed class IdentityService(
             new
             {
                 Id = Guid.CreateVersion7(),
-                ClientKey = clientKey,
+                ClientKey = ipKey,
                 Succeeded = succeeded,
             },
             transaction: transaction,
             cancellationToken: cancellationToken));
+
+        if (!string.IsNullOrEmpty(emailKey))
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO identity.auth_attempt (id, client_key, succeeded)
+                VALUES (@Id, @ClientKey, @Succeeded)
+                """,
+                new
+                {
+                    Id = Guid.CreateVersion7(),
+                    ClientKey = emailKey,
+                    Succeeded = succeeded,
+                },
+                transaction: transaction,
+                cancellationToken: cancellationToken));
+        }
+    }
+
+    private async Task MaybeCleanupExpiredRecordsAsync(
+        NpgsqlConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var nowTicks = DateTime.UtcNow.Ticks;
+        var lastTicks = Volatile.Read(ref _lastCleanupUtcTicks);
+        if (nowTicks - lastTicks < CleanupIntervalTicks)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastCleanupUtcTicks, nowTicks, lastTicks) != lastTicks)
+        {
+            return;
+        }
+
+        try
+        {
+            await ExecuteCleanupAsync(connection, cancellationToken);
+        }
+        catch (NpgsqlException)
+        {
+            // Best-effort maintenance; never fail an auth request because of periodic cleanup.
+        }
+    }
+
+    private static async Task ExecuteCleanupAsync(
+        NpgsqlConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM identity.auth_attempt WHERE attempted_at < now() - interval '24 hours'",
+            cancellationToken: cancellationToken));
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM identity.pending_totp_session WHERE expires_at < now()",
+            cancellationToken: cancellationToken));
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM identity.used_refresh_token WHERE used_at < now() - interval '30 days'",
+            cancellationToken: cancellationToken));
+    }
 
     private string ResolveProviderMode()
     {
@@ -740,8 +1020,14 @@ internal sealed class IdentityService(
     private static IResult TooManyRequestsResult() =>
         Results.Json(RateLimitedError, statusCode: StatusCodes.Status429TooManyRequests);
 
-    private static string BuildClientKey(string clientIp, string normalizedEmail) =>
-        $"{clientIp}:{normalizedEmail}";
+    private static string NormalizeClientIp(string? clientIp) =>
+        string.IsNullOrWhiteSpace(clientIp) ? "local" : clientIp.Trim();
+
+    private static string BuildIpRateLimitKey(string normalizedIp) =>
+        $"ip:{normalizedIp}";
+
+    private static string? BuildEmailRateLimitKey(string normalizedEmail) =>
+        string.IsNullOrEmpty(normalizedEmail) ? null : $"email:{normalizedEmail}";
 
     private static string NormalizeEmail(string? email) =>
         string.IsNullOrWhiteSpace(email) ? string.Empty : email.Trim().ToLowerInvariant();
@@ -794,6 +1080,12 @@ internal sealed class IdentityService(
         public bool TotpEnabled { get; init; }
     }
 
+    private sealed class OwnerPrivacyRow
+    {
+        public string DisplayName { get; init; } = string.Empty;
+        public string Email { get; init; } = string.Empty;
+    }
+
     private sealed class PendingSessionRow
     {
         public Guid PendingSessionId { get; init; }
@@ -804,5 +1096,11 @@ internal sealed class IdentityService(
         public string DisplayName { get; init; } = string.Empty;
         public byte[]? TotpSecretEnc { get; init; }
         public bool TotpEnabled { get; init; }
+    }
+
+    private sealed class RateLimitCountsRow
+    {
+        public long IpFailures { get; init; }
+        public long EmailFailures { get; init; }
     }
 }

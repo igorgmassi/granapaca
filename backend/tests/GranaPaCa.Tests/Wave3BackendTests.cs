@@ -203,7 +203,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, consentPut.StatusCode);
 
         // Upload receipt file -> encrypted at rest (ADR-025), decrypted identically on download.
-        var rawContent = Encoding.UTF8.GetBytes("COMPROVANTE-FICTICIO-SEGREDO-EM-CLARO-NAO-PODE-APARECER");
+        var rawContent = Encoding.UTF8.GetBytes("%PDF-1.4\nCOMPROVANTE-FICTICIO-SEGREDO-EM-CLARO-NAO-PODE-APARECER");
         var uploadResp = await client.PostAsJsonAsync("/api/v1/receipts", new
         {
             transactionId = txId,
@@ -292,6 +292,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
             provider = "openai",
             model = "gpt-5-mini",
             apiKey = fakeApiKey,
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, putProvider.StatusCode);
 
@@ -418,6 +419,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
             provider = "google",
             model = "gemini-2.0-flash",
             apiKey = googleApiKey,
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, putGoogle.StatusCode);
 
@@ -474,21 +476,23 @@ public sealed class Wave3BackendTests : IAsyncLifetime
     {
         var client = await CreateAuthenticatedClientAsync();
 
-        // Save key for OpenAI.
+        // Save key for openai_compatible.
         (await client.PutAsJsonAsync("/api/v1/assistant/provider", new
         {
-            provider = "openai",
+            provider = "openai_compatible",
             model = "gpt-4o-mini",
-            baseUrl = "https://api.openai.com/v1",
+            baseUrl = "https://llm-a.example.com/v1",
             apiKey = "chave-ficticia-openai-001",
+            privacyConsentAccepted = true,
         }, Ct)).EnsureSuccessStatusCode();
 
         // Changing only the model keeps the saved key.
         var sameHostUpdate = await client.PutAsJsonAsync("/api/v1/assistant/provider", new
         {
-            provider = "openai",
+            provider = "openai_compatible",
             model = "gpt-4o",
-            baseUrl = "https://api.openai.com/v1",
+            baseUrl = "https://llm-a.example.com/v1",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, sameHostUpdate.StatusCode);
         Assert.True((await sameHostUpdate.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("hasApiKey").GetBoolean());
@@ -496,32 +500,37 @@ public sealed class Wave3BackendTests : IAsyncLifetime
         // Switching baseUrl without supplying a new key MUST clear the previous key.
         var hostChanged = await client.PutAsJsonAsync("/api/v1/assistant/provider", new
         {
-            provider = "openai",
+            provider = "openai_compatible",
             model = "gpt-4o",
-            baseUrl = "https://api.example.com/v1",
+            baseUrl = "https://llm-b.example.com/v1",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, hostChanged.StatusCode);
         Assert.False((await hostChanged.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("hasApiKey").GetBoolean());
 
-        // Save key again, then switch provider without apiKey -> MUST clear key.
+        // Save key again for official OpenAI host, then switch provider without apiKey -> MUST clear key.
         (await client.PutAsJsonAsync("/api/v1/assistant/provider", new
         {
             provider = "openai",
             model = "gpt-4o-mini",
+            baseUrl = "https://api.openai.com/v1",
             apiKey = "chave-ficticia-openai-002",
+            privacyConsentAccepted = true,
         }, Ct)).EnsureSuccessStatusCode();
 
         var providerChanged = await client.PutAsJsonAsync("/api/v1/assistant/provider", new
         {
             provider = "anthropic",
             model = "claude-3-5-haiku-latest",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, providerChanged.StatusCode);
         Assert.False((await providerChanged.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("hasApiKey").GetBoolean());
 
-        // Cloud providers reject http://, loopback, private LAN, and link-local metadata endpoints.
+        // Cloud providers reject arbitrary domains, http://, loopback, private LAN, and link-local metadata endpoints.
         string[] blockedCloudUrls =
         [
+            "https://api.example.com/v1",
             "http://api.openai.com/v1",
             "https://127.0.0.1/v1",
             "https://localhost:8443/v1",
@@ -539,6 +548,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
                 provider = "openai",
                 model = "gpt-4o-mini",
                 baseUrl = badUrl,
+                privacyConsentAccepted = true,
             }, Ct);
             Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
             Assert.Equal("application/problem+json", resp.Content.Headers.ContentType?.MediaType);
@@ -550,6 +560,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
             provider = "ollama",
             model = "llama3.2",
             baseUrl = "http://169.254.169.254/api",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.BadRequest, ollamaMetadata.StatusCode);
         Assert.Equal("application/problem+json", ollamaMetadata.Content.Headers.ContentType?.MediaType);
@@ -559,6 +570,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
             provider = "ollama",
             model = "llama3.2",
             baseUrl = "http://localhost:11434",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, ollamaLocal.StatusCode);
     }
@@ -749,7 +761,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
             transactionId = txId,
             fileName = "nota-purge.pdf",
             contentType = "application/pdf",
-            contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("PDF-FICTICIO-PURGE")),
+            contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("%PDF-1.4\nPDF-FICTICIO-PURGE")),
         }, Ct)).EnsureSuccessStatusCode();
 
         const string nfceXml = """
@@ -783,7 +795,7 @@ public sealed class Wave3BackendTests : IAsyncLifetime
         var purgeResp = await client.PostAsJsonAsync("/api/v1/account/purge", new
         {
             password,
-            totpCode = KeyringAndIdentityTests.ComputeTotp(manualKey),
+            totpCode = KeyringAndIdentityTests.ComputeTotp(manualKey, stepOffset: 1),
             confirmationText = "APAGAR TUDO",
         }, Ct);
         Assert.Equal(HttpStatusCode.NoContent, purgeResp.StatusCode);

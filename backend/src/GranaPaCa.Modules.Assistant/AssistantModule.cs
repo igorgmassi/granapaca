@@ -21,7 +21,9 @@ public static class AssistantModule
         services.AddHttpClient<ExternalAiProviderClient>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(20);
-        });
+            client.MaxResponseContentBufferSize = ExternalAiProviderClient.MaxResponseBytes;
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => ExternalAiNetworkGuard.CreateHttpMessageHandler());
 
         services.AddScoped<AssistantService>();
         services.AddScoped<IAssistantPurgeService>(sp => sp.GetRequiredService<AssistantService>());

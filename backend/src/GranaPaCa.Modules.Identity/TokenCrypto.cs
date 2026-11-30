@@ -23,10 +23,13 @@ internal static class TokenCrypto
         return Convert.ToHexStringLower(hash);
     }
 
+    /// <summary>
+    /// Generates 12-character Base32 recovery codes (60 bits of entropy each), formatted as XXXX-XXXX-XXXX.
+    /// </summary>
     internal static IReadOnlyList<string> GenerateRecoveryCodes(int count = 8)
     {
         var codes = new string[count];
-        Span<char> buffer = stackalloc char[9];
+        Span<char> buffer = stackalloc char[14];
 
         for (var i = 0; i < count; i++)
         {
@@ -38,6 +41,13 @@ internal static class TokenCrypto
             buffer[4] = '-';
 
             for (var j = 5; j < 9; j++)
+            {
+                buffer[j] = RecoveryCodeAlphabet[RandomNumberGenerator.GetInt32(RecoveryCodeAlphabet.Length)];
+            }
+
+            buffer[9] = '-';
+
+            for (var j = 10; j < 14; j++)
             {
                 buffer[j] = RecoveryCodeAlphabet[RandomNumberGenerator.GetInt32(RecoveryCodeAlphabet.Length)];
             }

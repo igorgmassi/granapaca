@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,6 +21,7 @@ internal sealed partial class AssistantService(
     IBankingAnalyticsReader bankingReader,
     IPlanningReader planningReader,
     ICategorizationEngine categorizationEngine,
+    IAssistantIdentityReader identityReader,
     ExternalAiProviderClient externalClient,
     IConfiguration configuration) : IAssistantPurgeService
 {
@@ -160,13 +160,15 @@ internal sealed partial class AssistantService(
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var row = await LoadProviderRowAsync(connection, householdId, cancellationToken);
         return row is null
-            ? new ProviderConfigDto("none", string.Empty, null, false, null)
+            ? new ProviderConfigDto("none", string.Empty, null, false, null, false, null)
             : new ProviderConfigDto(
                 row.Provider,
                 row.Model,
                 row.BaseUrl,
                 row.ApiKeyEnc is { Length: > 0 },
-                row.UpdatedAt);
+                row.UpdatedAt,
+                row.PrivacyConsentAccepted,
+                row.ConsentAcceptedAt);
     }
 
     public async Task<(bool Ok, string? Error, ProviderConfigDto? Data)> UpdateProviderConfigAsync(
@@ -185,10 +187,30 @@ internal sealed partial class AssistantService(
             return (false, "Provedor inválido. Use: none, google, groq, openrouter, ollama, openai_compatible, openai ou anthropic.", null);
         }
 
-        var model = request.Model?.Trim() ?? string.Empty;
+        if (provider != "none" && request.PrivacyConsentAccepted != true)
+        {
+            return (false, "Para habilitar um provedor externo ou local de IA, é necessário aceitar o consentimento de privacidade e pseudonimização.", null);
+        }
+
+        if (!ExternalAiNetworkGuard.TryValidateModel(request.Model, out var model, out var modelError))
+        {
+            return (false, modelError, null);
+        }
+
         if (!TryValidateProviderBaseUrl(provider, request.BaseUrl, out var baseUrl, out var baseUrlError))
         {
             return (false, baseUrlError, null);
+        }
+
+        string? validatedApiKey = null;
+        if (provider != "none" && request.ClearApiKey != true && !string.IsNullOrWhiteSpace(request.ApiKey))
+        {
+            if (!ExternalAiNetworkGuard.TryValidateApiKey(request.ApiKey, out var sanitizedKey, out var apiKeyError))
+            {
+                return (false, apiKeyError, null);
+            }
+
+            validatedApiKey = sanitizedKey;
         }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -204,9 +226,9 @@ internal sealed partial class AssistantService(
         {
             encryptedKey = null;
         }
-        else if (!string.IsNullOrWhiteSpace(request.ApiKey))
+        else if (validatedApiKey is not null)
         {
-            var keyBytes = Encoding.UTF8.GetBytes(request.ApiKey.Trim());
+            var keyBytes = Encoding.UTF8.GetBytes(validatedApiKey);
             try
             {
                 encryptedKey = await encryptor.EncryptAsync(
@@ -233,6 +255,8 @@ internal sealed partial class AssistantService(
             encryptedKey = null;
         }
 
+        var privacyConsentAccepted = provider != "none" && request.PrivacyConsentAccepted == true;
+
         var saved = await connection.QuerySingleAsync<ProviderConfigRow>(new CommandDefinition(
             """
             INSERT INTO assistant.provider_config (
@@ -241,6 +265,8 @@ internal sealed partial class AssistantService(
                 model,
                 base_url,
                 api_key_enc,
+                privacy_consent_accepted,
+                consent_accepted_at,
                 updated_at
             )
             VALUES (
@@ -249,6 +275,8 @@ internal sealed partial class AssistantService(
                 @Model,
                 @BaseUrl,
                 @ApiKeyEnc,
+                @PrivacyConsentAccepted,
+                CASE WHEN @PrivacyConsentAccepted THEN now() ELSE NULL END,
                 now()
             )
             ON CONFLICT (household_id) DO UPDATE
@@ -256,13 +284,21 @@ internal sealed partial class AssistantService(
                 model = EXCLUDED.model,
                 base_url = EXCLUDED.base_url,
                 api_key_enc = EXCLUDED.api_key_enc,
+                privacy_consent_accepted = EXCLUDED.privacy_consent_accepted,
+                consent_accepted_at = CASE
+                    WHEN EXCLUDED.privacy_consent_accepted
+                        THEN COALESCE(assistant.provider_config.consent_accepted_at, now())
+                    ELSE NULL
+                END,
                 updated_at = now()
             RETURNING
                 provider AS Provider,
                 model AS Model,
                 base_url AS BaseUrl,
                 api_key_enc AS ApiKeyEnc,
-                updated_at AS UpdatedAt
+                updated_at AS UpdatedAt,
+                privacy_consent_accepted AS PrivacyConsentAccepted,
+                consent_accepted_at AS ConsentAcceptedAt
             """,
             new
             {
@@ -270,7 +306,8 @@ internal sealed partial class AssistantService(
                 Provider = provider,
                 Model = model,
                 BaseUrl = baseUrl,
-                ApiKeyEnc = encryptedKey
+                ApiKeyEnc = encryptedKey,
+                PrivacyConsentAccepted = privacyConsentAccepted
             },
             cancellationToken: cancellationToken));
 
@@ -279,7 +316,9 @@ internal sealed partial class AssistantService(
             saved.Model,
             saved.BaseUrl,
             saved.ApiKeyEnc is { Length: > 0 },
-            saved.UpdatedAt));
+            saved.UpdatedAt,
+            saved.PrivacyConsentAccepted,
+            saved.ConsentAcceptedAt));
     }
 
     public async Task<ChatHistoryResponse> GetHistoryAsync(
@@ -374,12 +413,15 @@ internal sealed partial class AssistantService(
         var providerUsed = "local";
         var pseudonymized = false;
 
-        if (providerRow is not null && !string.Equals(providerRow.Provider, "none", StringComparison.Ordinal))
+        if (providerRow is not null &&
+            !string.Equals(providerRow.Provider, "none", StringComparison.Ordinal) &&
+            providerRow.PrivacyConsentAccepted)
         {
             string? decryptedKey = null;
             if (providerRow.ApiKeyEnc is { Length: > 0 })
             {
                 var keyBytes = await encryptor.DecryptAsync(
+                    householdId,
                     providerRow.ApiKeyEnc,
                     ApiKeyTable,
                     ApiKeyColumn,
@@ -401,6 +443,28 @@ internal sealed partial class AssistantService(
                 pseudonymizer.RegisterBank(tx.InstitutionName);
                 pseudonymizer.RegisterAccount(tx.AccountName);
                 pseudonymizer.RegisterMerchant(tx.Description);
+            }
+
+            foreach (var tx in prevMonthTransactions)
+            {
+                pseudonymizer.RegisterBank(tx.InstitutionName);
+                pseudonymizer.RegisterAccount(tx.AccountName);
+                pseudonymizer.RegisterMerchant(tx.Description);
+            }
+
+            var privacyProfile = await identityReader.GetIdentityAsync(householdId, cancellationToken);
+            if (privacyProfile is not null)
+            {
+                pseudonymizer.RegisterHousehold(privacyProfile.HouseholdName);
+                foreach (var displayName in privacyProfile.OwnerDisplayNames)
+                {
+                    pseudonymizer.RegisterPerson(displayName);
+                }
+
+                foreach (var email in privacyProfile.OwnerEmails)
+                {
+                    pseudonymizer.RegisterEmail(email);
+                }
             }
 
             var minimizedContext = BuildPseudonymizedContext(
@@ -736,12 +800,14 @@ internal sealed partial class AssistantService(
             return (409, "Esta sugestão já foi decidida anteriormente.", null);
         }
 
-        var updated = await connection.QuerySingleAsync<SuggestionRow>(new CommandDefinition(
+        var updated = await connection.QuerySingleOrDefaultAsync<SuggestionRow>(new CommandDefinition(
             """
             UPDATE assistant.categorization_suggestion
             SET status = @Status,
                 decided_at = now()
-            WHERE id = @Id AND household_id = @HouseholdId
+            WHERE id = @Id
+              AND household_id = @HouseholdId
+              AND status = 'pending'
             RETURNING
                 id AS Id,
                 transaction_id AS TransactionId,
@@ -756,6 +822,11 @@ internal sealed partial class AssistantService(
             """,
             new { Id = suggestionId, HouseholdId = householdId, Status = nextStatus },
             cancellationToken: cancellationToken));
+
+        if (updated is null)
+        {
+            return (409, "Esta sugestão já foi decidida anteriormente.", null);
+        }
 
         var dto = MapSuggestion(updated);
         RuleConfirmationPayloadDto? rulePayload = null;
@@ -1555,7 +1626,9 @@ internal sealed partial class AssistantService(
                 model AS Model,
                 base_url AS BaseUrl,
                 api_key_enc AS ApiKeyEnc,
-                updated_at AS UpdatedAt
+                updated_at AS UpdatedAt,
+                privacy_consent_accepted AS PrivacyConsentAccepted,
+                consent_accepted_at AS ConsentAcceptedAt
             FROM assistant.provider_config
             WHERE household_id = @HouseholdId
             """,
@@ -1656,31 +1729,41 @@ internal sealed partial class AssistantService(
         }
 
         // Always block cloud metadata hostnames even for local providers.
-        if (host is "metadata.google.internal" or "metadata" or "instance-data")
+        if (ExternalAiNetworkGuard.IsBlockedMetadataHostname(host))
         {
             error = "Endereço interno de metadados não é permitido como URL base do provedor.";
             return false;
         }
 
-        bool isLocalOrPrivateTarget;
-        if (IPAddress.TryParse(host, out var ipAddress))
+        // Named cloud providers must point exclusively to their official HTTPS API host (prevents SSRF & key exfiltration).
+        if (ExternalAiNetworkGuard.CloudProviderAllowedHosts.TryGetValue(provider, out var officialHost))
         {
-            if (ipAddress.IsIPv4MappedToIPv6)
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                !uri.IsDefaultPort ||
+                !string.Equals(host, officialHost, StringComparison.OrdinalIgnoreCase))
             {
-                ipAddress = ipAddress.MapToIPv4();
-            }
-
-            if (IsLinkLocalOrUnspecified(ipAddress))
-            {
-                error = "Endereços link-local ou de metadados (como 169.254.169.254) não são permitidos.";
+                error = $"Para o provedor '{provider}', a URL base deve usar https:// no domínio oficial ({officialHost}).";
                 return false;
             }
 
-            isLocalOrPrivateTarget = IsLoopbackOrPrivate(ipAddress);
+            validatedUrl = trimmedUrl;
+            return true;
+        }
+
+        bool isLocalOrPrivateTarget;
+        if (IPAddress.TryParse(host, out var ipAddress))
+        {
+            if (ExternalAiNetworkGuard.IsAlwaysBlockedAddress(ipAddress))
+            {
+                error = "Endereços reservados, link-local, multicast ou de metadados não são permitidos.";
+                return false;
+            }
+
+            isLocalOrPrivateTarget = ExternalAiNetworkGuard.IsPrivateOrLoopbackOrSpecialPublicBlocked(ipAddress);
         }
         else
         {
-            isLocalOrPrivateTarget = IsLocalHostname(host);
+            isLocalOrPrivateTarget = ExternalAiNetworkGuard.IsLocalHostname(host);
         }
 
         var allowsLocalTarget = provider is "ollama" or "openai_compatible";
@@ -1701,64 +1784,6 @@ internal sealed partial class AssistantService(
         return true;
     }
 
-    private static bool IsLocalHostname(string host) =>
-        host is "localhost" or "ip6-localhost" or "ip6-loopback"
-        || host.EndsWith(".localhost", StringComparison.Ordinal)
-        || host.EndsWith(".local", StringComparison.Ordinal)
-        || host.EndsWith(".internal", StringComparison.Ordinal)
-        || !host.Contains('.');
-
-    private static bool IsLinkLocalOrUnspecified(IPAddress ip)
-    {
-        if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
-        {
-            return true;
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            // 169.254.0.0/16 (link-local / cloud metadata) or 0.0.0.0/8
-            return b[0] == 0 || (b[0] == 169 && b[1] == 254);
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var b = ip.GetAddressBytes();
-            // fe80::/10 link-local
-            return b[0] == 0xFE && (b[1] & 0xC0) == 0x80;
-        }
-
-        return false;
-    }
-
-    private static bool IsLoopbackOrPrivate(IPAddress ip)
-    {
-        if (IPAddress.IsLoopback(ip))
-        {
-            return true;
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            return b[0] == 127
-                || b[0] == 10
-                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
-                || (b[0] == 192 && b[1] == 168)
-                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var b = ip.GetAddressBytes();
-            // fc00::/7 (Unique Local Addresses)
-            return (b[0] & 0xFE) == 0xFC;
-        }
-
-        return false;
-    }
-
     [GeneratedRegex(@"\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex IsoMonthRegex();
 
@@ -1773,7 +1798,9 @@ internal sealed partial class AssistantService(
         string Model,
         string? BaseUrl,
         byte[]? ApiKeyEnc,
-        DateTimeOffset UpdatedAt);
+        DateTimeOffset UpdatedAt,
+        bool PrivacyConsentAccepted,
+        DateTimeOffset? ConsentAcceptedAt);
 
     private sealed record ChatMessageRow(
         Guid Id,

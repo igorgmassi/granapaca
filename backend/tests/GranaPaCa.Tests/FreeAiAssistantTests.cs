@@ -111,6 +111,7 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
             model = "llama-3.3-70b-versatile",
             baseUrl = "https://api.groq.com/openai/v1/",
             apiKey = fakeGroqKey,
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, putGroq.StatusCode);
         var putGroqJson = await putGroq.Content.ReadFromJsonAsync<JsonElement>(Ct);
@@ -134,6 +135,7 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
             model = "meta-llama/llama-3.3-70b-instruct:free",
             baseUrl = "https://openrouter.ai/api/v1/",
             apiKey = fakeOpenRouterKey,
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, putOpenRouter.StatusCode);
 
@@ -152,6 +154,7 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
             model = "local-model",
             baseUrl = "http://localhost:1234/v1/",
             clearApiKey = true,
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, putCustom.StatusCode);
 
@@ -284,13 +287,14 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
             Assert.False(string.IsNullOrWhiteSpace(payload.GetProperty("content").GetString()));
         }
 
-        // 8. When an external free-tier provider (e.g. groq) is unreachable, pseudonymization runs and falls back cleanly.
+        // 8. When an external provider endpoint is unreachable, pseudonymization runs and falls back cleanly.
         (await client.PutAsJsonAsync("/api/v1/assistant/provider", new
         {
-            provider = "groq",
+            provider = "openai_compatible",
             model = "llama-3.3-70b-versatile",
             baseUrl = "https://unreachable.invalid/v1/",
-            apiKey = "chave-ficticia-groq-fallback",
+            apiKey = "chave-ficticia-compat-fallback",
+            privacyConsentAccepted = true,
         }, Ct)).EnsureSuccessStatusCode();
 
         var fallbackResp = await client.PostAsJsonAsync("/api/v1/assistant/chat", new
@@ -333,6 +337,7 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
                 model = "test-model",
                 baseUrl = badUrl,
                 apiKey = "chave-ficticia-teste",
+                privacyConsentAccepted = true,
             }, Ct);
             Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
             Assert.Equal("application/problem+json", resp.Content.Headers.ContentType?.MediaType);
@@ -345,6 +350,7 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
             model = "custom-model",
             baseUrl = "https://llm.example.com/v1/",
             apiKey = "chave-ficticia-https",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, httpsCompat.StatusCode);
 
@@ -352,6 +358,7 @@ public sealed class FreeAiAssistantTests : IAsyncLifetime
         {
             provider = "openai_compatible",
             model = "local-model",
+            privacyConsentAccepted = true,
         }, Ct);
         Assert.Equal(HttpStatusCode.OK, defaultCompat.StatusCode);
 

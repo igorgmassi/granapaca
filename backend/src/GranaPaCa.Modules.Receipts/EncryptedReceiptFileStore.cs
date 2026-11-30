@@ -48,13 +48,33 @@ internal sealed class EncryptedReceiptFileStore
         Directory.CreateDirectory(directory);
 
         var tempPath = fullPath + ".tmp";
-        await File.WriteAllBytesAsync(tempPath, ciphertext, cancellationToken);
-        File.Move(tempPath, fullPath, overwrite: true);
+        try
+        {
+            await File.WriteAllBytesAsync(tempPath, ciphertext, cancellationToken);
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of orphaned temp file.
+            }
+
+            throw;
+        }
 
         return relPath;
     }
 
     public async Task<byte[]?> ReadDecryptedAsync(
+        Guid householdId,
         Guid receiptId,
         string? storageRelPath,
         CancellationToken cancellationToken)
@@ -72,6 +92,7 @@ internal sealed class EncryptedReceiptFileStore
 
         var ciphertext = await File.ReadAllBytesAsync(fullPath, cancellationToken);
         return await _encryptor.DecryptAsync(
+            householdId,
             ciphertext,
             EncryptionTable,
             EncryptionColumn,
