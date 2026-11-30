@@ -23,7 +23,7 @@ curl http://127.0.0.1:8080/api/v1/server-info
 
 A API valida os segredos e aplica as migrações pendentes antes de atender. O `/health` responde `Healthy` quando ela e o banco estão no ar.
 
-Se `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET_FILE` ficarem vazios no `.env`, a instância sobe automaticamente em modo **Sintético** (`"providerMode": "synthetic"` em `/api/v1/server-info`), útil para testar sem conectar bancos reais. Para conectar a Pluggy sem expor o segredo em variáveis de ambiente, salve o segredo em `infra/secrets/pluggy_client_secret.txt` (`chmod 444`), monte-o como Docker secret em `infra/compose.override.yaml` (fora do Git) e defina `PLUGGY_CLIENT_SECRET_FILE=/run/secrets/pluggy_client_secret` no `infra/.env`.
+Se `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` ficarem vazios no `.env`, a instância sobe automaticamente em modo **Sintético** (`"providerMode": "synthetic"` em `/api/v1/server-info`), útil para testar sem conectar bancos reais. O `compose.yaml` também já expõe `PLUGGY_CLIENT_SECRET_FILE` para montar o segredo como Docker secret via `infra/secrets/pluggy_client_secret.txt` e `infra/compose.override.yaml` assim que habilitado no backend.
 
 ## Segurança na subida
 

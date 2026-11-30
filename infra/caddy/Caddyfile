@@ -30,16 +30,20 @@
 		-Server
 	}
 
-	header /api/* Cache-Control "no-store"
+	@openapi path_regexp (?i)^/openapi(/|$)
+	respond @openapi 404
 
-	respond /openapi* 404
+	@api path_regexp (?i)^/api(/|$)
+	header @api Cache-Control "no-store"
 
-	@auth path /api/v1/auth/*
+	@auth path_regexp (?i)^/api/v1/auth(/|$)
 	request_body @auth {
 		max_size 64KB
 	}
 
-	@non_auth not path /api/v1/auth/*
+	@non_auth {
+		not path_regexp (?i)^/api/v1/auth(/|$)
+	}
 	request_body @non_auth {
 		max_size 10MB
 	}

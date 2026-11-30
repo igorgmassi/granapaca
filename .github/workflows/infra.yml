@@ -74,7 +74,7 @@ jobs:
         run: |
           api_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' granapaca-api-1)"
           db_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' granapaca-db-1)"
-          if printf '%s\n%s\n' "$api_env" "$db_env" | grep -qE '^(POSTGRES_PASSWORD|ConnectionStrings__Postgres|GRANAPACA_MASTER_KEY|PLUGGY_CLIENT_SECRET)='; then
+          if printf '%s\n%s\n' "$api_env" "$db_env" | grep -qE '^(POSTGRES_PASSWORD|ConnectionStrings__Postgres|GRANAPACA_MASTER_KEY)=|^PLUGGY_CLIENT_SECRET=.+'; then
             echo "ERROR: secret leaked into container environment variables."
             exit 1
           fi

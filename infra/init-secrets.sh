@@ -15,7 +15,9 @@ cleanup() {
     ACTIVE_TMP_FILE=""
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 generate_hex_32() {
   if command -v openssl >/dev/null 2>&1; then
