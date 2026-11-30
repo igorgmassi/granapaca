@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 
 namespace GranaPaCa.Modules.Assistant;
 
@@ -22,8 +23,19 @@ public static class AssistantModule
         {
             client.Timeout = TimeSpan.FromSeconds(20);
             client.MaxResponseContentBufferSize = ExternalAiProviderClient.MaxResponseBytes;
-        })
-        .ConfigurePrimaryHttpMessageHandler(() => ExternalAiNetworkGuard.CreateHttpMessageHandler());
+        });
+
+        services.Configure<HttpClientFactoryOptions>(nameof(ExternalAiProviderClient), options =>
+        {
+            options.HttpMessageHandlerBuilderActions.Add(builder =>
+            {
+                if (builder.PrimaryHandler is null or HttpClientHandler or SocketsHttpHandler)
+                {
+                    builder.PrimaryHandler?.Dispose();
+                    builder.PrimaryHandler = ExternalAiNetworkGuard.CreateHttpMessageHandler();
+                }
+            });
+        });
 
         services.AddScoped<AssistantService>();
         services.AddScoped<IAssistantPurgeService>(sp => sp.GetRequiredService<AssistantService>());

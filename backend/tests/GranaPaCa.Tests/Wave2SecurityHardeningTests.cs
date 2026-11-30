@@ -13,7 +13,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace GranaPaCa.Tests;
@@ -327,6 +329,52 @@ public sealed class Wave2SecurityUnitTests
 
         Assert.Contains(IPAddress.Parse("172.20.0.2"), customOptions.KnownProxies);
         Assert.True(customOptions.KnownIPNetworks.Count >= 4);
+    }
+
+    [Fact]
+    public void AssistantModule_configures_hardened_SocketsHttpHandler_by_default_and_preserves_custom_test_handlers()
+    {
+        var config = new ConfigurationBuilder().Build();
+
+        // 1. Default production registration installs SocketsHttpHandler with AllowAutoRedirect = false and ConnectCallback.
+        var defaultServices = new ServiceCollection();
+        defaultServices.AddAssistantModule(config);
+        using (var sp = defaultServices.BuildServiceProvider())
+        {
+            var options = sp.GetRequiredService<IOptionsMonitor<HttpClientFactoryOptions>>()
+                .Get(nameof(ExternalAiProviderClient));
+            var builder = sp.GetRequiredService<HttpMessageHandlerBuilder>();
+            builder.Name = nameof(ExternalAiProviderClient);
+            foreach (var action in options.HttpMessageHandlerBuilderActions)
+            {
+                action(builder);
+            }
+
+            var socketsHandler = Assert.IsType<SocketsHttpHandler>(builder.PrimaryHandler);
+            Assert.False(socketsHandler.AllowAutoRedirect);
+            Assert.NotNull(socketsHandler.ConnectCallback);
+            socketsHandler.Dispose();
+        }
+
+        // 2. When tests override via ConfigureHttpClientDefaults with a fake HttpMessageHandler, it is preserved.
+        using var fakeHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var testServices = new ServiceCollection();
+        testServices.AddAssistantModule(config);
+        testServices.ConfigureHttpClientDefaults(http =>
+            http.ConfigurePrimaryHttpMessageHandler(() => fakeHandler));
+        using (var sp = testServices.BuildServiceProvider())
+        {
+            var options = sp.GetRequiredService<IOptionsMonitor<HttpClientFactoryOptions>>()
+                .Get(nameof(ExternalAiProviderClient));
+            var builder = sp.GetRequiredService<HttpMessageHandlerBuilder>();
+            builder.Name = nameof(ExternalAiProviderClient);
+            foreach (var action in options.HttpMessageHandlerBuilderActions)
+            {
+                action(builder);
+            }
+
+            Assert.Same(fakeHandler, builder.PrimaryHandler);
+        }
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
