@@ -154,12 +154,14 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
                 ),
                 if (isLocked)
                   Positioned.fill(
-                    child: Navigator(
-                      key: const ValueKey('app_lock_navigator'),
-                      onGenerateRoute: (_) => MaterialPageRoute<void>(
-                        builder: (_) => PopScope(
-                          canPop: false,
-                          child: AppLockScreen(controller: _state.appLock),
+                    child: HeroControllerScope.none(
+                      child: Navigator(
+                        key: const ValueKey('app_lock_navigator'),
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => PopScope(
+                            canPop: false,
+                            child: AppLockScreen(controller: _state.appLock),
+                          ),
                         ),
                       ),
                     ),

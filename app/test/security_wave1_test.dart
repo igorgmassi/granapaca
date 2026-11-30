@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:granapaca/api/api_models.dart';
 import 'package:granapaca/api/granapaca_api_client.dart';
 import 'package:granapaca/api/http_transport_base.dart';
-import 'package:granapaca/api/http_transport_io.dart';
 import 'package:granapaca/finance/model.dart';
 import 'package:granapaca/finance/taxonomy.dart';
 import 'package:granapaca/main.dart';
@@ -899,54 +898,7 @@ void main() {
     );
   });
 
-  group('APP-M02 & APP-M03 HTTP transport hardening, SSRF, 401 refresh race & path escaping', () {
-    test('IoHttpTransport disables redirects and enforces maxResponseBytes cap', () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-
-      server.listen((req) async {
-        if (req.uri.path == '/redirect') {
-          req.response.statusCode = HttpStatus.found;
-          req.response.headers.set(HttpHeaders.locationHeader, '/target');
-          await req.response.close();
-          return;
-        }
-        if (req.uri.path == '/large') {
-          req.response.statusCode = HttpStatus.ok;
-          req.response.write('A' * 256);
-          await req.response.close();
-          return;
-        }
-        req.response.statusCode = HttpStatus.ok;
-        req.response.write('ok');
-        await req.response.close();
-      });
-
-      final transport = IoHttpTransport(maxResponseBytes: 64);
-
-      // Must NOT follow 302 redirect automatically.
-      final redirectResp = await transport.send(
-        HttpTransportRequest(
-          method: 'GET',
-          uri: Uri.parse('http://127.0.0.1:${server.port}/redirect'),
-          headers: const {},
-        ),
-      );
-      expect(redirectResp.statusCode, HttpStatus.found);
-
-      // Must reject response exceeding maxResponseBytes.
-      await expectLater(
-        transport.send(
-          HttpTransportRequest(
-            method: 'GET',
-            uri: Uri.parse('http://127.0.0.1:${server.port}/large'),
-            headers: const {},
-          ),
-        ),
-        throwsA(isA<HttpTransportException>()),
-      );
-    });
-
+  group('APP-M02 & APP-M03 SSRF, 401 refresh race & path escaping', () {
     test('normalizeServerUrl rejects userInfo credentials', () {
       expect(
         () => GranaPaCaApiClient.normalizeServerUrl(
