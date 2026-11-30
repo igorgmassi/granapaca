@@ -1,0 +1,77 @@
+title = "GranaPaCa Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "granapaca-master-key"
+description = "GranaPaCa envelope encryption master key"
+regex = '''(?i)\b(?:GRANAPACA_MASTER_KEY|Keyring(?:__|:)MasterKey)\b\s*[:=]\s*["']?(?:[a-z0-9._-]+:)?([0-9a-f]{64}|[A-Za-z0-9+/=_-]{43,})["']?'''
+secretGroup = 1
+keywords = ["granapaca_master_key", "masterkey"]
+
+[[rules.allowlists]]
+description = "Allow test fixtures and example files"
+paths = [
+  '''^backend/tests/''',
+  '''^infra/\.env\.example$''',
+]
+regexes = [
+  '''(?i)^(example|placeholder|changeme|sua_master_key|your_master_key|test)''',
+  '''^\$\{''',
+]
+
+[[rules]]
+id = "pluggy-client-secret"
+description = "Pluggy Open Finance client secret"
+regex = '''(?i)\b(?:PLUGGY_CLIENT_SECRET|Pluggy(?:__|:)ClientSecret)\b\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9._-]{24,})["']?'''
+secretGroup = 1
+keywords = ["pluggy_client_secret", "clientsecret"]
+
+[[rules.allowlists]]
+description = "Allow test fixtures and example files"
+paths = [
+  '''^backend/tests/''',
+  '''^infra/\.env\.example$''',
+]
+regexes = [
+  '''(?i)^(example|placeholder|changeme|your_|seu_|test)''',
+  '''^\$\{''',
+]
+
+[[rules]]
+id = "restic-password"
+description = "Restic backup repository password"
+regex = '''(?i)\bRESTIC_PASSWORD\b\s*[:=]\s*["']?([^\s"'$<>]{12,})["']?'''
+secretGroup = 1
+keywords = ["restic_password"]
+
+[[rules.allowlists]]
+description = "Allow test fixtures and documentation examples"
+paths = [
+  '''^backend/tests/''',
+  '''^infra/\.env\.example$''',
+  '''^infra/BACKUP\.md$''',
+]
+regexes = [
+  '''(?i)^(example|placeholder|changeme|your_|sua_|seu_|test)''',
+  '''^\$\{''',
+]
+
+[[rules]]
+id = "postgres-connection-string-password"
+description = "PostgreSQL connection string with embedded password"
+regex = '''(?i)\bConnectionStrings(?:__|:)Postgres\b\s*[:=]\s*["']?[^"'\r\n]*Password=([^;"'\s$<>]{8,})'''
+secretGroup = 1
+keywords = ["connectionstrings__postgres", "connectionstrings:postgres"]
+
+[[rules.allowlists]]
+description = "Allow test fixtures and example files"
+paths = [
+  '''^backend/tests/''',
+  '''^infra/\.env\.example$''',
+]
+regexes = [
+  '''(?i)^(example|placeholder|changeme|postgres|password|test|local)''',
+  '''^\$\{''',
+]

@@ -10,6 +10,7 @@ Precisa só do Docker com o Compose v2, em amd64 ou arm64.
 cd infra
 ./init-secrets.sh
 cp .env.example .env
+chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
@@ -22,14 +23,14 @@ curl http://127.0.0.1:8080/api/v1/server-info
 
 A API valida os segredos e aplica as migrações pendentes antes de atender. O `/health` responde `Healthy` quando ela e o banco estão no ar.
 
-Se `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` ficarem vazios no `.env`, a instância sobe automaticamente em modo **Sintético** (`"providerMode": "synthetic"` em `/api/v1/server-info`), útil para testar sem conectar bancos reais.
+Se `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` ficarem vazios no `.env`, a instância sobe automaticamente em modo **Sintético** (`"providerMode": "synthetic"` em `/api/v1/server-info`), útil para testar sem conectar bancos reais. O `compose.yaml` também já expõe `PLUGGY_CLIENT_SECRET_FILE` para montar o segredo como Docker secret via `infra/secrets/pluggy_client_secret.txt` e `infra/compose.override.yaml` assim que habilitado no backend.
 
 ## Segurança na subida
 
 - **Docker secrets:** `postgres_password` e `master_key` são gerados por `./init-secrets.sh` em `infra/secrets/` (pasta `0700`, ignorada pelo Git) e montados em `/run/secrets/`. Nenhuma senha entra em variáveis de ambiente nem vaza no `docker inspect`.
 - **Recusa de configuração fraca:** a API recusa subir sem a chave mestra (`GRANAPACA_MASTER_KEY_FILE`) ou com senha fraca do banco.
-- **Portas:** a API escuta só em `127.0.0.1:8080`, e o banco não publica porta nenhuma. Para acessar de outro aparelho, use rede privada (Tailscale), nunca abra a porta para a internet.
-- **Imagem:** `backend/Dockerfile` gera a API numa imagem chiseled, sem shell e sem root ([ADR-010](../docs/adr/0010-runtime-em-imagem-chiseled.md)), e os contêineres sobem com `no-new-privileges:true`.
+- **Redes isoladas e portas:** o banco fica na rede `internal_db` (`internal: true`, sem acesso à internet e sem porta publicada), alcançável apenas pela API; a API escuta só em `127.0.0.1:8080` e compartilha a rede `proxy` apenas com o proxy reverso opcional (Caddy). Para acessar de outro aparelho, prefira rede privada (Tailscale).
+- **Imagem e endurecimento:** `backend/Dockerfile` gera a API numa imagem chiseled, sem shell e sem root ([ADR-010](../docs/adr/0010-runtime-em-imagem-chiseled.md)), e os contêineres sobem com `no-new-privileges:true`, `cap_drop: [ALL]`, sistema de arquivos raiz somente leitura (`read_only: true`), limites de PIDs/memória e rotação de logs.
 
 ## O que fica onde
 

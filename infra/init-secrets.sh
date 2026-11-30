@@ -7,6 +7,17 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SECRETS_DIR="${SCRIPT_DIR}/secrets"
+ACTIVE_TMP_FILE=""
+
+cleanup() {
+  if [[ -n "${ACTIVE_TMP_FILE:-}" ]]; then
+    rm -f -- "$ACTIVE_TMP_FILE" 2>/dev/null || true
+    ACTIVE_TMP_FILE=""
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 generate_hex_32() {
   if command -v openssl >/dev/null 2>&1; then
@@ -25,16 +36,28 @@ create_secret_if_missing() {
     return 0
   fi
 
-  local tmp
-  tmp="$(mktemp "${SECRETS_DIR}/.${name}.XXXXXX")"
-  trap 'rm -f "${tmp:-}"' RETURN
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "ERRO: infra/secrets/${name} já existe, mas está vazio (0 bytes) ou inválido. Remova-o manualmente antes de gerar novamente." >&2
+    return 1
+  fi
 
-  generate_hex_32 > "$tmp"
+  ACTIVE_TMP_FILE="$(mktemp "${SECRETS_DIR}/.${name}.XXXXXX")"
+
+  generate_hex_32 > "$ACTIVE_TMP_FILE"
+  if [[ ! -s "$ACTIVE_TMP_FILE" ]]; then
+    echo "ERRO: falha ao gerar conteúdo aleatório para infra/secrets/${name}." >&2
+    return 1
+  fi
+
   # infra/secrets/ is 700 (owner-only on the host); files are 444 (read-only) so the
   # non-root chiseled API container (UID 1654) can read bind-mounted Docker secrets.
-  chmod 444 "$tmp"
-  mv -n "$tmp" "$target"
-  trap - RETURN
+  chmod 444 "$ACTIVE_TMP_FILE"
+  if ! ln "$ACTIVE_TMP_FILE" "$target" 2>/dev/null; then
+    echo "ERRO: não foi possível criar infra/secrets/${name} de forma atômica (arquivo criado concorrentemente?)." >&2
+    return 1
+  fi
+  rm -f -- "$ACTIVE_TMP_FILE"
+  ACTIVE_TMP_FILE=""
 
   echo "Gerado: infra/secrets/${name}"
 }

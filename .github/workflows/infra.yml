@@ -21,6 +21,7 @@ jobs:
   compose-up:
     name: compose-up
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: infra
@@ -30,11 +31,24 @@ jobs:
           persist-credentials: false
       - name: Check shell script syntax
         run: find . -name '*.sh' -exec bash -n {} +
+      - name: Lint shell scripts with ShellCheck
+        run: find . -name '*.sh' -exec shellcheck --severity=warning {} +
       # Same steps as infra/README.md: generate Docker secrets and copy the env example.
       - name: Initialize secrets and env
         run: |
           ./init-secrets.sh
           cp .env.example .env
+          chmod 600 .env
+      - name: Validate Compose and Caddyfile configuration
+        env:
+          GRANAPACA_DOMAIN: example.internal
+        run: |
+          docker compose -f compose.yaml -f compose.caddy.yaml config -q
+          docker run --rm \
+            -e GRANAPACA_DOMAIN="$GRANAPACA_DOMAIN" \
+            -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Start compose stack
         run: docker compose up --build --detach --wait --wait-timeout 180
       - name: Verify /health and Synthetic provider mode
@@ -56,12 +70,12 @@ jobs:
             --data-binary @- \
             http://127.0.0.1:8080/api/v1/auth/setup)"
           echo "$setup_response" | jq -e '.email == "owner@demo.local" and (.ownerId | length > 0)'
-      - name: Ensure database password is not exposed in container env
+      - name: Ensure secrets are not exposed in container env
         run: |
           api_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' granapaca-api-1)"
           db_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' granapaca-db-1)"
-          if printf '%s\n%s\n' "$api_env" "$db_env" | grep -qE '^(POSTGRES_PASSWORD|ConnectionStrings__Postgres)='; then
-            echo "ERROR: database password leaked into container environment variables."
+          if printf '%s\n%s\n' "$api_env" "$db_env" | grep -qE '^(POSTGRES_PASSWORD|ConnectionStrings__Postgres|GRANAPACA_MASTER_KEY)=|^PLUGGY_CLIENT_SECRET=.+'; then
+            echo "ERROR: secret leaked into container environment variables."
             exit 1
           fi
       # A restart keeps the volume: the migrations find nothing pending and the API comes back healthy.
@@ -81,6 +95,7 @@ jobs:
   image-multi-arch:
     name: image-multi-arch
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

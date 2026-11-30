@@ -42,7 +42,7 @@ AWS_ACCESS_KEY_ID=<sua-chave-de-acesso>
 AWS_SECRET_ACCESS_KEY=<seu-segredo-de-acesso>
 
 # Opcional: arquivo de estado e webhook para alerta em caso de falha
-BACKUP_STATUS_FILE=/var/tmp/granapaca-backup.status
+BACKUP_STATUS_FILE=/var/lib/granapaca-backup/granapaca-backup.status
 # BACKUP_ALERT_WEBHOOK_URL=https://ntfy.sua-rede.internal/granapaca-alerts
 ```
 
@@ -150,11 +150,12 @@ Siga estes passos para subir a instância do zero em outra máquina e validar a 
    cd granapaca/infra
    ./init-secrets.sh
    cp .env.example .env
+   chmod 600 .env
    ```
-3. **Recoloque a chave mestra original** (recuperada do seu gerenciador de senhas):
+3. **Recoloque a chave mestra original** (recuperada do seu gerenciador de senhas, via leitura silenciosa para não gravar no histórico do shell):
    ```bash
    chmod 600 secrets/master_key.txt
-   printf '%s' 'SUA_MASTER_KEY_HEX_ORIGINAL' > secrets/master_key.txt
+   IFS= read -r -s -p 'Master key: ' key && printf '%s' "$key" > secrets/master_key.txt && unset key && echo
    chmod 444 secrets/master_key.txt
    ```
    A senha do PostgreSQL (`secrets/postgres_password.txt`) pode ser a recém-gerada — ela só protege o banco local da nova máquina.

@@ -21,6 +21,7 @@ jobs:
   app-test:
     name: app-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: app
@@ -60,6 +61,7 @@ jobs:
     needs: app-test
     if: needs.app-test.outputs.changed == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

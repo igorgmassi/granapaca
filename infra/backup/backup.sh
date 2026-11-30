@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_DIR="${COMPOSE_DIR:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 COMPOSE_FILE="${COMPOSE_FILE:-${COMPOSE_DIR}/compose.yaml}"
 APPDATA_VOLUME="${APPDATA_VOLUME:-granapaca_appdata}"
+POSTGRES_IMAGE="postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
 KEEP_DAILY="${KEEP_DAILY:-7}"
 KEEP_WEEKLY="${KEEP_WEEKLY:-4}"
 KEEP_MONTHLY="${KEEP_MONTHLY:-6}"
@@ -17,47 +18,100 @@ ALERT_WEBHOOK_URL="${BACKUP_ALERT_WEBHOOK_URL:-}"
 CURRENT_STEP="init"
 BACKUP_SUCCEEDED="false"
 RESTIC_OUT_FILE=""
+TMP_STATUS_FILE=""
 
 log() {
   printf '%s [granapaca-backup] %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$1"
+}
+
+validate_positive_int() {
+  local name="$1"
+  local value="$2"
+  if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
+    log "ERROR: ${name} must be a positive integer (got '${value}')."
+    return 1
+  fi
+}
+
+validate_status_dir() {
+  local status_dir="$1"
+  case "$status_dir" in
+    /tmp|/tmp/*|/var/tmp|/var/tmp/*)
+      log "ERROR: BACKUP_STATUS_FILE must not reside in shared world-writable directories (/tmp or /var/tmp)."
+      return 1
+      ;;
+  esac
+
+  if [[ -d "$status_dir" ]]; then
+    if [[ -n "$(find "$status_dir" -maxdepth 0 -perm -0002 2>/dev/null)" ]]; then
+      log "ERROR: status directory '${status_dir}' is world-writable; refusing to write status file."
+      return 1
+    fi
+  fi
 }
 
 write_status() {
   local state="$1"
   local detail="$2"
   if [[ -n "$STATUS_FILE" ]]; then
-    local status_dir tmp_status
+    local status_dir dir_existed="false"
     status_dir="$(dirname "$STATUS_FILE")"
-    mkdir -p "$status_dir"
-    tmp_status="$(mktemp "${status_dir}/.granapaca-backup-status.XXXXXX")"
+    if ! validate_status_dir "$status_dir"; then
+      return 1
+    fi
+    if [[ -d "$status_dir" ]]; then
+      dir_existed="true"
+    else
+      mkdir -p "$status_dir"
+      # Allow non-root containers (e.g., API UID 1654) to traverse a newly created dedicated status directory.
+      chmod 755 "$status_dir"
+    fi
+    if [[ "$dir_existed" == "false" ]] && [[ -n "$(find "$status_dir" -maxdepth 0 -perm -0002 2>/dev/null)" ]]; then
+      log "ERROR: status directory '${status_dir}' is world-writable; refusing to write status file."
+      return 1
+    fi
+    TMP_STATUS_FILE="$(mktemp "${status_dir}/.granapaca-backup-status.XXXXXX")"
     if ! printf 'timestamp=%s\nstatus=%s\nstep=%s\n' \
-      "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$state" "$detail" > "$tmp_status"; then
-      rm -f "$tmp_status"
+      "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$state" "$detail" > "$TMP_STATUS_FILE"; then
+      rm -f -- "$TMP_STATUS_FILE"
+      TMP_STATUS_FILE=""
       return 1
     fi
     # Status file holds only timestamp/status/step (no secrets); 0644 allows non-root containers to read it.
-    chmod 644 "$tmp_status"
-    mv -f "$tmp_status" "$STATUS_FILE"
+    chmod 644 "$TMP_STATUS_FILE"
+    mv -f -- "$TMP_STATUS_FILE" "$STATUS_FILE"
+    TMP_STATUS_FILE=""
   fi
 }
 
 notify_failure() {
   local failed_step="$1"
   if [[ -n "$ALERT_WEBHOOK_URL" ]] && command -v curl >/dev/null 2>&1; then
+    if [[ ! "$ALERT_WEBHOOK_URL" =~ ^https?:// ]]; then
+      log "WARNING: skipping failure webhook because BACKUP_ALERT_WEBHOOK_URL must start with http:// or https://."
+      return 0
+    fi
     local payload
     payload="$(printf '{"event":"backup_failed","step":"%s","timestamp":"%s"}' \
       "$failed_step" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")")"
-    curl --silent --show-error --max-time 10 \
+    if ! curl --silent --fail --max-time 10 --proto '=https,=http' \
       -H "Content-Type: application/json" \
       -d "$payload" \
-      "$ALERT_WEBHOOK_URL" >/dev/null || true
+      -- "$ALERT_WEBHOOK_URL" >/dev/null 2>&1; then
+      log "WARNING: failure webhook notification did not succeed."
+    fi
   fi
 }
 
 on_exit() {
   local exit_code=$?
   if [[ -n "${RESTIC_OUT_FILE:-}" ]]; then
-    rm -f "$RESTIC_OUT_FILE" 2>/dev/null || true
+    rm -f -- "$RESTIC_OUT_FILE" 2>/dev/null || true
+    RESTIC_OUT_FILE=""
+  fi
+  if [[ -n "${TMP_STATUS_FILE:-}" ]]; then
+    rm -f -- "$TMP_STATUS_FILE" 2>/dev/null || true
+    TMP_STATUS_FILE=""
   fi
   if [[ "$BACKUP_SUCCEEDED" != "true" ]]; then
     log "ERROR: backup failed during step '${CURRENT_STEP}' (exit ${exit_code})."
@@ -94,8 +148,12 @@ extract_total_bytes() {
 forget_partial_snapshot() {
   local snapshot_id="$1"
   if [[ -n "$snapshot_id" ]]; then
+    if [[ ! "$snapshot_id" =~ ^[0-9a-fA-F]{8,64}$ ]]; then
+      log "WARNING: ignoring invalid partial snapshot id '${snapshot_id}'."
+      return 0
+    fi
     log "Removing partial or empty snapshot '${snapshot_id}' from restic repository..."
-    restic forget --prune --quiet "$snapshot_id" || log "WARNING: failed to remove partial snapshot '${snapshot_id}'."
+    restic forget --prune --quiet -- "$snapshot_id" || log "WARNING: failed to remove partial snapshot '${snapshot_id}'."
   fi
 }
 
@@ -139,6 +197,19 @@ require_prerequisites() {
     log "ERROR: compose file not found at ${COMPOSE_FILE}."
     return 1
   fi
+
+  validate_positive_int "KEEP_DAILY" "$KEEP_DAILY"
+  validate_positive_int "KEEP_WEEKLY" "$KEEP_WEEKLY"
+  validate_positive_int "KEEP_MONTHLY" "$KEEP_MONTHLY"
+
+  if [[ -n "$STATUS_FILE" ]]; then
+    validate_status_dir "$(dirname "$STATUS_FILE")"
+  fi
+
+  if [[ -n "$ALERT_WEBHOOK_URL" && ! "$ALERT_WEBHOOK_URL" =~ ^https?:// ]]; then
+    log "ERROR: BACKUP_ALERT_WEBHOOK_URL must start with http:// or https://."
+    return 1
+  fi
 }
 
 main() {
@@ -178,7 +249,7 @@ main() {
 
   snapshot_id="$(extract_snapshot_id "$RESTIC_OUT_FILE")"
   total_bytes="$(extract_total_bytes "$RESTIC_OUT_FILE")"
-  rm -f "$RESTIC_OUT_FILE"
+  rm -f -- "$RESTIC_OUT_FILE"
   RESTIC_OUT_FILE=""
 
   if [[ "$producer_status" -ne 0 || "$restic_status" -ne 0 ]]; then
@@ -199,8 +270,14 @@ main() {
 
     set +e
     docker run --rm \
+      --network=none \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges:true \
+      --read-only \
+      --pids-limit=64 \
+      --user 1654:1654 \
       -v "${APPDATA_VOLUME}:/data:ro" \
-      postgres:18-alpine \
+      "$POSTGRES_IMAGE" \
       tar -cf - -C /data . \
       | restic backup \
         --stdin \
@@ -215,7 +292,7 @@ main() {
 
     snapshot_id="$(extract_snapshot_id "$RESTIC_OUT_FILE")"
     total_bytes="$(extract_total_bytes "$RESTIC_OUT_FILE")"
-    rm -f "$RESTIC_OUT_FILE"
+    rm -f -- "$RESTIC_OUT_FILE"
     RESTIC_OUT_FILE=""
 
     if [[ "$producer_status" -ne 0 || "$restic_status" -ne 0 ]]; then

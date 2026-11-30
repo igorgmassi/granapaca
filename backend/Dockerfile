@@ -17,4 +17,5 @@ COPY --from=build /app .
 COPY --from=build --chown=$APP_UID:$APP_UID /appdata /var/lib/granapaca/files
 # The chiseled image already runs as the non-root user "app" and listens on 8080.
 USER $APP_UID
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["dotnet", "GranaPaCa.Api.dll", "healthcheck"]
 ENTRYPOINT ["dotnet", "GranaPaCa.Api.dll"]
