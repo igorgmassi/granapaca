@@ -140,7 +140,6 @@ void main() {
           inactivityTimeout: const Duration(minutes: 2),
           hashIterations: 50,
         );
-        await lock.configurePin('135790');
 
         await tester.pumpWidget(
           GranaPaCaApp(
@@ -153,6 +152,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+
+        // Configure PIN inside the active session (after cold-start init).
+        await lock.configurePin('135790');
+        await tester.pumpAndSettle();
+        expect(find.byType(AppShell), findsOneWidget);
+        expect(find.byType(AppLockScreen), findsNothing);
 
         // Push BankDetailScreen onto the Navigator stack.
         final auroraCard = find.byKey(const Key('bank_card_aurora'));
