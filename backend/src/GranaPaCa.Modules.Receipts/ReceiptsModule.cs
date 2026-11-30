@@ -3,6 +3,7 @@ using GranaPaCa.Modules.Keyring.Contracts;
 using GranaPaCa.Modules.Receipts.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +12,8 @@ namespace GranaPaCa.Modules.Receipts;
 
 public static class ReceiptsModule
 {
+    private const long UploadReceiptRequestSizeLimitBytes = 15L * 1024 * 1024;
+    private const long ParseNfceRequestSizeLimitBytes = 12L * 1024 * 1024;
     public static IServiceCollection AddReceiptsModule(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -116,9 +119,11 @@ public static class ReceiptsModule
                     statusCode: StatusCodes.Status400BadRequest,
                     extensions: new Dictionary<string, object?> { ["code"] = "invalid_receipt_upload" });
         })
+        .WithMetadata(new RequestSizeLimitAttribute(UploadReceiptRequestSizeLimitBytes))
         .WithName("UploadReceipt")
         .Produces<ReceiptDto>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
         .Produces(StatusCodes.Status401Unauthorized);
 
         group.MapGet("/{id:guid}/download", async (
@@ -199,10 +204,12 @@ public static class ReceiptsModule
                     extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "invalid_nfce" })
             };
         })
+        .WithMetadata(new RequestSizeLimitAttribute(ParseNfceRequestSizeLimitBytes))
         .WithName("ParseNfce")
         .Produces<ParseNfceResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
         .Produces(StatusCodes.Status401Unauthorized);
 
         group.MapPost("/{id:guid}/apply-splits", async (

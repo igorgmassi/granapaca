@@ -73,6 +73,12 @@ internal sealed class MasterKeyRing : IDisposable
         return key;
     }
 
+    internal IReadOnlyList<KeyValuePair<string, byte[]>> GetAllKeys()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _keys.ToArray();
+    }
+
     public void Dispose()
     {
         if (_disposed)

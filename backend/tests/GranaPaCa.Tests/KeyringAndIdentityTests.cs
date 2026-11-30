@@ -257,10 +257,10 @@ public sealed class KeyringAndIdentityTests : IAsyncLifetime
         }
     }
 
-    internal static string ComputeTotp(string base32Secret)
+    internal static string ComputeTotp(string base32Secret, int stepOffset = 0)
     {
         var key = Base32Decode(base32Secret);
-        var counter = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+        var counter = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30) + stepOffset;
         var counterBytes = BitConverter.GetBytes(counter);
         if (BitConverter.IsLittleEndian)
         {

@@ -19,6 +19,7 @@ public static class KeyringModule
             MasterKeyRing.Load(sp.GetService<IConfiguration>() ?? configuration));
         services.AddHostedService<MasterKeyStartupValidator>();
         services.AddSingleton<IEnvelopeEncryptor, EnvelopeEncryptor>();
+        services.AddSingleton<IKeyedHashService, MasterKeyedHashService>();
 
         return services;
     }

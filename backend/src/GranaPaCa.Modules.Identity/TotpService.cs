@@ -112,8 +112,17 @@ internal static class TotpService
         return otp.ToString("D6", CultureInfo.InvariantCulture);
     }
 
-    internal static bool VerifyCode(ReadOnlySpan<byte> secret, string? code, DateTimeOffset? now = null)
+    internal static bool VerifyCode(ReadOnlySpan<byte> secret, string? code, DateTimeOffset? now = null) =>
+        VerifyCode(secret, code, out _, now);
+
+    internal static bool VerifyCode(
+        ReadOnlySpan<byte> secret,
+        string? code,
+        out long matchedStep,
+        DateTimeOffset? now = null)
     {
+        matchedStep = 0;
+
         if (secret.IsEmpty || string.IsNullOrWhiteSpace(code))
         {
             return false;
@@ -143,13 +152,23 @@ internal static class TotpService
 
         var currentStep = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds() / PeriodSeconds;
         var matched = false;
+        long foundStep = 0;
         Span<byte> expectedBytes = stackalloc byte[Digits];
 
         for (var delta = -AllowedWindowSteps; delta <= AllowedWindowSteps; delta++)
         {
-            var expected = ComputeCode(secret, currentStep + delta);
+            var step = currentStep + delta;
+            var expected = ComputeCode(secret, step);
             Encoding.ASCII.GetBytes(expected, expectedBytes);
-            matched |= CryptographicOperations.FixedTimeEquals(candidateBytes, expectedBytes);
+            var isMatch = CryptographicOperations.FixedTimeEquals(candidateBytes, expectedBytes);
+            matched |= isMatch;
+            var mask = isMatch ? -1L : 0L;
+            foundStep = (foundStep & ~mask) | (step & mask);
+        }
+
+        if (matched)
+        {
+            matchedStep = foundStep;
         }
 
         return matched;

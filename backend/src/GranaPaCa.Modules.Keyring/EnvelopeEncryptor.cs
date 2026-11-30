@@ -9,7 +9,7 @@ namespace GranaPaCa.Modules.Keyring;
 
 internal sealed class EnvelopeEncryptor(
     NpgsqlDataSource dataSource,
-    MasterKeyRing masterKeyRing) : IEnvelopeEncryptor
+    MasterKeyRing masterKeyRing) : IEnvelopeEncryptor, IDisposable
 {
     private const byte FormatVersion = 0x01;
     private const int DekLengthBytes = 32;
@@ -31,6 +31,7 @@ internal sealed class EnvelopeEncryptor(
 
     private readonly ConcurrentDictionary<(Guid HouseholdId, string Purpose), CachedDek> _activeDekByScope = new();
     private readonly ConcurrentDictionary<Guid, CachedDek> _dekById = new();
+    private int _disposed;
 
     public async Task<byte[]> EncryptAsync(
         Guid householdId,
@@ -41,61 +42,69 @@ internal sealed class EnvelopeEncryptor(
         Guid rowId,
         CancellationToken cancellationToken = default)
     {
+        ThrowIfDisposed();
         ValidateScope(householdId, purpose);
         ValidateAadInputs(table, column, rowId);
 
-        var dek = await GetOrCreateActiveDekAsync(householdId, purpose, cancellationToken);
         var aad = BuildDataAad(table, column, rowId);
-
         var envelope = new byte[EnvelopeCiphertextOffset + plaintext.Length];
         envelope[0] = FormatVersion;
-        dek.Id.TryWriteBytes(envelope.AsSpan(EnvelopeDekIdOffset, DekIdLengthBytes));
 
-        var nonce = envelope.AsSpan(EnvelopeNonceOffset, NonceLengthBytes);
-        RandomNumberGenerator.Fill(nonce);
+        var dek = await GetOrCreateActiveDekAsync(householdId, purpose, cancellationToken);
+        var keyCopy = new byte[DekLengthBytes];
+        try
+        {
+            if (!dek.TryCopyKey(keyCopy))
+            {
+                // The cached entry was evicted/zeroed concurrently; reload once from Postgres.
+                dek = await GetOrCreateActiveDekAsync(householdId, purpose, cancellationToken);
+                if (!dek.TryCopyKey(keyCopy))
+                {
+                    throw new CryptographicException("Active data key was concurrently invalidated.");
+                }
+            }
 
-        var tag = envelope.AsSpan(EnvelopeTagOffset, TagLengthBytes);
-        var ciphertext = envelope.AsSpan(EnvelopeCiphertextOffset, plaintext.Length);
+            dek.Id.TryWriteBytes(envelope.AsSpan(EnvelopeDekIdOffset, DekIdLengthBytes));
 
-        using var aes = new AesGcm(dek.Key, TagLengthBytes);
-        aes.Encrypt(nonce, plaintext.Span, ciphertext, tag, aad);
+            var nonce = envelope.AsSpan(EnvelopeNonceOffset, NonceLengthBytes);
+            RandomNumberGenerator.Fill(nonce);
+
+            var tag = envelope.AsSpan(EnvelopeTagOffset, TagLengthBytes);
+            var ciphertext = envelope.AsSpan(EnvelopeCiphertextOffset, plaintext.Length);
+
+            using var aes = new AesGcm(keyCopy, TagLengthBytes);
+            aes.Encrypt(nonce, plaintext.Span, ciphertext, tag, aad);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyCopy);
+        }
 
         return envelope;
     }
 
-    public async Task<byte[]> DecryptAsync(
+    public Task<byte[]> DecryptAsync(
+        byte[] envelope,
+        string table,
+        string column,
+        Guid rowId,
+        CancellationToken cancellationToken = default) =>
+        DecryptInternalAsync(expectedHouseholdId: null, envelope, table, column, rowId, cancellationToken);
+
+    public Task<byte[]> DecryptAsync(
+        Guid householdId,
         byte[] envelope,
         string table,
         string column,
         Guid rowId,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(envelope);
-        ValidateAadInputs(table, column, rowId);
-
-        if (envelope.Length < EnvelopeCiphertextOffset)
+        if (householdId == Guid.Empty)
         {
-            throw new CryptographicException("Encrypted envelope is truncated.");
+            throw new ArgumentException("Household ID must not be empty.", nameof(householdId));
         }
 
-        if (envelope[0] != FormatVersion)
-        {
-            throw new CryptographicException($"Unsupported envelope format version '0x{envelope[0]:X2}'.");
-        }
-
-        var dekId = new Guid(envelope.AsSpan(EnvelopeDekIdOffset, DekIdLengthBytes));
-        var dek = await GetDekByIdAsync(dekId, cancellationToken);
-
-        var nonce = envelope.AsSpan(EnvelopeNonceOffset, NonceLengthBytes);
-        var tag = envelope.AsSpan(EnvelopeTagOffset, TagLengthBytes);
-        var ciphertext = envelope.AsSpan(EnvelopeCiphertextOffset);
-        var plaintext = new byte[ciphertext.Length];
-        var aad = BuildDataAad(table, column, rowId);
-
-        using var aes = new AesGcm(dek.Key, TagLengthBytes);
-        aes.Decrypt(nonce, ciphertext, tag, plaintext, aad);
-
-        return plaintext;
+        return DecryptInternalAsync(householdId, envelope, table, column, rowId, cancellationToken);
     }
 
     public async Task RotateDataKeyAsync(
@@ -103,6 +112,7 @@ internal sealed class EnvelopeEncryptor(
         string purpose,
         CancellationToken cancellationToken = default)
     {
+        ThrowIfDisposed();
         ValidateScope(householdId, purpose);
 
         var newDekId = Guid.CreateVersion7();
@@ -157,12 +167,20 @@ internal sealed class EnvelopeEncryptor(
         }
 
         var cached = new CachedDek(newDekId, householdId, rawDek);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            cached.Zero();
+            ThrowIfDisposed();
+        }
+
         _dekById[newDekId] = cached;
         _activeDekByScope[(householdId, purpose)] = cached;
     }
 
     public async Task RewrapAllDataKeysAsync(CancellationToken cancellationToken = default)
     {
+        ThrowIfDisposed();
+
         var primaryKeyId = masterKeyRing.PrimaryKeyId;
         var primaryKey = masterKeyRing.GetKey(primaryKeyId);
 
@@ -212,14 +230,15 @@ internal sealed class EnvelopeEncryptor(
 
         await transaction.CommitAsync(cancellationToken);
 
-        _activeDekByScope.Clear();
-        _dekById.Clear();
+        ClearAndZeroAllCachedKeys();
     }
 
     public async Task DestroyHouseholdKeysAsync(
         Guid householdId,
         CancellationToken cancellationToken = default)
     {
+        ThrowIfDisposed();
+
         if (householdId == Guid.Empty)
         {
             throw new ArgumentException("Household ID must not be empty.", nameof(householdId));
@@ -240,6 +259,8 @@ internal sealed class EnvelopeEncryptor(
         NpgsqlTransaction transaction,
         CancellationToken cancellationToken = default)
     {
+        ThrowIfDisposed();
+
         if (householdId == Guid.Empty)
         {
             throw new ArgumentException("Household ID must not be empty.", nameof(householdId));
@@ -257,20 +278,128 @@ internal sealed class EnvelopeEncryptor(
 
     public void EvictHouseholdKeysFromCache(Guid householdId)
     {
+        var evicted = new HashSet<CachedDek>(ReferenceEqualityComparer.Instance);
+
         foreach (var entry in _activeDekByScope)
         {
-            if (entry.Key.HouseholdId == householdId)
+            if (entry.Key.HouseholdId == householdId && _activeDekByScope.TryRemove(entry.Key, out var removed))
             {
-                _activeDekByScope.TryRemove(entry.Key, out _);
+                evicted.Add(removed);
             }
         }
 
         foreach (var entry in _dekById)
         {
-            if (entry.Value.HouseholdId == householdId)
+            if (entry.Value.HouseholdId == householdId && _dekById.TryRemove(entry.Key, out var removed))
             {
-                _dekById.TryRemove(entry.Key, out _);
+                evicted.Add(removed);
             }
+        }
+
+        foreach (var dek in evicted)
+        {
+            dek.Zero();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        ClearAndZeroAllCachedKeys();
+    }
+
+    private async Task<byte[]> DecryptInternalAsync(
+        Guid? expectedHouseholdId,
+        byte[] envelope,
+        string table,
+        string column,
+        Guid rowId,
+        CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(envelope);
+        ValidateAadInputs(table, column, rowId);
+
+        if (envelope.Length < EnvelopeCiphertextOffset)
+        {
+            throw new CryptographicException("Encrypted envelope is truncated.");
+        }
+
+        if (envelope[0] != FormatVersion)
+        {
+            throw new CryptographicException($"Unsupported envelope format version '0x{envelope[0]:X2}'.");
+        }
+
+        var dekId = new Guid(envelope.AsSpan(EnvelopeDekIdOffset, DekIdLengthBytes));
+        var dek = await GetDekByIdAsync(dekId, cancellationToken);
+
+        if (expectedHouseholdId.HasValue && dek.HouseholdId != expectedHouseholdId.Value)
+        {
+            throw new CryptographicException("Data key does not belong to the requested household.");
+        }
+
+        var plaintext = new byte[envelope.Length - EnvelopeCiphertextOffset];
+        var aad = BuildDataAad(table, column, rowId);
+
+        var keyCopy = new byte[DekLengthBytes];
+        try
+        {
+            if (!dek.TryCopyKey(keyCopy))
+            {
+                dek = await GetDekByIdAsync(dekId, cancellationToken);
+                if (expectedHouseholdId.HasValue && dek.HouseholdId != expectedHouseholdId.Value)
+                {
+                    throw new CryptographicException("Data key does not belong to the requested household.");
+                }
+
+                if (!dek.TryCopyKey(keyCopy))
+                {
+                    throw new CryptographicException($"Data key '{dekId:D}' was concurrently invalidated.");
+                }
+            }
+
+            var nonce = envelope.AsSpan(EnvelopeNonceOffset, NonceLengthBytes);
+            var tag = envelope.AsSpan(EnvelopeTagOffset, TagLengthBytes);
+            var ciphertext = envelope.AsSpan(EnvelopeCiphertextOffset);
+
+            using var aes = new AesGcm(keyCopy, TagLengthBytes);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext, aad);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyCopy);
+        }
+
+        return plaintext;
+    }
+
+    private void ClearAndZeroAllCachedKeys()
+    {
+        var evicted = new HashSet<CachedDek>(ReferenceEqualityComparer.Instance);
+
+        foreach (var entry in _activeDekByScope)
+        {
+            if (_activeDekByScope.TryRemove(entry.Key, out var removed))
+            {
+                evicted.Add(removed);
+            }
+        }
+
+        foreach (var entry in _dekById)
+        {
+            if (_dekById.TryRemove(entry.Key, out var removed))
+            {
+                evicted.Add(removed);
+            }
+        }
+
+        foreach (var dek in evicted)
+        {
+            dek.Zero();
         }
     }
 
@@ -280,7 +409,7 @@ internal sealed class EnvelopeEncryptor(
         CancellationToken cancellationToken)
     {
         var scope = (householdId, purpose);
-        if (_activeDekByScope.TryGetValue(scope, out var cached))
+        if (_activeDekByScope.TryGetValue(scope, out var cached) && !cached.IsZeroed)
         {
             return cached;
         }
@@ -298,26 +427,50 @@ internal sealed class EnvelopeEncryptor(
         var masterKeyId = masterKeyRing.PrimaryKeyId;
         var wrappedKey = WrapDek(rawDek, masterKeyRing.GetKey(masterKeyId), dekId, householdId, purpose);
 
-        var inserted = await connection.ExecuteAsync(new CommandDefinition(
-            """
-            INSERT INTO keyring.data_key (id, household_id, purpose, master_key_id, wrapped_key)
-            VALUES (@Id, @HouseholdId, @Purpose, @MasterKeyId, @WrappedKey)
-            ON CONFLICT (household_id, purpose) WHERE retired_at IS NULL DO NOTHING
-            """,
-            new
-            {
-                Id = dekId,
-                HouseholdId = householdId,
-                Purpose = purpose,
-                MasterKeyId = masterKeyId,
-                WrappedKey = wrappedKey,
-            },
-            cancellationToken: cancellationToken));
+        int inserted;
+        try
+        {
+            inserted = await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO keyring.data_key (id, household_id, purpose, master_key_id, wrapped_key)
+                VALUES (@Id, @HouseholdId, @Purpose, @MasterKeyId, @WrappedKey)
+                ON CONFLICT (household_id, purpose) WHERE retired_at IS NULL DO NOTHING
+                """,
+                new
+                {
+                    Id = dekId,
+                    HouseholdId = householdId,
+                    Purpose = purpose,
+                    MasterKeyId = masterKeyId,
+                    WrappedKey = wrappedKey,
+                },
+                cancellationToken: cancellationToken));
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(rawDek);
+            throw;
+        }
 
         if (inserted == 1)
         {
             var created = new CachedDek(dekId, householdId, rawDek);
-            _dekById[dekId] = created;
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                created.Zero();
+                ThrowIfDisposed();
+            }
+
+            if (!_dekById.TryAdd(dekId, created))
+            {
+                created.Zero();
+                if (_dekById.TryGetValue(dekId, out var existingEntry))
+                {
+                    _activeDekByScope[scope] = existingEntry;
+                    return existingEntry;
+                }
+            }
+
             _activeDekByScope[scope] = created;
             return created;
         }
@@ -333,7 +486,7 @@ internal sealed class EnvelopeEncryptor(
 
     private async Task<CachedDek> GetDekByIdAsync(Guid dekId, CancellationToken cancellationToken)
     {
-        if (_dekById.TryGetValue(dekId, out var cached))
+        if (_dekById.TryGetValue(dekId, out var cached) && !cached.IsZeroed)
         {
             return cached;
         }
@@ -383,14 +536,46 @@ internal sealed class EnvelopeEncryptor(
     private CachedDek CacheRow(DataKeyRow row, bool cacheAsActive)
     {
         var rawDek = UnwrapDek(row);
-        var cached = new CachedDek(row.Id, row.HouseholdId, rawDek);
-        _dekById[row.Id] = cached;
-        if (cacheAsActive)
+        var candidate = new CachedDek(row.Id, row.HouseholdId, rawDek);
+
+        if (Volatile.Read(ref _disposed) != 0)
         {
-            _activeDekByScope[(row.HouseholdId, row.Purpose)] = cached;
+            candidate.Zero();
+            ThrowIfDisposed();
         }
 
-        return cached;
+        CachedDek winning;
+        while (true)
+        {
+            if (_dekById.TryAdd(row.Id, candidate))
+            {
+                winning = candidate;
+                break;
+            }
+
+            if (_dekById.TryGetValue(row.Id, out var existing))
+            {
+                if (!existing.IsZeroed)
+                {
+                    candidate.Zero();
+                    winning = existing;
+                    break;
+                }
+
+                if (_dekById.TryUpdate(row.Id, candidate, existing))
+                {
+                    winning = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (cacheAsActive)
+        {
+            _activeDekByScope[(row.HouseholdId, row.Purpose)] = winning;
+        }
+
+        return winning;
     }
 
     private byte[] UnwrapDek(DataKeyRow row)
@@ -470,7 +655,46 @@ internal sealed class EnvelopeEncryptor(
         }
     }
 
-    private sealed record CachedDek(Guid Id, Guid HouseholdId, byte[] Key);
+    private void ThrowIfDisposed() =>
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+    private sealed class CachedDek(Guid id, Guid householdId, byte[] key)
+    {
+        private readonly Lock _lock = new();
+        private bool _zeroed;
+
+        public Guid Id { get; } = id;
+        public Guid HouseholdId { get; } = householdId;
+        public bool IsZeroed => Volatile.Read(ref _zeroed);
+
+        public bool TryCopyKey(Span<byte> destination)
+        {
+            lock (_lock)
+            {
+                if (_zeroed)
+                {
+                    return false;
+                }
+
+                key.CopyTo(destination);
+                return true;
+            }
+        }
+
+        public void Zero()
+        {
+            lock (_lock)
+            {
+                if (_zeroed)
+                {
+                    return;
+                }
+
+                CryptographicOperations.ZeroMemory(key);
+                Volatile.Write(ref _zeroed, true);
+            }
+        }
+    }
 
     private sealed class DataKeyRow
     {

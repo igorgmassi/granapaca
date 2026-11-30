@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using System.Xml;
 using Dapper;
 using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Receipts.Contracts;
@@ -279,6 +280,25 @@ internal sealed class ReceiptsService(
             return (false, "O comprovante excede o tamanho máximo de 10 MB.", null);
         }
 
+        if (!TryValidateMagicBytes(contentType, rawBytes, out var magicError))
+        {
+            return (false, magicError, null);
+        }
+
+        if (request.TransactionId.HasValue)
+        {
+            if (request.TransactionId.Value == Guid.Empty)
+            {
+                return (false, "Identificador de transação inválido.", null);
+            }
+
+            var tx = await FindTransactionAsync(householdId, request.TransactionId.Value, issuedOn: null, cancellationToken);
+            if (tx is null)
+            {
+                return (false, "Transação não encontrada para este domicílio.", null);
+            }
+        }
+
         var receiptId = Guid.CreateVersion7();
         var storageRelPath = await fileStore.SaveEncryptedAsync(
             householdId,
@@ -366,7 +386,7 @@ internal sealed class ReceiptsService(
             return (false, null, null, null);
         }
 
-        var plaintext = await fileStore.ReadDecryptedAsync(receiptId, row.StorageRelPath, cancellationToken);
+        var plaintext = await fileStore.ReadDecryptedAsync(householdId, receiptId, row.StorageRelPath, cancellationToken);
         if (plaintext is null)
         {
             return (false, null, null, null);
@@ -407,6 +427,20 @@ internal sealed class ReceiptsService(
         if (request is null)
         {
             return (StatusCodes.Status400BadRequest, "invalid_request", "Informe o XML ou a URL do QR Code da NFC-e.", null);
+        }
+
+        if (request.TransactionId.HasValue)
+        {
+            if (request.TransactionId.Value == Guid.Empty)
+            {
+                return (StatusCodes.Status400BadRequest, "invalid_transaction", "Identificador de transação inválido.", null);
+            }
+
+            var tx = await FindTransactionAsync(householdId, request.TransactionId.Value, issuedOn: null, cancellationToken);
+            if (tx is null)
+            {
+                return (StatusCodes.Status400BadRequest, "transaction_not_found", "Transação não encontrada para este domicílio.", null);
+            }
         }
 
         var hasXml = !string.IsNullOrWhiteSpace(request.Xml);
@@ -627,6 +661,157 @@ internal sealed class ReceiptsService(
         return true;
     }
 
+    internal static bool TryValidateMagicBytes(
+        string normalizedContentType,
+        ReadOnlySpan<byte> rawBytes,
+        out string? error)
+    {
+        error = null;
+
+        switch (normalizedContentType)
+        {
+            case "image/jpeg":
+                if (rawBytes.Length >= 3 &&
+                    rawBytes[0] == 0xFF &&
+                    rawBytes[1] == 0xD8 &&
+                    rawBytes[2] == 0xFF)
+                {
+                    return true;
+                }
+
+                error = "O arquivo não possui assinatura JPEG válida.";
+                return false;
+
+            case "image/png":
+                if (rawBytes.Length >= 8 &&
+                    rawBytes[0] == 0x89 &&
+                    rawBytes[1] == 0x50 &&
+                    rawBytes[2] == 0x4E &&
+                    rawBytes[3] == 0x47 &&
+                    rawBytes[4] == 0x0D &&
+                    rawBytes[5] == 0x0A &&
+                    rawBytes[6] == 0x1A &&
+                    rawBytes[7] == 0x0A)
+                {
+                    return true;
+                }
+
+                error = "O arquivo não possui assinatura PNG válida.";
+                return false;
+
+            case "image/webp":
+                if (rawBytes.Length >= 12 &&
+                    rawBytes[0] == (byte)'R' &&
+                    rawBytes[1] == (byte)'I' &&
+                    rawBytes[2] == (byte)'F' &&
+                    rawBytes[3] == (byte)'F' &&
+                    rawBytes[8] == (byte)'W' &&
+                    rawBytes[9] == (byte)'E' &&
+                    rawBytes[10] == (byte)'B' &&
+                    rawBytes[11] == (byte)'P')
+                {
+                    return true;
+                }
+
+                error = "O arquivo não possui assinatura WebP válida.";
+                return false;
+
+            case "application/pdf":
+                if (rawBytes.Length >= 5 &&
+                    rawBytes[0] == (byte)'%' &&
+                    rawBytes[1] == (byte)'P' &&
+                    rawBytes[2] == (byte)'D' &&
+                    rawBytes[3] == (byte)'F' &&
+                    rawBytes[4] == (byte)'-')
+                {
+                    return true;
+                }
+
+                error = "O arquivo não possui assinatura PDF válida.";
+                return false;
+
+            case "application/xml":
+            case "text/xml":
+                return TryValidateXmlSignature(rawBytes, out error);
+
+            default:
+                error = "Tipo de arquivo não permitido.";
+                return false;
+        }
+    }
+
+    private static bool TryValidateXmlSignature(ReadOnlySpan<byte> rawBytes, out string? error)
+    {
+        error = null;
+        var span = rawBytes;
+
+        // Strip optional UTF-8 BOM.
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        // Skip leading ASCII whitespace.
+        var offset = 0;
+        while (offset < span.Length && span[offset] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            offset++;
+        }
+
+        if (offset >= span.Length || span[offset] != (byte)'<')
+        {
+            error = "O arquivo XML não inicia com marcação XML válida.";
+            return false;
+        }
+
+        string text;
+        try
+        {
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            text = utf8.GetString(span[offset..]);
+        }
+        catch (DecoderFallbackException)
+        {
+            error = "O arquivo XML não possui codificação UTF-8 válida.";
+            return false;
+        }
+
+        if (text.Contains("<!DOCTYPE", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("<!ENTITY", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Declarações DOCTYPE e ENTITY não são permitidas em arquivos XML.";
+            return false;
+        }
+
+        try
+        {
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxFileSizeBytes,
+            };
+
+            using var stringReader = new StringReader(text);
+            using var xmlReader = XmlReader.Create(stringReader, settings);
+            while (xmlReader.Read())
+            {
+                if (xmlReader.Depth > 64)
+                {
+                    error = "O arquivo XML excede a profundidade máxima permitida.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is XmlException or InvalidOperationException)
+        {
+            error = "O arquivo XML está malformado ou inválido.";
+            return false;
+        }
+    }
+
     private static bool ExceedsMaxBase64Size(string trimmedBase64)
     {
         // Fast upper bound before scanning whitespace (allows line breaks every 64 chars).
@@ -719,13 +904,22 @@ internal sealed class ReceiptsService(
             return (404, "Transação não encontrada.", null);
         }
 
+        if (tx.AmountCents == long.MinValue)
+        {
+            return (400, "O valor da transação excede o limite numérico suportado.", null);
+        }
+
         var targetMagnitude = Math.Abs(tx.AmountCents);
         if (targetMagnitude <= 0)
         {
             return (400, "O valor da transação precisa ser diferente de zero para aplicar a divisão.", null);
         }
 
-        var allocatedMagnitudes = AllocateExactCents(items, targetMagnitude);
+        if (!TryAllocateExactCents(items, targetMagnitude, out var allocatedMagnitudes, out var allocationError))
+        {
+            return (400, allocationError ?? "Os valores dos itens excedem o limite numérico suportado para divisão.", null);
+        }
+
         var sign = Math.Sign(tx.AmountCents);
         var signedSplits = BuildSplitInputs(items, allocatedMagnitudes, sign);
 
@@ -798,52 +992,83 @@ internal sealed class ReceiptsService(
     /// Distributes targetMagnitude across receipt items in exact integer cents,
     /// placing any rounding or discount residual cent on the largest part (ADR-013, RN-24).
     /// </summary>
-    private static long[] AllocateExactCents(List<ReceiptItemRow> items, long targetMagnitude)
+    internal static bool TryAllocateExactCents(
+        List<ReceiptItemRow> items,
+        long targetMagnitude,
+        out long[] allocated,
+        out string? error)
     {
-        var count = items.Count;
-        var rawTotals = items.Select(i => Math.Max(0L, i.TotalCents)).ToArray();
-        var rawSum = rawTotals.Sum();
+        allocated = [];
+        error = null;
 
-        if (rawSum == targetMagnitude)
+        try
         {
-            return rawTotals;
-        }
+            var count = items.Count;
+            var rawTotals = new long[count];
+            long rawSum = 0;
 
-        var allocated = new long[count];
-        if (rawSum > 0)
-        {
             for (var i = 0; i < count; i++)
             {
-                var scaled = (decimal)rawTotals[i] * targetMagnitude / rawSum;
-                allocated[i] = decimal.ToInt64(Math.Round(scaled, 0, MidpointRounding.AwayFromZero));
+                var value = Math.Max(0L, items[i].TotalCents);
+                rawTotals[i] = value;
+                rawSum = checked(rawSum + value);
             }
-        }
-        else
-        {
-            var equalPart = targetMagnitude / count;
-            for (var i = 0; i < count; i++)
-            {
-                allocated[i] = equalPart;
-            }
-        }
 
-        var diff = targetMagnitude - allocated.Sum();
-        if (diff != 0)
-        {
-            var largestIdx = 0;
-            for (var i = 1; i < count; i++)
+            if (rawSum == targetMagnitude)
             {
-                if (allocated[i] > allocated[largestIdx] ||
-                    (allocated[i] == allocated[largestIdx] && rawTotals[i] > rawTotals[largestIdx]))
+                allocated = rawTotals;
+                return true;
+            }
+
+            var result = new long[count];
+            if (rawSum > 0)
+            {
+                for (var i = 0; i < count; i++)
                 {
-                    largestIdx = i;
+                    var product = checked((decimal)rawTotals[i] * targetMagnitude);
+                    var scaled = product / rawSum;
+                    result[i] = decimal.ToInt64(Math.Round(scaled, 0, MidpointRounding.AwayFromZero));
+                }
+            }
+            else
+            {
+                var equalPart = targetMagnitude / count;
+                for (var i = 0; i < count; i++)
+                {
+                    result[i] = equalPart;
                 }
             }
 
-            allocated[largestIdx] += diff;
-        }
+            long allocatedSum = 0;
+            for (var i = 0; i < count; i++)
+            {
+                allocatedSum = checked(allocatedSum + result[i]);
+            }
 
-        return allocated;
+            var diff = checked(targetMagnitude - allocatedSum);
+            if (diff != 0)
+            {
+                var largestIdx = 0;
+                for (var i = 1; i < count; i++)
+                {
+                    if (result[i] > result[largestIdx] ||
+                        (result[i] == result[largestIdx] && rawTotals[i] > rawTotals[largestIdx]))
+                    {
+                        largestIdx = i;
+                    }
+                }
+
+                result[largestIdx] = checked(result[largestIdx] + diff);
+            }
+
+            allocated = result;
+            return true;
+        }
+        catch (OverflowException)
+        {
+            error = "Os valores dos itens excedem o limite numérico suportado para divisão.";
+            return false;
+        }
     }
 
     private static List<BankingSplitInput> BuildSplitInputs(
@@ -879,14 +1104,15 @@ internal sealed class ReceiptsService(
         _ => null
     };
 
-    private static string SanitizeFileName(string? fileName)
+    internal static string SanitizeFileName(string? fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName))
         {
             return string.Empty;
         }
 
-        var leaf = Path.GetFileName(fileName.Trim());
+        var normalized = fileName.Trim().Replace('\\', '/');
+        var leaf = Path.GetFileName(normalized);
         return leaf.Length > 200 ? leaf[..200] : leaf;
     }
 
@@ -933,7 +1159,7 @@ internal sealed class ReceiptsService(
         long? TotalCents,
         DateTimeOffset CreatedAt);
 
-    private sealed record ReceiptItemRow(
+    internal sealed record ReceiptItemRow(
         Guid Id,
         Guid ReceiptId,
         int ItemIndex,

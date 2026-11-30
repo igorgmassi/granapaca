@@ -23,6 +23,14 @@ public interface IEnvelopeEncryptor
         Guid rowId,
         CancellationToken cancellationToken = default);
 
+    Task<byte[]> DecryptAsync(
+        Guid householdId,
+        byte[] envelope,
+        string table,
+        string column,
+        Guid rowId,
+        CancellationToken cancellationToken = default);
+
     Task RotateDataKeyAsync(
         Guid householdId,
         string purpose,
