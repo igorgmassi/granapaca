@@ -48,11 +48,19 @@ class AppLockController extends ChangeNotifier {
     this.onLockDisabled,
     this.onLocked,
     this.isLocalOnlyMode,
+    this.isPinRequiredForVault,
     this._inactivityTimeout = defaultInactivityTimeout,
     this._hashIterations = defaultHashIterations,
   }) : _biometricAuthenticator =
            biometricAuthenticator ?? const UnavailableBiometricAuthenticator(),
        _clock = clock ?? DateTime.now {
+    if (_hashIterations < 1) {
+      throw ArgumentError.value(
+        _hashIterations,
+        'hashIterations',
+        'Hash iterations must be at least 1.',
+      );
+    }
     if (_preferencesStore != null) {
       _loadFromPreferences(_preferencesStore!);
     }
@@ -61,7 +69,9 @@ class AppLockController extends ChangeNotifier {
   static const int pinLength = 6;
   static const int maxFailedAttempts = 5;
   static const Duration defaultInactivityTimeout = Duration(minutes: 2);
-  static const int defaultHashIterations = 5000;
+  static const Duration maxCooldownDuration = Duration(seconds: 480);
+  static const int defaultHashIterations = PureCrypto.defaultPbkdf2Iterations;
+  static const int _legacyHashIterations = 5000;
 
   final BiometricAuthenticator _biometricAuthenticator;
   PreferencesStore? _preferencesStore;
@@ -74,7 +84,7 @@ class AppLockController extends ChangeNotifier {
 
   /// Invoked when the user sets a new PIN so the encrypted cache can wrap its
   /// DEK with a PBKDF2-derived KEK.
-  void Function(String pin)? onPinConfigured;
+  FutureOr<void> Function(String pin)? onPinConfigured;
 
   /// Invoked when the user unlocks with a valid PIN so the encrypted cache can
   /// unwrap its DEK and restore offline data.
@@ -84,21 +94,29 @@ class AppLockController extends ChangeNotifier {
   VoidCallback? onBiometricUnlocked;
 
   /// Invoked when app lock is disabled.
-  VoidCallback? onLockDisabled;
+  FutureOr<void> Function()? onLockDisabled;
 
   /// Invoked whenever the controller transitions into the locked state.
   VoidCallback? onLocked;
 
   /// Returns true when the app is running in zero-server `AppMode.localDevice`
-  /// mode, where 5 failed PIN attempts must apply progressive cooldown instead
-  /// of silently wiping the user's only copy of local financial data.
+  /// mode (or exploring demo mode while an encrypted local vault exists),
+  /// where 5 failed PIN attempts must apply progressive cooldown instead of
+  /// silently wiping the user's only copy of local financial data.
   bool Function()? isLocalOnlyMode;
+
+  /// Returns true when a PIN-wrapped DEK exists on disk and is not currently
+  /// unlocked in memory, requiring PIN entry instead of biometric bypass.
+  Future<bool> Function()? isPinRequiredForVault;
 
   bool _isEnabled = false;
   bool _isLocked = false;
   bool _biometricEnabled = false;
   bool _biometricAvailable = false;
   bool _lockedOut = false;
+  bool _pinRequiredForVault = false;
+  bool _pinConfigCorrupted = false;
+  bool _disposed = false;
   Duration _inactivityTimeout;
   String? _pinHash;
   int _failedAttempts = 0;
@@ -111,7 +129,13 @@ class AppLockController extends ChangeNotifier {
   bool get hasPin => _pinHash != null && _pinHash!.isNotEmpty;
   bool get biometricEnabled => _biometricEnabled;
   bool get biometricAvailable => _biometricAvailable;
-  bool get canUseBiometrics => _biometricEnabled && _biometricAvailable;
+  bool get requiresPinToUnlock => _pinRequiredForVault;
+  bool get pinConfigCorrupted => _pinConfigCorrupted;
+  bool get canUseBiometrics =>
+      _biometricEnabled &&
+      _biometricAvailable &&
+      !_pinRequiredForVault &&
+      !_pinConfigCorrupted;
   bool get lockedOut => _lockedOut;
   Duration get inactivityTimeout => _inactivityTimeout;
   int get hashIterations => _hashIterations;
@@ -121,15 +145,16 @@ class AppLockController extends ChangeNotifier {
     final until = _cooldownUntil;
     if (until == null) return Duration.zero;
     final diff = until.difference(_clock());
-    return diff.isNegative ? Duration.zero : diff;
+    if (diff.isNegative) return Duration.zero;
+    return diff > maxCooldownDuration ? maxCooldownDuration : diff;
   }
 
   bool get isInCooldown => remainingCooldown > Duration.zero;
   int get remainingAttempts =>
       (maxFailedAttempts - _failedAttempts).clamp(0, maxFailedAttempts);
 
-  /// Exposed for security audits/tests verifying that only `salt:hash` is ever
-  /// held in memory or persisted — never the plaintext PIN.
+  /// Exposed for security audits/tests verifying that only a salted hash is
+  /// ever held in memory or persisted — never the plaintext PIN.
   String? get storedPinHash => _pinHash;
 
   /// Attaches a [PreferencesStore] after construction (if not already bound)
@@ -153,28 +178,62 @@ class AppLockController extends ChangeNotifier {
     _isEnabled = true;
     _pinHash = saved.pinHash;
     _biometricEnabled = saved.biometricEnabled;
+    _pinConfigCorrupted = false;
     if (saved.inactivityTimeoutSeconds > 0) {
       _inactivityTimeout = Duration(seconds: saved.inactivityTimeoutSeconds);
+    }
+    _failedAttempts = saved.failedAttempts.clamp(0, maxFailedAttempts - 1);
+    _lockoutRounds = saved.lockoutRounds < 0 ? 0 : saved.lockoutRounds;
+    final savedCooldownMs = saved.cooldownUntilEpochMs;
+    if (savedCooldownMs != null && savedCooldownMs > 0) {
+      final now = _clock();
+      final parsedUntil = DateTime.fromMillisecondsSinceEpoch(savedCooldownMs);
+      final maxAllowedUntil = now.add(maxCooldownDuration);
+      if (parsedUntil.isAfter(now)) {
+        _cooldownUntil = parsedUntil.isAfter(maxAllowedUntil)
+            ? maxAllowedUntil
+            : parsedUntil;
+        _lockedOut = true;
+      } else {
+        _cooldownUntil = null;
+        _lockedOut = _lockoutRounds > 0;
+      }
+    } else {
+      _cooldownUntil = null;
+      _lockedOut = _lockoutRounds > 0;
     }
     _isLocked = true;
   }
 
-  void _persistConfig() {
+  Future<void> _persistConfigAsync() async {
     final store = _preferencesStore;
     if (store == null) return;
     if (_isEnabled && hasPin) {
-      unawaited(
-        store.writeAppLockConfig(
-          AppLockConfig(
-            isEnabled: true,
-            pinHash: _pinHash,
-            biometricEnabled: _biometricEnabled,
-            inactivityTimeoutSeconds: _inactivityTimeout.inSeconds,
-          ),
+      await store.writeAppLockConfig(
+        AppLockConfig(
+          isEnabled: true,
+          pinHash: _pinHash,
+          biometricEnabled: _biometricEnabled,
+          inactivityTimeoutSeconds: _inactivityTimeout.inSeconds,
+          failedAttempts: _failedAttempts,
+          lockoutRounds: _lockoutRounds,
+          cooldownUntilEpochMs: _cooldownUntil?.millisecondsSinceEpoch,
         ),
       );
-    } else {
-      unawaited(store.writeAppLockConfig(null));
+    } else if (!_pinConfigCorrupted) {
+      await store.writeAppLockConfig(null);
+    }
+  }
+
+  void _persistConfig() {
+    unawaited(_persistConfigAsync());
+  }
+
+  Future<void> _refreshPinRequiredForVault() async {
+    try {
+      _pinRequiredForVault = (await isPinRequiredForVault?.call()) ?? false;
+    } catch (_) {
+      _pinRequiredForVault = true;
     }
   }
 
@@ -185,9 +244,24 @@ class AppLockController extends ChangeNotifier {
     } catch (_) {
       _biometricAvailable = false;
     }
-    if (_isEnabled && hasPin) {
+    await _refreshPinRequiredForVault();
+    if (_isEnabled && (hasPin || _pinConfigCorrupted)) {
       _isLocked = true;
     }
+    notifyListeners();
+  }
+
+  /// Forces a fail-closed locked state when a PIN-wrapped vault key exists on
+  /// disk but `AppLockConfig` is missing or unreadable (e.g. corrupt
+  /// `preferences.json`), preventing silent bypass into an unlocked app.
+  void forceLockForCorruptedConfig() {
+    _isEnabled = true;
+    _isLocked = true;
+    _lockedOut = true;
+    _pinConfigCorrupted = true;
+    _pinRequiredForVault = true;
+    _biometricEnabled = false;
+    _pinHash = null;
     notifyListeners();
   }
 
@@ -211,15 +285,18 @@ class AppLockController extends ChangeNotifier {
     _lockoutRounds = 0;
     _cooldownUntil = null;
     _lockedOut = false;
+    _pinConfigCorrupted = false;
+    _pinRequiredForVault = false;
     _isLocked = false;
     _backgroundedAt = null;
-    _persistConfig();
-    onPinConfigured?.call(pin);
+    await _persistConfigAsync();
+    await onPinConfigured?.call(pin);
     notifyListeners();
   }
 
-  /// Disables app lock and clears stored PIN hash.
-  void disableLock() {
+  /// Disables app lock and clears stored PIN hash after unwrapping vault key.
+  Future<void> disableLock() async {
+    await onLockDisabled?.call();
     _isEnabled = false;
     _isLocked = false;
     _biometricEnabled = false;
@@ -228,9 +305,29 @@ class AppLockController extends ChangeNotifier {
     _lockoutRounds = 0;
     _cooldownUntil = null;
     _lockedOut = false;
+    _pinConfigCorrupted = false;
+    _pinRequiredForVault = false;
     _backgroundedAt = null;
-    _persistConfig();
-    onLockDisabled?.call();
+    await _persistConfigAsync();
+    notifyListeners();
+  }
+
+  /// Clears lock state and persisted config without invoking [onLockDisabled].
+  /// Used on explicit logout or full vault wipe so an unwrapped device key is
+  /// never transiently written to disk.
+  Future<void> resetAndDisable() async {
+    _isEnabled = false;
+    _isLocked = false;
+    _biometricEnabled = false;
+    _pinHash = null;
+    _failedAttempts = 0;
+    _lockoutRounds = 0;
+    _cooldownUntil = null;
+    _lockedOut = false;
+    _pinConfigCorrupted = false;
+    _pinRequiredForVault = false;
+    _backgroundedAt = null;
+    await _preferencesStore?.writeAppLockConfig(null);
     notifyListeners();
   }
 
@@ -248,15 +345,28 @@ class AppLockController extends ChangeNotifier {
       _biometricAvailable = false;
     }
     _biometricEnabled = enabled && _biometricAvailable;
-    _persistConfig();
+    await _persistConfigAsync();
     notifyListeners();
   }
 
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _safeNotifyListeners() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   void lockNow() {
-    if (!_isEnabled || !hasPin) return;
+    if (!_isEnabled || (!hasPin && !_pinConfigCorrupted)) return;
     _isLocked = true;
     _lockedOut = false;
     onLocked?.call();
+    unawaited(_refreshPinRequiredForVault().then((_) => _safeNotifyListeners()));
     notifyListeners();
   }
 
@@ -269,7 +379,7 @@ class AppLockController extends ChangeNotifier {
   /// Tracks background/foreground transitions to lock automatically once
   /// [inactivityTimeout] has elapsed (RNF-10, RF-04).
   void handleLifecycleState(AppLifecycleState state) {
-    if (!_isEnabled || !hasPin) return;
+    if (!_isEnabled || (!hasPin && !_pinConfigCorrupted)) return;
     switch (state) {
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
@@ -280,6 +390,9 @@ class AppLockController extends ChangeNotifier {
         if (since != null && _clock().difference(since) >= _inactivityTimeout) {
           _isLocked = true;
           onLocked?.call();
+          unawaited(
+            _refreshPinRequiredForVault().then((_) => _safeNotifyListeners()),
+          );
           notifyListeners();
         }
       case AppLifecycleState.inactive:
@@ -295,11 +408,11 @@ class AppLockController extends ChangeNotifier {
   ///   forces full re-login.
   /// - In local-only device mode (ADR-030): after [maxFailedAttempts] failures,
   ///   keeps the app locked with DEK evicted from RAM and enforces a progressive
-  ///   cooldown (30s, 60s, 120s...) without destroying the user's only copy of
-  ///   encrypted local data.
+  ///   cooldown (30s, 60s, 120s, 240s, 480s) without destroying the user's only
+  ///   copy of encrypted local data.
   bool verifyPin(String pin) {
     final stored = _pinHash;
-    if (stored == null || !isValidPinFormat(pin)) {
+    if (_pinConfigCorrupted || stored == null || !isValidPinFormat(pin)) {
       return false;
     }
     if (isInCooldown) {
@@ -313,6 +426,12 @@ class AppLockController extends ChangeNotifier {
       _cooldownUntil = null;
       _isLocked = false;
       _lockedOut = false;
+      _pinRequiredForVault = false;
+      // Transparently upgrade legacy unversioned hashes to versioned PBKDF2.
+      if (!stored.startsWith('v1:')) {
+        _pinHash = _hashPin(pin);
+      }
+      _persistConfig();
       onPinUnlocked?.call(pin);
       notifyListeners();
       return true;
@@ -329,6 +448,7 @@ class AppLockController extends ChangeNotifier {
         final exponent = (_lockoutRounds - 1).clamp(0, 4);
         final cooldownSeconds = 30 * (1 << exponent);
         _cooldownUntil = _clock().add(Duration(seconds: cooldownSeconds));
+        _persistConfig();
         onLocked?.call();
         notifyListeners();
         return false;
@@ -342,6 +462,7 @@ class AppLockController extends ChangeNotifier {
       _failedAttempts = 0;
       _lockoutRounds = 0;
       _cooldownUntil = null;
+      _pinRequiredForVault = false;
       _backgroundedAt = null;
       _persistConfig();
       onLockoutSessionCleared?.call();
@@ -349,17 +470,28 @@ class AppLockController extends ChangeNotifier {
       return false;
     }
 
+    _persistConfig();
     notifyListeners();
     return false;
   }
 
-  /// Attempts biometric unlock; any non-success outcome leaves the screen
-  /// locked so the user falls back smoothly to PIN entry.
+  /// Attempts biometric unlock; any non-success outcome (or a locked PIN-wrapped
+  /// vault key on cold start) leaves the screen locked so the user falls back
+  /// smoothly to PIN entry.
   Future<BiometricAuthResult> tryBiometricUnlock() async {
     if (!_isLocked) return BiometricAuthResult.authenticated;
+    if (_pinConfigCorrupted) {
+      notifyListeners();
+      return BiometricAuthResult.unavailable;
+    }
     if (isInCooldown) {
       notifyListeners();
       return BiometricAuthResult.failed;
+    }
+    await _refreshPinRequiredForVault();
+    if (_pinRequiredForVault) {
+      notifyListeners();
+      return BiometricAuthResult.unavailable;
     }
     try {
       _biometricAvailable = await _biometricAuthenticator.isAvailable();
@@ -379,6 +511,7 @@ class AppLockController extends ChangeNotifier {
       _cooldownUntil = null;
       _isLocked = false;
       _lockedOut = false;
+      await _persistConfigAsync();
       onBiometricUnlocked?.call();
       notifyListeners();
     }
@@ -390,31 +523,75 @@ class AppLockController extends ChangeNotifier {
 
   String _hashPin(String pin) {
     final salt = PureCrypto.randomBytes(16);
-    final derived = PureCrypto.pbkdf2Sha256(
-      password: Uint8List.fromList(utf8.encode(pin)),
-      salt: salt,
-      iterations: _hashIterations,
-    );
-    return '${base64Encode(salt)}:${base64Encode(derived)}';
+    final pinBytes = Uint8List.fromList(utf8.encode(pin));
+    Uint8List? derived;
+    try {
+      derived = PureCrypto.pbkdf2Sha256(
+        password: pinBytes,
+        salt: salt,
+        iterations: _hashIterations,
+      );
+      return 'v1:$_hashIterations:${base64Encode(salt)}:${base64Encode(derived)}';
+    } finally {
+      PureCrypto.zeroBytes(pinBytes);
+      PureCrypto.zeroBytes(derived);
+    }
   }
 
   bool _matchesHash(String pin, String encoded) {
     final parts = encoded.split(':');
-    if (parts.length != 2) return false;
+    final pinBytes = Uint8List.fromList(utf8.encode(pin));
     try {
-      final salt = base64Decode(parts[0]);
-      final expected = base64Decode(parts[1]);
-      final computed = PureCrypto.pbkdf2Sha256(
-        password: Uint8List.fromList(utf8.encode(pin)),
-        salt: Uint8List.fromList(salt),
-        iterations: _hashIterations,
-      );
-      return PureCrypto.constantTimeEquals(
-        computed,
-        Uint8List.fromList(expected),
-      );
+      if (parts.length == 4 && parts[0] == 'v1') {
+        final iterations = int.tryParse(parts[1]);
+        if (iterations == null || iterations < 1) return false;
+        final salt = Uint8List.fromList(base64Decode(parts[2]));
+        final expected = Uint8List.fromList(base64Decode(parts[3]));
+        Uint8List? computed;
+        try {
+          computed = PureCrypto.pbkdf2Sha256(
+            password: pinBytes,
+            salt: salt,
+            iterations: iterations,
+          );
+          return PureCrypto.constantTimeEquals(computed, expected);
+        } finally {
+          PureCrypto.zeroBytes(computed);
+          PureCrypto.zeroBytes(expected);
+        }
+      }
+
+      if (parts.length == 2) {
+        final salt = Uint8List.fromList(base64Decode(parts[0]));
+        final expected = Uint8List.fromList(base64Decode(parts[1]));
+        try {
+          final candidates = <int>{_hashIterations, _legacyHashIterations};
+          for (final iter in candidates) {
+            Uint8List? computed;
+            try {
+              computed = PureCrypto.pbkdf2Sha256(
+                password: pinBytes,
+                salt: salt,
+                iterations: iter,
+              );
+              if (PureCrypto.constantTimeEquals(computed, expected)) {
+                return true;
+              }
+            } finally {
+              PureCrypto.zeroBytes(computed);
+            }
+          }
+          return false;
+        } finally {
+          PureCrypto.zeroBytes(expected);
+        }
+      }
+
+      return false;
     } catch (_) {
       return false;
+    } finally {
+      PureCrypto.zeroBytes(pinBytes);
     }
   }
 }

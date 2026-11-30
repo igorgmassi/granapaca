@@ -190,7 +190,14 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     ),
                     const SizedBox(height: GranaSpacing.xs),
                     Text(
-                      'Digite seu PIN de 6 dígitos para continuar.',
+                      widget.controller.pinConfigCorrupted
+                          ? 'Configuração do bloqueio indisponível. O acesso foi '
+                                'mantido bloqueado por segurança.'
+                          : widget.controller.requiresPinToUnlock &&
+                                widget.controller.biometricEnabled
+                          ? 'Digite seu PIN de 6 dígitos para destravar o cofre '
+                                'criptografado.'
+                          : 'Digite seu PIN de 6 dígitos para continuar.',
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -639,9 +646,19 @@ class _AppLockSettingsSheetState extends State<_AppLockSettingsSheet> {
               const SizedBox(height: GranaSpacing.sm),
               OutlinedButton.icon(
                 key: const Key('app_lock_disable_button'),
-                onPressed: () {
-                  lock.disableLock();
-                  Navigator.of(context).pop();
+                onPressed: () async {
+                  final navigator = Navigator.of(context);
+                  try {
+                    await lock.disableLock();
+                    if (!mounted) return;
+                    navigator.pop();
+                  } catch (_) {
+                    if (!mounted) return;
+                    setState(
+                      () => _error =
+                          'Desbloqueie o cofre com o PIN antes de desativar o bloqueio.',
+                    );
+                  }
                 },
                 icon: const Icon(Icons.lock_open_rounded),
                 label: const Text('Desativar bloqueio'),

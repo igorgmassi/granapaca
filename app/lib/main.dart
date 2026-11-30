@@ -58,6 +58,8 @@ class GranaPaCaApp extends StatefulWidget {
 class _GranaPaCaAppState extends State<GranaPaCaApp>
     with WidgetsBindingObserver {
   late final AppState _state;
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  String? _lastSessionClearedNotice;
 
   @override
   void initState() {
@@ -76,7 +78,17 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
       initialOffline: widget.initialOffline,
       initialLastSyncedAt: widget.initialLastSyncedAt,
     );
+    _lastSessionClearedNotice = _state.sessionClearedNotice;
+    _state.addListener(_handleStateChange);
     unawaited(_state.initialize());
+  }
+
+  void _handleStateChange() {
+    final notice = _state.sessionClearedNotice;
+    if (notice != null && notice != _lastSessionClearedNotice) {
+      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    }
+    _lastSessionClearedNotice = notice;
   }
 
   @override
@@ -87,14 +99,12 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _state.removeListener(_handleStateChange);
     _state.dispose();
     super.dispose();
   }
 
   Widget _resolveHome() {
-    if (_state.appLock.isLocked) {
-      return AppLockScreen(controller: _state.appLock);
-    }
     if (_state.isRestoringOfflineCache) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -117,12 +127,48 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
       child: ListenableBuilder(
         listenable: _state,
         builder: (context, _) => MaterialApp(
+          navigatorKey: _navigatorKey,
           title: 'GranaPaCá',
           debugShowCheckedModeBanner: false,
           theme: granaLightTheme(),
           darkTheme: granaDarkTheme(),
           themeMode: _state.themeMode,
           home: _resolveHome(),
+          builder: (context, child) {
+            final isLocked = _state.appLock.isLocked;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(
+                  offstage: isLocked,
+                  child: TickerMode(
+                    enabled: !isLocked,
+                    child: ExcludeSemantics(
+                      excluding: isLocked,
+                      child: IgnorePointer(
+                        ignoring: isLocked,
+                        child: child ?? const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+                ),
+                if (isLocked)
+                  Positioned.fill(
+                    child: HeroControllerScope.none(
+                      child: Navigator(
+                        key: const ValueKey('app_lock_navigator'),
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => PopScope(
+                            canPop: false,
+                            child: AppLockScreen(controller: _state.appLock),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );

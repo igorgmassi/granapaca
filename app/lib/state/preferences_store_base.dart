@@ -2,19 +2,26 @@ import 'package:material_ui/material_ui.dart';
 
 /// Persisted non-secret metadata for local App Lock (RF-04).
 ///
-/// Stores ONLY the salted PBKDF2 hash (`salt:hash`), never the plaintext PIN.
+/// Stores ONLY the salted PBKDF2 hash (`v1:<iter>:<salt>:<hash>` or legacy
+/// `salt:hash`), never the plaintext PIN.
 class AppLockConfig {
   const AppLockConfig({
     required this.isEnabled,
     this.pinHash,
     this.biometricEnabled = false,
     this.inactivityTimeoutSeconds = 120,
+    this.failedAttempts = 0,
+    this.lockoutRounds = 0,
+    this.cooldownUntilEpochMs,
   });
 
   final bool isEnabled;
   final String? pinHash;
   final bool biometricEnabled;
   final int inactivityTimeoutSeconds;
+  final int failedAttempts;
+  final int lockoutRounds;
+  final int? cooldownUntilEpochMs;
 
   factory AppLockConfig.fromJson(Map<String, dynamic> json) => AppLockConfig(
     isEnabled: (json['isEnabled'] as bool?) ?? false,
@@ -22,6 +29,15 @@ class AppLockConfig {
     biometricEnabled: (json['biometricEnabled'] as bool?) ?? false,
     inactivityTimeoutSeconds:
         (json['inactivityTimeoutSeconds'] as num?)?.toInt() ?? 120,
+    failedAttempts: ((json['failedAttempts'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      1000,
+    ),
+    lockoutRounds: ((json['lockoutRounds'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      1000,
+    ),
+    cooldownUntilEpochMs: (json['cooldownUntilEpochMs'] as num?)?.toInt(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -29,11 +45,18 @@ class AppLockConfig {
     'pinHash': pinHash,
     'biometricEnabled': biometricEnabled,
     'inactivityTimeoutSeconds': inactivityTimeoutSeconds,
+    'failedAttempts': failedAttempts,
+    'lockoutRounds': lockoutRounds,
+    if (cooldownUntilEpochMs != null)
+      'cooldownUntilEpochMs': cooldownUntilEpochMs,
   };
 }
 
 /// Persistence contract for lightweight UI preferences (RF-01, RF-04, RF-05).
 abstract class PreferencesStore {
+  /// Whether the underlying preference file existed but failed to parse.
+  bool get hasLoadError => false;
+
   bool readHideValues();
   Future<void> writeHideValues(bool value);
 
@@ -70,6 +93,9 @@ class InMemoryPreferencesStore implements PreferencesStore {
   AppLockConfig? _appLockConfig;
   bool _hasActiveServerProfile;
   String? _appMode;
+
+  @override
+  bool get hasLoadError => false;
 
   @override
   bool readHideValues() => _hideValues;

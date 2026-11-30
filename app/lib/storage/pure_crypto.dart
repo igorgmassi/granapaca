@@ -21,6 +21,14 @@ abstract final class PureCrypto {
   static const int _macLength = 32;
   static const int _blockSize = 64;
   static const int _mask32 = 0xFFFFFFFF;
+  static const int defaultPbkdf2Iterations = 100000;
+  static const int minPbkdf2SaltLength = 16;
+
+  /// Overwrites [bytes] in-place with zeros to reduce secret lifetime in RAM.
+  static void zeroBytes(Uint8List? bytes) {
+    if (bytes == null || bytes.isEmpty) return;
+    bytes.fillRange(0, bytes.length, 0);
+  }
 
   static final List<int> _primes = _generateFirstPrimes(64);
   static final Uint32List _initialHash = _computeSqrtFractions(8);
@@ -224,21 +232,42 @@ abstract final class PureCrypto {
   static Uint8List pbkdf2Sha256({
     required Uint8List password,
     required Uint8List salt,
-    int iterations = 10000,
+    int iterations = defaultPbkdf2Iterations,
   }) {
+    if (iterations < 1) {
+      throw ArgumentError.value(
+        iterations,
+        'iterations',
+        'PBKDF2 iterations must be at least 1.',
+      );
+    }
+    if (salt.length < minPbkdf2SaltLength) {
+      throw ArgumentError.value(
+        salt.length,
+        'salt',
+        'PBKDF2 salt must be at least $minPbkdf2SaltLength bytes.',
+      );
+    }
     final saltBlock = Uint8List(salt.length + 4);
     saltBlock.setRange(0, salt.length, salt);
     saltBlock[salt.length + 3] = 1;
 
-    var u = hmacSha256(password, saltBlock);
-    final result = Uint8List.fromList(u);
-    for (var i = 1; i < iterations; i++) {
-      u = hmacSha256(password, u);
-      for (var j = 0; j < result.length; j++) {
-        result[j] ^= u[j];
+    try {
+      var u = hmacSha256(password, saltBlock);
+      final result = Uint8List.fromList(u);
+      for (var i = 1; i < iterations; i++) {
+        final next = hmacSha256(password, u);
+        zeroBytes(u);
+        u = next;
+        for (var j = 0; j < result.length; j++) {
+          result[j] ^= u[j];
+        }
       }
+      zeroBytes(u);
+      return result;
+    } finally {
+      zeroBytes(saltBlock);
     }
-    return result;
   }
 
   /// Encrypts [plaintext] using a fresh 16-byte nonce, domain-separated keys
@@ -268,21 +297,30 @@ abstract final class PureCrypto {
     final encKey = _deriveSubkey(masterKey, 'granapaca-cache-enc-v1', nonce);
     final macKey = _deriveSubkey(masterKey, 'granapaca-cache-mac-v1', nonce);
 
-    final ciphertext = _xorKeystream(plaintext, encKey, nonce);
-    final mac = _computeTag(
-      macKey: macKey,
-      version: _version,
-      nonce: nonce,
-      aad: aad,
-      ciphertext: ciphertext,
-    );
+    try {
+      final ciphertext = _xorKeystream(plaintext, encKey, nonce);
+      final mac = _computeTag(
+        macKey: macKey,
+        version: _version,
+        nonce: nonce,
+        aad: aad,
+        ciphertext: ciphertext,
+      );
 
-    final out = Uint8List(1 + _nonceLength + ciphertext.length + _macLength);
-    out[0] = _version;
-    out.setRange(1, 1 + _nonceLength, nonce);
-    out.setRange(1 + _nonceLength, 1 + _nonceLength + ciphertext.length, ciphertext);
-    out.setRange(out.length - _macLength, out.length, mac);
-    return out;
+      final out = Uint8List(1 + _nonceLength + ciphertext.length + _macLength);
+      out[0] = _version;
+      out.setRange(1, 1 + _nonceLength, nonce);
+      out.setRange(
+        1 + _nonceLength,
+        1 + _nonceLength + ciphertext.length,
+        ciphertext,
+      );
+      out.setRange(out.length - _macLength, out.length, mac);
+      return out;
+    } finally {
+      zeroBytes(encKey);
+      zeroBytes(macKey);
+    }
   }
 
   /// Verifies the MAC in constant time and decrypts [sealed] bytes.
@@ -319,20 +357,27 @@ abstract final class PureCrypto {
     final encKey = _deriveSubkey(masterKey, 'granapaca-cache-enc-v1', nonce);
     final macKey = _deriveSubkey(masterKey, 'granapaca-cache-mac-v1', nonce);
 
-    final expectedMac = _computeTag(
-      macKey: macKey,
-      version: version,
-      nonce: nonce,
-      aad: aad,
-      ciphertext: ciphertext,
-    );
-    if (!constantTimeEquals(expectedMac, providedMac)) {
-      throw const CacheIntegrityException(
-        'A verificação de integridade do cache local falhou.',
+    try {
+      final expectedMac = _computeTag(
+        macKey: macKey,
+        version: version,
+        nonce: nonce,
+        aad: aad,
+        ciphertext: ciphertext,
       );
-    }
+      final macValid = constantTimeEquals(expectedMac, providedMac);
+      zeroBytes(expectedMac);
+      if (!macValid) {
+        throw const CacheIntegrityException(
+          'A verificação de integridade do cache local falhou.',
+        );
+      }
 
-    return _xorKeystream(ciphertext, encKey, nonce);
+      return _xorKeystream(ciphertext, encKey, nonce);
+    } finally {
+      zeroBytes(encKey);
+      zeroBytes(macKey);
+    }
   }
 
   static Uint8List _deriveSubkey(

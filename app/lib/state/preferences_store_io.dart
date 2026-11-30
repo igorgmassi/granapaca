@@ -18,12 +18,23 @@ class FilePreferencesStore implements PreferencesStore {
   AppLockConfig? _appLockConfig;
   bool _hasActiveServerProfile = false;
   String? _appMode;
+  bool _loadFailed = false;
+  Future<void> _pendingWrite = Future<void>.value();
+
+  @override
+  bool get hasLoadError => _loadFailed;
+
+  /// Waits for any queued atomic write to complete (useful in tests).
+  Future<void> flush() => _pendingWrite;
 
   void _load() {
     try {
       if (!file.existsSync()) return;
       final decoded = jsonDecode(file.readAsStringSync());
-      if (decoded is! Map<String, dynamic>) return;
+      if (decoded is! Map<String, dynamic>) {
+        _loadFailed = true;
+        return;
+      }
       final hide = decoded['hideValues'];
       if (hide is bool) _hideValues = hide;
       final theme = decoded['themeMode'];
@@ -52,23 +63,48 @@ class FilePreferencesStore implements PreferencesStore {
         _appMode = mode.trim();
       }
     } catch (_) {
-      // Ignore corrupt or unreadable local preference files safely.
+      // Preserve the file on disk and flag load error so startup can fail
+      // closed when a PIN-wrapped vault key exists.
+      _loadFailed = true;
     }
   }
 
-  Future<void> _save() async {
+  Future<void> _chmodIfPosix(String mode, String path) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', [mode, path]);
+    } catch (_) {
+      // Best-effort POSIX permission hardening.
+    }
+  }
+
+  Future<void> _save() {
+    final payload = jsonEncode({
+      'hideValues': _hideValues,
+      'themeMode': _themeMode.name,
+      'serverUrl': _serverUrl,
+      'appLockConfig': _appLockConfig?.toJson(),
+      'hasActiveServerProfile': _hasActiveServerProfile,
+      'appMode': _appMode,
+    });
+    _pendingWrite = _pendingWrite
+        .catchError((_) {})
+        .then((_) => _writeAtomically(payload));
+    return _pendingWrite;
+  }
+
+  Future<void> _writeAtomically(String payload) async {
     try {
       await file.parent.create(recursive: true);
-      await file.writeAsString(
-        jsonEncode({
-          'hideValues': _hideValues,
-          'themeMode': _themeMode.name,
-          'serverUrl': _serverUrl,
-          'appLockConfig': _appLockConfig?.toJson(),
-          'hasActiveServerProfile': _hasActiveServerProfile,
-          'appMode': _appMode,
-        }),
-      );
+      await _chmodIfPosix('700', file.parent.path);
+      final tmp = File('${file.path}.tmp');
+      await tmp.create(recursive: true);
+      await _chmodIfPosix('600', tmp.path);
+      await tmp.writeAsString(payload, flush: true);
+      await _chmodIfPosix('600', tmp.path);
+      await tmp.rename(file.path);
+      await _chmodIfPosix('600', file.path);
+      _loadFailed = false;
     } catch (_) {
       // Ignore write failures on restricted sandboxes.
     }
@@ -129,16 +165,58 @@ class FilePreferencesStore implements PreferencesStore {
   }
 }
 
+String? _firstNonEmptyEnv(Map<String, String> env, List<String> keys) {
+  for (final key in keys) {
+    final value = env[key]?.trim();
+    if (value != null && value.isNotEmpty) {
+      return value;
+    }
+  }
+  return null;
+}
+
+String? _androidPrivateFilesDir(String? systemTempPath) {
+  if (systemTempPath == null || systemTempPath.trim().isEmpty) return null;
+  final normalized = systemTempPath.replaceAll('\\', '/');
+  if (normalized.endsWith('/cache') && normalized.contains('/data/')) {
+    return '${normalized.substring(0, normalized.length - '/cache'.length)}/files';
+  }
+  return null;
+}
+
+/// Resolves a persistent private directory for preferences without silently
+/// falling back to a shared system temp directory.
+String resolvePreferencesBaseDir({
+  Map<String, String>? environment,
+  bool? isAndroid,
+  String? systemTempPath,
+}) {
+  final env = environment ?? Platform.environment;
+  final envDir = _firstNonEmptyEnv(env, const [
+    'XDG_CONFIG_HOME',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'HOME',
+    'USERPROFILE',
+  ]);
+  if (envDir != null) return envDir;
+
+  if (isAndroid ?? Platform.isAndroid) {
+    final androidFiles = _androidPrivateFilesDir(
+      systemTempPath ?? Directory.systemTemp.path,
+    );
+    if (androidFiles != null) return androidFiles;
+  }
+
+  throw StateError(
+    'Unable to resolve a persistent private directory for local preferences.',
+  );
+}
+
 PreferencesStore createDefaultPreferencesStore() {
   if (Platform.environment.containsKey('FLUTTER_TEST')) {
     return InMemoryPreferencesStore();
   }
-  final baseDir =
-      Platform.environment['XDG_CONFIG_HOME'] ??
-      Platform.environment['HOME'] ??
-      Platform.environment['APPDATA'] ??
-      Platform.environment['LOCALAPPDATA'] ??
-      Platform.environment['USERPROFILE'] ??
-      Directory.systemTemp.path;
+  final baseDir = resolvePreferencesBaseDir();
   return FilePreferencesStore(File('$baseDir/.granapaca/preferences.json'));
 }
