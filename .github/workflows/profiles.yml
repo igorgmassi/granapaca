@@ -23,6 +23,7 @@ jobs:
   validate-profiles:
     name: validate-profiles
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -31,9 +32,4 @@ jobs:
         with:
           node-version: '22'
       - name: Validate YAML profiles against schema
-        run: |
-          if [ -f profiles/validate-profiles.mjs ]; then
-            node profiles/validate-profiles.mjs
-          else
-            echo "profiles/validate-profiles.mjs not yet present; skipping."
-          fi
+        run: node profiles/validate-profiles.mjs

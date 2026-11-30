@@ -1,11 +1,22 @@
 # Optional HTTPS reverse proxy for exposing a GranaPaCa instance on a public domain.
 # Prefer private access over Tailscale whenever possible (see infra/TAILSCALE.md).
 
+{
+	admin off
+}
+
 {$GRANAPACA_DOMAIN} {
 	encode zstd gzip
 
-	request_body {
-		max_size 10MB
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>uri regexp `\?.*$` ""
+			}
+		}
 	}
 
 	header {
@@ -13,8 +24,31 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+		Cross-Origin-Resource-Policy "same-origin"
 		-Server
 	}
 
-	reverse_proxy api:8080
+	header /api/* Cache-Control "no-store"
+
+	respond /openapi* 404
+
+	@auth path /api/v1/auth/*
+	request_body @auth {
+		max_size 64KB
+	}
+
+	@non_auth not path /api/v1/auth/*
+	request_body @non_auth {
+		max_size 10MB
+	}
+
+	reverse_proxy api:8080 {
+		header_up X-Forwarded-For {remote_host}
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
 }

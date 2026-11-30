@@ -22,6 +22,7 @@ jobs:
   build:
     name: build-web-demo
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: app
@@ -46,6 +47,7 @@ jobs:
     name: deploy-pages
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write

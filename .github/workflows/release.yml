@@ -27,28 +27,37 @@ jobs:
   release-api:
     name: release-api
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
       id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Every push (tag or manual dispatch with push=true) publishes with SBOM/provenance and signs via Cosign; manual dispatches default to a dry-run build.
+      # Every push (tag or manual dispatch with push=true on main/release tag) publishes with SBOM/provenance and signs via Cosign; manual dispatches default to a dry-run build.
       - name: Determine publish and signing mode
         id: mode
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
           INPUT_PUSH: ${{ inputs.push }}
           REGISTRY_HOST: ${{ env.REGISTRY }}
           REPO_OWNER: ${{ github.repository_owner }}
           IMAGE_BASENAME: ${{ env.IMAGE_NAME }}
         run: |
           if [ "$EVENT_NAME" = "push" ] || [ "$INPUT_PUSH" = "true" ]; then
-            should_push="true"
+            case "$GITHUB_REF" in
+              refs/tags/v*.*.*|refs/heads/main)
+                should_push="true"
+                ;;
+              *)
+                echo "ERROR: publishing images is restricted to refs/tags/v*.*.* or refs/heads/main (got '${GITHUB_REF}')."
+                exit 1
+                ;;
+            esac
           else
             should_push="false"
           fi
@@ -104,9 +113,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           sbom: ${{ steps.mode.outputs.should_push == 'true' }}
-          provenance: ${{ steps.mode.outputs.should_push == 'true' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          provenance: ${{ steps.mode.outputs.should_push == 'true' && 'mode=max' || 'false' }}
+          cache-from: ${{ steps.mode.outputs.should_push == 'true' && '' || 'type=gha' }}
+          cache-to: ${{ steps.mode.outputs.should_push == 'true' && '' || 'type=gha,mode=max' }}
 
       - name: Install Cosign
         if: steps.mode.outputs.should_sign == 'true'
@@ -123,4 +132,19 @@ jobs:
             echo "ERROR: container image digest output is empty."
             exit 1
           fi
-          cosign sign --yes "${IMAGE_REF}@${IMAGE_DIGEST}"
+          cosign sign --yes --recursive "${IMAGE_REF}@${IMAGE_DIGEST}"
+
+      - name: Verify container image signature with Cosign
+        if: steps.mode.outputs.should_sign == 'true'
+        env:
+          IMAGE_REF: ${{ steps.mode.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          escaped_repo="$(printf '%s' "$GITHUB_REPOSITORY" | sed 's/[.[\*^$+?(){}|\\]/\\&/g')"
+          escaped_ref="$(printf '%s' "$GITHUB_REF" | sed 's/[.[\*^$+?(){}|\\]/\\&/g')"
+          cosign verify \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github\.com/${escaped_repo}/\.github/workflows/release\.yml@${escaped_ref}$" \
+            "${IMAGE_REF}@${IMAGE_DIGEST}"

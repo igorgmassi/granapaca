@@ -8,6 +8,18 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    pids_limit: 256
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_HOST: db
       POSTGRES_DB: ${POSTGRES_DB:-granapaca}
@@ -15,7 +27,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       GRANAPACA_MASTER_KEY_FILE: /run/secrets/master_key
       PLUGGY_CLIENT_ID: ${PLUGGY_CLIENT_ID:-}
-      PLUGGY_CLIENT_SECRET: ${PLUGGY_CLIENT_SECRET:-}
+      PLUGGY_CLIENT_SECRET_FILE: ${PLUGGY_CLIENT_SECRET_FILE:-}
       BACKUP_STATUS_FILE: ${BACKUP_STATUS_FILE:-}
       TZ: ${TZ:-America/Sao_Paulo}
     secrets:
@@ -23,6 +35,9 @@ services:
       - master_key
     volumes:
       - appdata:/var/lib/granapaca/files
+    networks:
+      - internal_db
+      - proxy
     # Só localhost: para acessar de fora, use a rede privada (Tailscale), nunca a porta aberta.
     ports:
       - "127.0.0.1:8080:8080"
@@ -42,6 +57,25 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /run/postgresql:rw,nosuid,size=16m
+    pids_limit: 128
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-granapaca}
       POSTGRES_USER: ${POSTGRES_USER:-granapaca}
@@ -49,7 +83,9 @@ services:
       TZ: ${TZ:-America/Sao_Paulo}
     secrets:
       - postgres_password
-    # No published port: only the API reaches the database, through the compose network.
+    # No published port and internal-only network: only the API reaches the database, and db has no internet egress.
+    networks:
+      - internal_db
     volumes:
       # PostgreSQL 18 keeps its data under /var/lib/postgresql/18, so the volume mounts the parent.
       - pgdata:/var/lib/postgresql
@@ -60,6 +96,11 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
+
+networks:
+  internal_db:
+    internal: true
+  proxy:
 
 secrets:
   postgres_password:
