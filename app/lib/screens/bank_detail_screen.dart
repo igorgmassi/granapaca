@@ -34,11 +34,12 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
     final banks = data.banks;
     final selectedBank = _selectedBankId == null
         ? null
-        : banks.firstWhere((b) => b.id == _selectedBankId);
-    final s = summary(data, state.selectedMonth, bankId: _selectedBankId);
+        : banks.where((b) => b.id == _selectedBankId).firstOrNull;
+    final effectiveBankId = selectedBank?.id;
+    final s = summary(data, state.selectedMonth, bankId: effectiveBankId);
 
     final accounts = data.accounts
-        .where((a) => _selectedBankId == null || a.bankId == _selectedBankId)
+        .where((a) => effectiveBankId == null || a.bankId == effectiveBankId)
         .toList(growable: false);
     final regularAccounts = accounts
         .where((a) => a.kind != AccountKind.creditCard)
@@ -50,7 +51,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
     final txResult = effectiveHistory(
       data,
       state.effectiveTransactions,
-      TxFilter(bankId: _selectedBankId),
+      TxFilter(bankId: effectiveBankId),
       limit: 30,
     );
 
@@ -105,7 +106,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                           ChoiceChip(
                             key: const Key('bank_switch_all'),
                             label: const Text('Todos'),
-                            selected: _selectedBankId == null,
+                            selected: effectiveBankId == null,
                             onSelected: (_) =>
                                 setState(() => _selectedBankId = null),
                           ),
@@ -114,7 +115,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                             ChoiceChip(
                               key: Key('bank_switch_${b.id}'),
                               label: Text(b.name),
-                              selected: _selectedBankId == b.id,
+                              selected: effectiveBankId == b.id,
                               onSelected: (_) =>
                                   setState(() => _selectedBankId = b.id),
                             ),

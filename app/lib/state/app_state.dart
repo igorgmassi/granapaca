@@ -25,6 +25,7 @@ class AppAlert {
     required this.body,
     required this.dateLabel,
     required this.target,
+    this.targetBankId,
     this.isRead = false,
   });
 
@@ -33,14 +34,16 @@ class AppAlert {
   final String body;
   final String dateLabel;
   final AlertTarget target;
+  final String? targetBankId;
   final bool isRead;
 
-  AppAlert copyWith({bool? isRead}) => AppAlert(
+  AppAlert copyWith({bool? isRead, String? targetBankId}) => AppAlert(
     id: id,
     title: title,
     body: body,
     dateLabel: dateLabel,
     target: target,
+    targetBankId: targetBankId ?? this.targetBankId,
     isRead: isRead ?? this.isRead,
   );
 
@@ -49,12 +52,27 @@ class AppAlert {
     title: title,
     body: body,
     dateLabel: dateLabel,
-    targetKey: target.name,
+    targetKey: (target == AlertTarget.bankAurora &&
+            targetBankId != null &&
+            targetBankId!.isNotEmpty)
+        ? '/banks/$targetBankId'
+        : target.name,
     isRead: isRead,
   );
 
   static AppAlert fromSyncItem(SyncAlertItem item) {
-    final normalizedTarget = item.targetKey.toLowerCase().trim();
+    final rawTarget = item.targetKey.trim();
+    final normalizedTarget = rawTarget.toLowerCase();
+    String? targetBankId;
+    if (normalizedTarget.startsWith('/banks/')) {
+      final remainder = rawTarget.substring('/banks/'.length).trim();
+      final firstSegment = remainder.split('/').first.trim();
+      if (firstSegment.isNotEmpty) {
+        targetBankId = firstSegment;
+      }
+    } else if (normalizedTarget == 'bankaurora') {
+      targetBankId = 'aurora';
+    }
     final target = switch (normalizedTarget) {
       'spending' || '/spending' || 'gastos' => AlertTarget.spending,
       'settings' || '/settings' || 'backup' => AlertTarget.settings,
@@ -68,6 +86,7 @@ class AppAlert {
       body: item.body,
       dateLabel: item.dateLabel,
       target: target,
+      targetBankId: targetBankId,
       isRead: item.isRead,
     );
   }
@@ -132,7 +151,12 @@ class AppState extends ChangeNotifier {
     }
     _appLock.attachPreferencesStore(_preferences);
     _apiClient.onTokensChanged = _handleTokensChanged;
-    _appLock.isLocalOnlyMode = () => _mode == AppMode.localDevice;
+    _appLock.isLocalOnlyMode = () =>
+        _mode == AppMode.localDevice ||
+        (_mode == AppMode.demo && _hasLocalVault);
+    _appLock.isPinRequiredForVault = () async =>
+        await _encryptedCache.hasPinWrappedKey() &&
+        !_encryptedCache.hasUnlockedKeyInMemory;
     _appLock.onLockoutSessionCleared = _handleLockoutSessionCleared;
     _appLock.onPinConfigured = _handlePinConfigured;
     _appLock.onPinUnlocked = _handlePinUnlocked;
@@ -235,6 +259,11 @@ class AppState extends ChangeNotifier {
   bool _isRestoringOfflineCache = false;
   String? _sessionClearedNotice;
   String? _lastMutationError;
+  String? _lastPersistenceError;
+  bool _hasLocalVault = false;
+  bool _serverMemoryClearedOnLock = false;
+  bool _disposed = false;
+  Future<int>? _ongoingOutboxFlush;
   final Map<int, String> _txIdToUuid = {};
   List<SyncCardBillItem> _syncedCardBills = const [];
   Future<void> _mutationChain = Future<void>.value();
@@ -287,9 +316,16 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _appLock.removeListener(notifyListeners);
     _appLock.dispose();
     super.dispose();
+  }
+
+  void _safeNotifyListeners() {
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   Dataset get originalDataset => _dataset;
@@ -320,8 +356,21 @@ class AppState extends ChangeNotifier {
   bool get isRestoringOfflineCache => _isRestoringOfflineCache;
   String? get sessionClearedNotice => _sessionClearedNotice;
   String? get lastMutationError => _lastMutationError;
+  String? get lastPersistenceError => _lastPersistenceError;
   List<SyncCardBillItem> get syncedCardBills =>
       List.unmodifiable(_syncedCardBills);
+
+  void clearLastMutationError() {
+    if (_lastMutationError == null) return;
+    _lastMutationError = null;
+    notifyListeners();
+  }
+
+  void clearLastPersistenceError() {
+    if (_lastPersistenceError == null) return;
+    _lastPersistenceError = null;
+    notifyListeners();
+  }
 
   /// Waits for all queued server-mode mutations (adjustments/rules/planning)
   /// to finish.
@@ -337,6 +386,11 @@ class AppState extends ChangeNotifier {
   /// restores either the encrypted offline server cache or the encrypted
   /// local-device vault when unlocked (RF-04, RF-21, ADR-030).
   Future<void> initialize() async {
+    _hasLocalVault = await _encryptedCache.hasLocalVault();
+    final hasWrappedKey = await _encryptedCache.hasPinWrappedKey();
+    if (hasWrappedKey && (!_appLock.isEnabled || !_appLock.hasPin)) {
+      _appLock.forceLockForCorruptedConfig();
+    }
     await _appLock.initialize();
     if (_appLock.isLocked) return;
     if (_mode == AppMode.server &&
@@ -541,6 +595,7 @@ class AppState extends ChangeNotifier {
           'para manter o extrato e as faturas atualizados.',
       dateLabel: '28/03/2026',
       target: AlertTarget.bankAurora,
+      targetBankId: 'aurora',
     ),
     AppAlert(
       id: 'alert-card-bill',
@@ -550,6 +605,7 @@ class AppState extends ChangeNotifier {
           'Notebook Loja Byte.',
       dateLabel: '28/03/2026',
       target: AlertTarget.bankAurora,
+      targetBankId: 'aurora',
     ),
   ];
 
@@ -587,6 +643,40 @@ class AppState extends ChangeNotifier {
   void _clearServerSessionData() {
     _authTokens = null;
     _apiClient.setTokens(null);
+    _serverInfo = null;
+    _activeSessions = const [];
+    _isOffline = false;
+    _serverMemoryClearedOnLock = false;
+    _syncCursor = null;
+    _lastSyncedAt = null;
+    _serverConnections = [];
+    _syncedCardBills = const [];
+    _rules.clear();
+    _adjustments.clear();
+    _txIdToUuid.clear();
+    _splitsByTxId.clear();
+    _outbox.clear();
+    _budgets.clear();
+    _goals.clear();
+    _spendingAlertRules.clear();
+    _assistantSuggestions.clear();
+    _assistantMessages.clear();
+    _aiProviderConfig = const AiProviderConfig();
+    _profileAnswers = const ProfileAnswers();
+    _receiptConsentAccepted = false;
+    _alerts = const [];
+    _dataset = Dataset(
+      banks: const [],
+      accounts: const [],
+      transactions: const [],
+      today: DateTime.now(),
+    );
+    _recompute();
+  }
+
+  void _clearInMemoryServerDataForLock() {
+    _authTokens = null;
+    _apiClient.setTokens(null);
     _activeSessions = const [];
     _isOffline = false;
     _syncCursor = null;
@@ -602,6 +692,10 @@ class AppState extends ChangeNotifier {
     _goals.clear();
     _spendingAlertRules.clear();
     _assistantSuggestions.clear();
+    _assistantMessages.clear();
+    _aiProviderConfig = const AiProviderConfig();
+    _profileAnswers = const ProfileAnswers();
+    _receiptConsentAccepted = false;
     _alerts = const [];
     _dataset = Dataset(
       banks: const [],
@@ -620,7 +714,11 @@ class AppState extends ChangeNotifier {
     _sessionClearedNotice =
         'Limite de 5 tentativas incorretas atingido. Por segurança, sua sessão '
         'e o cache offline foram encerrados e você precisa entrar novamente.';
-    unawaited(_encryptedCache.wipeAll());
+    if (_hasLocalVault) {
+      unawaited(_encryptedCache.wipe());
+    } else {
+      unawaited(_encryptedCache.wipeAll());
+    }
     unawaited(_preferences.writeHasActiveServerProfile(false));
     notifyListeners();
   }
@@ -630,22 +728,25 @@ class AppState extends ChangeNotifier {
   /// disables PIN lock, and starts a clean local workspace.
   Future<void> resetLocalVaultAfterForgottenPin() async {
     await _encryptedCache.wipeAll();
-    _appLock.disableLock();
+    _hasLocalVault = false;
+    await _appLock.resetAndDisable();
     await startLocalDeviceMode();
   }
 
-  void _handlePinConfigured(String pin) {
-    unawaited(
-      _encryptedCache.protectWithPin(pin, iterations: _appLock.hashIterations),
+  Future<void> _handlePinConfigured(String pin) async {
+    await _encryptedCache.protectWithPin(
+      pin,
+      iterations: _appLock.hashIterations,
     );
   }
 
   void _handlePinUnlocked(String pin) {
     final shouldRestoreServer =
         _mode == AppMode.server &&
-        !isAuthenticated &&
-        !_isOffline &&
-        _preferences.readHasActiveServerProfile();
+        (_serverMemoryClearedOnLock ||
+            (!isAuthenticated &&
+                !_isOffline &&
+                _preferences.readHasActiveServerProfile()));
     final shouldRestoreLocal =
         _mode == AppMode.localDevice && !_hasExplicitDataset;
     if (shouldRestoreServer || shouldRestoreLocal) {
@@ -667,15 +768,18 @@ class AppState extends ChangeNotifier {
   }) async {
     try {
       await _encryptedCache.unlockWithPin(pin);
-      if (shouldRestoreServer && !isAuthenticated && !_isOffline) {
-        await restoreFromEncryptedCache(markOffline: true);
+      if (shouldRestoreServer) {
+        _serverMemoryClearedOnLock = false;
+        if (!isAuthenticated && !_isOffline) {
+          await restoreFromEncryptedCache(markOffline: true);
+        }
       } else if (shouldRestoreLocal && _mode == AppMode.localDevice) {
         await restoreLocalDeviceFromCache();
       }
     } finally {
       if (_isRestoringOfflineCache) {
         _isRestoringOfflineCache = false;
-        notifyListeners();
+        _safeNotifyListeners();
       }
     }
   }
@@ -683,9 +787,10 @@ class AppState extends ChangeNotifier {
   void _handleBiometricUnlocked() {
     final shouldRestoreServer =
         _mode == AppMode.server &&
-        !isAuthenticated &&
-        !_isOffline &&
-        _preferences.readHasActiveServerProfile();
+        (_serverMemoryClearedOnLock ||
+            (!isAuthenticated &&
+                !_isOffline &&
+                _preferences.readHasActiveServerProfile()));
     final shouldRestoreLocal =
         _mode == AppMode.localDevice && !_hasExplicitDataset;
     if (shouldRestoreServer || shouldRestoreLocal) {
@@ -704,26 +809,38 @@ class AppState extends ChangeNotifier {
     required bool shouldRestoreLocal,
   }) async {
     try {
-      if (shouldRestoreServer && !isAuthenticated && !_isOffline) {
-        await restoreFromEncryptedCache(markOffline: true);
+      if (await _encryptedCache.hasPinWrappedKey() &&
+          !_encryptedCache.hasUnlockedKeyInMemory) {
+        _appLock.lockNow();
+        return;
+      }
+      if (shouldRestoreServer) {
+        _serverMemoryClearedOnLock = false;
+        if (!isAuthenticated && !_isOffline) {
+          await restoreFromEncryptedCache(markOffline: true);
+        }
       } else if (shouldRestoreLocal && _mode == AppMode.localDevice) {
         await restoreLocalDeviceFromCache();
       }
     } finally {
       if (_isRestoringOfflineCache) {
         _isRestoringOfflineCache = false;
-        notifyListeners();
+        _safeNotifyListeners();
       }
     }
   }
 
-  void _handleLockDisabled() {
-    unawaited(_encryptedCache.removePinProtection());
+  Future<void> _handleLockDisabled() async {
+    await _encryptedCache.removePinProtection();
   }
 
   void _handleAppLocked() {
-    if (!_appLock.biometricEnabled) {
-      _encryptedCache.lockInMemory();
+    // Always evict and zero the DEK from RAM when locked, even when biometrics
+    // are enabled (APP-H02).
+    _encryptedCache.lockInMemory();
+    if (_mode == AppMode.server) {
+      _serverMemoryClearedOnLock = true;
+      _clearInMemoryServerDataForLock();
     }
   }
 
@@ -805,8 +922,15 @@ class AppState extends ChangeNotifier {
 
     _mode = AppMode.localDevice;
     _isOffline = false;
+    _serverMemoryClearedOnLock = false;
+    _authTokens = null;
+    _apiClient.setTokens(null);
+    _serverInfo = null;
+    _activeSessions = const [];
     _simulateNoConnections = false;
     _serverConnections = [];
+    _syncedCardBills = const [];
+    _txIdToUuid.clear();
     _syncCursor = null;
     _lastSyncedAt = now;
     _sessionClearedNotice = null;
@@ -869,8 +993,10 @@ class AppState extends ChangeNotifier {
     _seedAssistantWelcome();
     _recompute();
 
+    await _preferences.writeHasActiveServerProfile(false);
     await _preferences.writeAppMode(AppMode.localDevice.name);
     await _persistLocalDeviceIfNeeded();
+    _hasLocalVault = await _encryptedCache.hasLocalVault();
     notifyListeners();
   }
 
@@ -883,6 +1009,7 @@ class AppState extends ChangeNotifier {
       );
       if (snapshot == null) return false;
 
+      _hasLocalVault = true;
       _mode = AppMode.localDevice;
       _isOffline = false;
       _simulateNoConnections = false;
@@ -1070,6 +1197,14 @@ class AppState extends ChangeNotifier {
     // atomically without leaving RAM diverged from the encrypted vault on disk.
     final prevMode = _mode;
     final prevOffline = _isOffline;
+    final prevAuthTokens = _authTokens;
+    final prevApiTokens = _apiClient.tokens;
+    final prevActiveSessions = List<ActiveSession>.from(_activeSessions);
+    final prevTxIdToUuid = Map<int, String>.from(_txIdToUuid);
+    final prevSyncedCardBills = List<SyncCardBillItem>.from(_syncedCardBills);
+    final prevProfileAnswers = _profileAnswers;
+    final prevAiProviderConfig = _aiProviderConfig;
+    final prevHasLocalVault = _hasLocalVault;
     final prevSimulateNoConnections = _simulateNoConnections;
     final prevConnections = List<BankConnectionInfo>.from(_serverConnections);
     final prevSyncCursor = _syncCursor;
@@ -1097,9 +1232,19 @@ class AppState extends ChangeNotifier {
       _assistantMessages,
     );
     final prevAppModePref = _preferences.readAppMode();
+    final prevHasActiveServerProfile = _preferences
+        .readHasActiveServerProfile();
 
     _mode = AppMode.localDevice;
     _isOffline = false;
+    _serverMemoryClearedOnLock = false;
+    _authTokens = null;
+    _apiClient.setTokens(null);
+    _activeSessions = const [];
+    _txIdToUuid.clear();
+    _syncedCardBills = const [];
+    _profileAnswers = const ProfileAnswers();
+    _aiProviderConfig = const AiProviderConfig();
     _simulateNoConnections = false;
     _serverConnections = [];
     _syncCursor = null;
@@ -1152,12 +1297,24 @@ class AppState extends ChangeNotifier {
     try {
       await _localPersistChain.catchError((_) {});
       await _persistEncryptedCache(namespaceOverride: localDeviceNamespace);
+      await _preferences.writeHasActiveServerProfile(false);
       await _preferences.writeAppMode(AppMode.localDevice.name);
+      _hasLocalVault = true;
       notifyListeners();
       return payload.transactions.length;
     } catch (_) {
       _mode = prevMode;
       _isOffline = prevOffline;
+      _authTokens = prevAuthTokens;
+      _apiClient.setTokens(prevApiTokens);
+      _activeSessions = prevActiveSessions;
+      _txIdToUuid
+        ..clear()
+        ..addAll(prevTxIdToUuid);
+      _syncedCardBills = prevSyncedCardBills;
+      _profileAnswers = prevProfileAnswers;
+      _aiProviderConfig = prevAiProviderConfig;
+      _hasLocalVault = prevHasLocalVault;
       _simulateNoConnections = prevSimulateNoConnections;
       _serverConnections = prevConnections;
       _syncCursor = prevSyncCursor;
@@ -1197,6 +1354,9 @@ class AppState extends ChangeNotifier {
         ..addAll(prevAssistantMessages);
       _recompute();
       try {
+        await _preferences.writeHasActiveServerProfile(
+          prevHasActiveServerProfile,
+        );
         await _preferences.writeAppMode(prevAppModePref);
       } catch (_) {}
       notifyListeners();
@@ -1210,11 +1370,22 @@ class AppState extends ChangeNotifier {
   Future<void> _persistLocalDeviceIfNeeded() {
     if (!isLocalDeviceMode) return Future<void>.value();
     _lastSyncedAt = DateTime.now();
-    _localPersistChain = _localPersistChain
-        .catchError((_) {})
-        .then(
-          (_) => _persistEncryptedCache(namespaceOverride: localDeviceNamespace),
-        );
+    _localPersistChain = _localPersistChain.catchError((_) {}).then((_) async {
+      try {
+        await _persistEncryptedCache(namespaceOverride: localDeviceNamespace);
+        _hasLocalVault = true;
+        if (_lastPersistenceError != null) {
+          _lastPersistenceError = null;
+          _safeNotifyListeners();
+        }
+      } catch (error) {
+        _lastPersistenceError = error is CacheIntegrityException
+            ? error.message
+            : 'Não foi possível salvar os dados locais cifrados neste aparelho.';
+        _lastMutationError = _lastPersistenceError;
+        _safeNotifyListeners();
+      }
+    });
     return _localPersistChain;
   }
 
@@ -1222,6 +1393,9 @@ class AppState extends ChangeNotifier {
     var maxTx = _localTxSeq;
     for (final t in _dataset.transactions) {
       if (t.id >= maxTx) maxTx = t.id + 1;
+    }
+    for (final m in _outbox) {
+      if (m.localTxId >= maxTx) maxTx = m.localTxId + 1;
     }
     _localTxSeq = maxTx;
 
@@ -1235,6 +1409,12 @@ class AppState extends ChangeNotifier {
       }
       return next;
     }
+
+    _outboxSeq = nextSeqFromIds(
+      _outbox.map((m) => m.id),
+      'outbox-',
+      _outboxSeq,
+    );
 
     _adjustmentSeq = nextSeqFromIds(
       _adjustments.map((a) => a.id),
@@ -1314,6 +1494,10 @@ class AppState extends ChangeNotifier {
   void enterDemoMode() {
     _mode = AppMode.demo;
     _isOffline = false;
+    _serverMemoryClearedOnLock = false;
+    _authTokens = null;
+    _apiClient.setTokens(null);
+    _activeSessions = const [];
     _dataset = demoDataset();
     _serverConnections = _demoConnectionsFromDataset(_dataset);
     _syncedCardBills = const [];
@@ -1323,6 +1507,9 @@ class AppState extends ChangeNotifier {
     _txIdToUuid.clear();
     _splitsByTxId.clear();
     _outbox.clear();
+    _profileAnswers = const ProfileAnswers();
+    _aiProviderConfig = const AiProviderConfig();
+    _receiptConsentAccepted = false;
     _selectedMonth = DateTime(_dataset.today.year, _dataset.today.month);
     _spendingMonth = _selectedMonth;
     final (from, to) = monthRange(_selectedMonth);
@@ -1330,7 +1517,7 @@ class AppState extends ChangeNotifier {
     unawaited(_preferences.writeHasActiveServerProfile(false));
     _seedDemoPlanningAndAssistant();
     _recompute();
-    _preferences.writeAppMode(AppMode.demo.name);
+    unawaited(_preferences.writeAppMode(AppMode.demo.name));
     notifyListeners();
   }
 
@@ -1420,11 +1607,14 @@ class AppState extends ChangeNotifier {
   }
 
   /// RF-03: signs out of the current session, clears in-memory financial data,
+  /// disables local App Lock so keys are never re-created unwrapped silently,
   /// and wipes the encrypted offline cache.
   Future<void> logout() async {
     await _apiClient.logout();
     _clearServerSessionData();
+    await _appLock.resetAndDisable();
     await _encryptedCache.wipeAll();
+    _hasLocalVault = false;
     await _preferences.writeHasActiveServerProfile(false);
     notifyListeners();
   }
@@ -1466,14 +1656,28 @@ class AppState extends ChangeNotifier {
   /// RF-44: replays pending offline cash-entry mutations to the server using
   /// idempotent `clientMutationId`, replacing synthetic local IDs with the
   /// canonical server transaction so subsequent delta sync never duplicates it.
-  Future<int> flushPendingOutbox() async {
+  Future<int> flushPendingOutbox() {
+    final inFlight = _ongoingOutboxFlush;
+    if (inFlight != null) return inFlight;
+
+    final future = _performFlushPendingOutbox();
+    _ongoingOutboxFlush = future;
+    return future.whenComplete(() {
+      if (identical(_ongoingOutboxFlush, future)) {
+        _ongoingOutboxFlush = null;
+      }
+    });
+  }
+
+  Future<int> _performFlushPendingOutbox() async {
     if (!isServerMode || _outbox.isEmpty || !isAuthenticated) return 0;
     var flushed = 0;
-    final remaining = <PendingOutboxMutation>[];
+    final snapshot = List<PendingOutboxMutation>.of(_outbox);
+    final processedIds = <String>{};
     final replacedByLocalId = <int, Transaction>{};
     final droppedLocalIds = <int>{};
 
-    for (final mutation in _outbox) {
+    for (final mutation in snapshot) {
       if (mutation.type == OutboxMutationType.cashEntry) {
         try {
           final p = mutation.payload;
@@ -1500,6 +1704,7 @@ class AppState extends ChangeNotifier {
               ? serverTx.accountId
               : cashAccountId;
           flushed++;
+          processedIds.add(mutation.id);
           replacedByLocalId[mutation.localTxId] = Transaction(
             id: serverTx.id,
             accountId: resolvedAccountId,
@@ -1521,19 +1726,19 @@ class AppState extends ChangeNotifier {
             if (error.isOffline) {
               _isOffline = true;
             }
-            remaining.add(mutation);
           } else {
             // Non-retryable 4xx validation error: drop from outbox and surface.
             _lastMutationError = error.message;
+            processedIds.add(mutation.id);
             droppedLocalIds.add(mutation.localTxId);
           }
         }
       }
     }
 
-    _outbox
-      ..clear()
-      ..addAll(remaining);
+    if (processedIds.isNotEmpty) {
+      _outbox.removeWhere((m) => processedIds.contains(m.id));
+    }
 
     if (replacedByLocalId.isNotEmpty || droppedLocalIds.isNotEmpty) {
       final serverIdsAdded = <int>{};
@@ -1646,11 +1851,6 @@ class AppState extends ChangeNotifier {
       _outbox
         ..clear()
         ..addAll(snapshot.pendingOutbox);
-      for (final m in _outbox) {
-        if (m.localTxId >= _localTxSeq) {
-          _localTxSeq = m.localTxId + 1;
-        }
-      }
       _splitsByTxId
         ..clear()
         ..addAll(snapshot.splitsByTxId);
@@ -1664,12 +1864,15 @@ class AppState extends ChangeNotifier {
         ..clear()
         ..addAll(snapshot.spendingAlertRules);
       _receiptConsentAccepted = snapshot.receiptConsentAccepted;
+      _profileAnswers = _profileAnswersFromJson(snapshot.profileAnswersJson);
+      _aiProviderConfig = snapshot.aiProviderConfig ?? const AiProviderConfig();
       if (snapshot.alerts.isNotEmpty) {
         _alerts = snapshot.alerts
             .where((a) => !a.isResolved)
             .map(AppAlert.fromSyncItem)
             .toList(growable: false);
       }
+      _advanceSequenceCountersFromState();
       if (markOffline) {
         _isOffline = true;
       }
@@ -1682,8 +1885,11 @@ class AppState extends ChangeNotifier {
       _spendingMonth = _selectedMonth;
       final (from, to) = monthRange(_selectedMonth);
       _historyFilter = TxFilter(from: from, to: to);
+      if (_assistantMessages.isEmpty) {
+        _seedAssistantWelcome();
+      }
       _recompute();
-      notifyListeners();
+      _safeNotifyListeners();
       return true;
     } on CacheIntegrityException {
       if (await _encryptedCache.hasPinWrappedKey() &&
@@ -1716,16 +1922,40 @@ class AppState extends ChangeNotifier {
         for (final a in _dataset.accounts) a.id: a,
       for (final a in delta.accounts) a.id: a,
     };
+    final pendingOutboxTxIds = {for (final m in _outbox) m.localTxId};
     final mergedTxs = <int, Transaction>{
       if (!delta.isFullSync)
         for (final t in _dataset.transactions) t.id: t,
       for (final t in delta.transactions) t.id: t,
     };
+    if (delta.isFullSync && pendingOutboxTxIds.isNotEmpty) {
+      for (final t in _dataset.transactions) {
+        if (!pendingOutboxTxIds.contains(t.id)) continue;
+        mergedTxs[t.id] = t;
+        if (!mergedAccounts.containsKey(t.accountId)) {
+          final acct = _dataset.accounts
+              .where((a) => a.id == t.accountId)
+              .firstOrNull;
+          if (acct != null) {
+            mergedAccounts[acct.id] = acct;
+            if (!mergedBanks.containsKey(acct.bankId)) {
+              final bank = _dataset.banks
+                  .where((b) => b.id == acct.bankId)
+                  .firstOrNull;
+              if (bank != null) {
+                mergedBanks[bank.id] = bank;
+              }
+            }
+          }
+        }
+      }
+    }
     if (delta.isFullSync) {
       _txIdToUuid.clear();
     }
     _txIdToUuid.addAll(delta.transactionUuidById);
     for (final removedId in delta.removedTransactionIds) {
+      if (pendingOutboxTxIds.contains(removedId)) continue;
       mergedTxs.remove(removedId);
       _txIdToUuid.remove(removedId);
     }

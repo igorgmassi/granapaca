@@ -69,6 +69,12 @@ class GranaPaCaApiClient {
             '(por exemplo, https://financas.minha-rede.ts.net).',
       );
     }
+    if (parsed.userInfo.isNotEmpty) {
+      throw const ApiException(
+        code: 'invalid_url',
+        message: 'O endereço do servidor não pode conter credenciais na URL.',
+      );
+    }
     if (parsed.scheme == 'http' && !_isLoopbackHost(parsed.host)) {
       throw const ApiException(
         code: 'insecure_http_not_allowed',
@@ -87,6 +93,17 @@ class GranaPaCaApiClient {
     );
   }
 
+  static String _encodePathSegment(String segment) {
+    final trimmed = segment.trim();
+    if (trimmed.isEmpty || trimmed == '.' || trimmed == '..') {
+      throw const ApiException(
+        code: 'invalid_path_segment',
+        message: 'Identificador de recurso inválido.',
+      );
+    }
+    return Uri.encodeComponent(trimmed);
+  }
+
   Uri _buildUri(
     String path, {
     Uri? overrideBaseUrl,
@@ -103,12 +120,12 @@ class GranaPaCaApiClient {
         ? base.path.substring(0, base.path.length - 1)
         : base.path;
     final cleanSegment = path.startsWith('/') ? path : '/$path';
-    return base.replace(
-      path: '$cleanBasePath$cleanSegment',
-      queryParameters: queryParameters != null && queryParameters.isNotEmpty
-          ? queryParameters
-          : null,
-    );
+    final origin = base.replace(path: '', query: null, fragment: null);
+    final parsed = Uri.parse('$origin$cleanBasePath$cleanSegment');
+    if (queryParameters != null && queryParameters.isNotEmpty) {
+      return parsed.replace(queryParameters: queryParameters);
+    }
+    return parsed;
   }
 
   /// RF-01: verifies that [baseUrl] points to a compatible GranaPaCá instance.
@@ -346,9 +363,10 @@ class GranaPaCaApiClient {
 
   /// RF-03: revokes a specific session by id.
   Future<void> revokeSession(String sessionId) async {
+    final encodedId = _encodePathSegment(sessionId);
     final response = await _sendAuthorized(
       method: 'DELETE',
-      path: '/api/v1/auth/sessions/$sessionId',
+      path: '/api/v1/auth/sessions/$encodedId',
     );
     if (response.statusCode == 204 || response.statusCode == 200) {
       return;
@@ -456,9 +474,10 @@ class GranaPaCaApiClient {
       'isAtypical': ?isAtypical,
       if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
     };
+    final encodedTxId = _encodePathSegment(transactionId);
     final response = await _sendAuthorized(
       method: 'POST',
-      path: '/api/v1/transactions/$transactionId/adjustments',
+      path: '/api/v1/transactions/$encodedTxId/adjustments',
       body: body,
     );
     _throwIfError(
@@ -480,9 +499,11 @@ class GranaPaCaApiClient {
     required String transactionId,
     required String adjustmentId,
   }) async {
+    final encodedTxId = _encodePathSegment(transactionId);
+    final encodedAdjId = _encodePathSegment(adjustmentId);
     final response = await _sendAuthorized(
       method: 'POST',
-      path: '/api/v1/transactions/$transactionId/adjustments/$adjustmentId/undo',
+      path: '/api/v1/transactions/$encodedTxId/adjustments/$encodedAdjId/undo',
     );
     _throwIfError(
       response,
@@ -532,9 +553,10 @@ class GranaPaCaApiClient {
     required String ruleId,
     required bool isActive,
   }) async {
+    final encodedRuleId = _encodePathSegment(ruleId);
     final response = await _sendAuthorized(
       method: 'PATCH',
-      path: '/api/v1/rules/$ruleId',
+      path: '/api/v1/rules/$encodedRuleId',
       body: {'isActive': isActive},
     );
     _throwIfError(
@@ -547,9 +569,10 @@ class GranaPaCaApiClient {
   /// RF-27: removes a classification rule on the backend
   /// (`DELETE /api/v1/rules/{id}`).
   Future<void> deleteRule(String ruleId) async {
+    final encodedRuleId = _encodePathSegment(ruleId);
     final response = await _sendAuthorized(
       method: 'DELETE',
-      path: '/api/v1/rules/$ruleId',
+      path: '/api/v1/rules/$encodedRuleId',
     );
     if (response.statusCode == 204 || response.statusCode == 200) {
       return;
@@ -606,9 +629,10 @@ class GranaPaCaApiClient {
     String transactionId,
     List<String> tags,
   ) async {
+    final encodedTxId = _encodePathSegment(transactionId);
     final response = await _sendAuthorized(
       method: 'PUT',
-      path: '/api/v1/transactions/$transactionId/tags',
+      path: '/api/v1/transactions/$encodedTxId/tags',
       body: {'tags': tags},
     );
     _throwIfError(
@@ -625,9 +649,10 @@ class GranaPaCaApiClient {
     required List<TxSplit> splits,
   }) async {
     final sign = transactionAmountCents < 0 ? -1 : 1;
+    final encodedTxId = _encodePathSegment(transactionId);
     final response = await _sendAuthorized(
       method: 'PUT',
-      path: '/api/v1/transactions/$transactionId/splits',
+      path: '/api/v1/transactions/$encodedTxId/splits',
       body: {
         'parts': [
           for (final s in splits)
@@ -698,9 +723,10 @@ class GranaPaCaApiClient {
   /// Removes a monthly budget on the server
   /// (`DELETE /api/v1/planning/budgets/{id}`).
   Future<void> deleteBudget(String budgetId) async {
+    final encodedId = _encodePathSegment(budgetId);
     final response = await _sendAuthorized(
       method: 'DELETE',
-      path: '/api/v1/planning/budgets/$budgetId',
+      path: '/api/v1/planning/budgets/$encodedId',
     );
     if (response.statusCode == 204 || response.statusCode == 200) {
       return;
@@ -734,9 +760,10 @@ class GranaPaCaApiClient {
   /// Records a contribution toward an existing financial goal
   /// (`PATCH /api/v1/planning/goals/{id}` with `addCents`).
   Future<Goal> contributeGoal(String goalId, int amountCents) async {
+    final encodedId = _encodePathSegment(goalId);
     final response = await _sendAuthorized(
       method: 'PATCH',
-      path: '/api/v1/planning/goals/$goalId',
+      path: '/api/v1/planning/goals/$encodedId',
       body: {'addCents': amountCents},
     );
     _throwIfError(
@@ -749,9 +776,10 @@ class GranaPaCaApiClient {
   /// Removes a financial goal on the server
   /// (`DELETE /api/v1/planning/goals/{id}`).
   Future<void> deleteGoal(String goalId) async {
+    final encodedId = _encodePathSegment(goalId);
     final response = await _sendAuthorized(
       method: 'DELETE',
-      path: '/api/v1/planning/goals/$goalId',
+      path: '/api/v1/planning/goals/$encodedId',
     );
     if (response.statusCode == 204 || response.statusCode == 200) {
       return;
@@ -791,9 +819,10 @@ class GranaPaCaApiClient {
   /// Removes a custom spending alert rule on the server
   /// (`DELETE /api/v1/planning/alert-rules/{id}`).
   Future<void> deleteSpendingAlertRule(String ruleId) async {
+    final encodedId = _encodePathSegment(ruleId);
     final response = await _sendAuthorized(
       method: 'DELETE',
-      path: '/api/v1/planning/alert-rules/$ruleId',
+      path: '/api/v1/planning/alert-rules/$encodedId',
     );
     if (response.statusCode == 204 || response.statusCode == 200) {
       return;
@@ -1002,17 +1031,7 @@ class GranaPaCaApiClient {
     }
 
     final host = uri.host.toLowerCase();
-    final isBlockedMetadata =
-        host == '169.254.169.254' ||
-        host.startsWith('169.254.') ||
-        host == '0.0.0.0' ||
-        host.startsWith('0.') ||
-        host == 'metadata.google.internal' ||
-        host == 'metadata.goog' ||
-        host == '::' ||
-        host.startsWith('fe80:') ||
-        host.startsWith('[fe80:');
-    if (isBlockedMetadata) {
+    if (_isBlockedMetadataOrLinkLocalHost(host)) {
       throw const ApiException(
         code: 'blocked_ai_endpoint',
         message: 'Este endereço de rede não é permitido como provedor de IA.',
@@ -1040,10 +1059,148 @@ class GranaPaCaApiClient {
     return uri;
   }
 
+  static List<int>? _parseIpv4Octets(String host) {
+    final ipv4 = RegExp(
+      r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$',
+    ).firstMatch(host);
+    if (ipv4 == null) return null;
+    final a = int.parse(ipv4.group(1)!);
+    final b = int.parse(ipv4.group(2)!);
+    final c = int.parse(ipv4.group(3)!);
+    final d = int.parse(ipv4.group(4)!);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+    return [a, b, c, d];
+  }
+
+  static List<int>? _parseIpv6Bytes(String rawHost) {
+    var host = rawHost.trim().toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    final zoneIdx = host.indexOf('%');
+    if (zoneIdx != -1) {
+      host = host.substring(0, zoneIdx);
+    }
+    if (!host.contains(':')) return null;
+
+    final lastColon = host.lastIndexOf(':');
+    final tail = host.substring(lastColon + 1);
+    if (tail.contains('.')) {
+      final ipv4 = _parseIpv4Octets(tail);
+      if (ipv4 == null) return null;
+      final hi = ((ipv4[0] << 8) | ipv4[1]).toRadixString(16);
+      final lo = ((ipv4[2] << 8) | ipv4[3]).toRadixString(16);
+      host = '${host.substring(0, lastColon + 1)}$hi:$lo';
+    }
+
+    final halves = host.split('::');
+    if (halves.length > 2) return null;
+
+    List<int>? parseGroups(String part) {
+      if (part.isEmpty) return <int>[];
+      final tokens = part.split(':');
+      final groups = <int>[];
+      for (final token in tokens) {
+        if (token.isEmpty || token.length > 4) return null;
+        final val = int.tryParse(token, radix: 16);
+        if (val == null || val < 0 || val > 0xFFFF) return null;
+        groups.add(val);
+      }
+      return groups;
+    }
+
+    final left = parseGroups(halves[0]);
+    if (left == null) return null;
+    final List<int> groups;
+    if (halves.length == 1) {
+      if (left.length != 8) return null;
+      groups = left;
+    } else {
+      final right = parseGroups(halves[1]);
+      if (right == null) return null;
+      final missing = 8 - left.length - right.length;
+      if (missing < 1) return null;
+      groups = [...left, ...List<int>.filled(missing, 0), ...right];
+    }
+
+    final bytes = <int>[];
+    for (final g in groups) {
+      bytes.add((g >> 8) & 0xFF);
+      bytes.add(g & 0xFF);
+    }
+    return bytes;
+  }
+
+  static bool _isIpv4MetadataOrUnspecified(List<int> o) =>
+      (o[0] == 169 && o[1] == 254) || o[0] == 0;
+
+  static bool _isIpv4PrivateOrLoopback(List<int> o) =>
+      o[0] == 127 ||
+      o[0] == 10 ||
+      (o[0] == 172 && o[1] >= 16 && o[1] <= 31) ||
+      (o[0] == 192 && o[1] == 168) ||
+      (o[0] == 100 && o[1] >= 64 && o[1] <= 127);
+
+  static bool _isBlockedMetadataOrLinkLocalHost(String rawHost) {
+    final normalized = rawHost.startsWith('[') && rawHost.endsWith(']')
+        ? rawHost.substring(1, rawHost.length - 1).toLowerCase()
+        : rawHost.toLowerCase();
+
+    if (normalized == 'metadata.google.internal' ||
+        normalized == 'metadata.goog' ||
+        normalized == 'metadata.azure.internal' ||
+        normalized == 'metadata.aws.internal' ||
+        normalized == 'instance-data' ||
+        normalized.startsWith('metadata.')) {
+      return true;
+    }
+
+    final ipv4 = _parseIpv4Octets(normalized);
+    if (ipv4 != null) {
+      return _isIpv4MetadataOrUnspecified(ipv4);
+    }
+
+    final ipv6 = _parseIpv6Bytes(normalized);
+    if (ipv6 != null) {
+      // Unspecified :: (0:0:0:0:0:0:0:0)
+      if (ipv6.every((b) => b == 0)) return true;
+
+      // Link-local fe80::/10 (fe80: .. febf:)
+      if (ipv6[0] == 0xFE && (ipv6[1] & 0xC0) == 0x80) return true;
+
+      // AWS IMDSv2 IPv6 endpoint fd00:ec2::254
+      final isAwsImdsV6 =
+          ipv6[0] == 0xFD &&
+          ipv6[1] == 0x00 &&
+          ipv6[2] == 0x0E &&
+          ipv6[3] == 0xC2 &&
+          ipv6.sublist(4, 14).every((b) => b == 0) &&
+          ipv6[14] == 0x02 &&
+          ipv6[15] == 0x54;
+      if (isAwsImdsV6) return true;
+
+      // IPv4-mapped IPv6 ::ffff:0:0/96 targeting metadata, link-local,
+      // loopback, unspecified, or private IPv4 space.
+      final isIpv4Mapped =
+          ipv6.sublist(0, 10).every((b) => b == 0) &&
+          ipv6[10] == 0xFF &&
+          ipv6[11] == 0xFF;
+      if (isIpv4Mapped) {
+        final mapped = ipv6.sublist(12, 16);
+        if (_isIpv4MetadataOrUnspecified(mapped) ||
+            _isIpv4PrivateOrLoopback(mapped)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   static bool _isLoopbackOrPrivateHost(String host) {
     final normalized = host.startsWith('[') && host.endsWith(']')
-        ? host.substring(1, host.length - 1)
-        : host;
+        ? host.substring(1, host.length - 1).toLowerCase()
+        : host.toLowerCase();
     if (normalized == 'localhost' ||
         normalized == '::1' ||
         normalized == 'host.docker.internal' ||
@@ -1053,22 +1210,19 @@ class GranaPaCaApiClient {
         normalized.endsWith('.localhost')) {
       return true;
     }
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) {
-      return normalized.contains(':');
+    final ipv6 = _parseIpv6Bytes(normalized);
+    if (ipv6 != null) {
+      // Loopback ::1
+      if (ipv6.sublist(0, 15).every((b) => b == 0) && ipv6[15] == 1) {
+        return true;
+      }
+      // Unique local fc00::/7
+      if ((ipv6[0] & 0xFE) == 0xFC) return true;
+      return false;
     }
-    final ipv4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$')
-        .firstMatch(normalized);
+    final ipv4 = _parseIpv4Octets(normalized);
     if (ipv4 == null) return false;
-    final a = int.parse(ipv4.group(1)!);
-    final b = int.parse(ipv4.group(2)!);
-    final c = int.parse(ipv4.group(3)!);
-    final d = int.parse(ipv4.group(4)!);
-    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
-    if (a == 127 || a == 10) return true;
-    if (a == 172 && b >= 16 && b <= 31) return true;
-    if (a == 192 && b == 168) return true;
-    if (a == 100 && b >= 64 && b <= 127) return true;
-    return false;
+    return _isIpv4PrivateOrLoopback(ipv4);
   }
 
   /// Fetches the catalog of free/local/BYOK AI provider presets from the server
@@ -1151,9 +1305,10 @@ class GranaPaCaApiClient {
     required String suggestionId,
     required bool confirm,
   }) async {
+    final encodedId = _encodePathSegment(suggestionId);
     final response = await _sendAuthorized(
       method: 'POST',
-      path: '/api/v1/assistant/suggestions/$suggestionId/decide',
+      path: '/api/v1/assistant/suggestions/$encodedId/decide',
       body: {'action': confirm ? 'confirm' : 'reject'},
     );
     _throwIfError(
@@ -1187,6 +1342,21 @@ class GranaPaCaApiClient {
     );
     if (firstResponse.statusCode != 401) {
       return firstResponse;
+    }
+
+    // If another concurrent 401 request already rotated the tokens while this
+    // request was in flight, retry with the newly rotated access token instead
+    // of replaying the stale refresh token.
+    final latest = _tokens;
+    if (latest != null &&
+        latest.accessToken.isNotEmpty &&
+        latest.accessToken != current.accessToken) {
+      return _sendRaw(
+        method: method,
+        uri: uri,
+        body: body,
+        bearerToken: latest.accessToken,
+      );
     }
 
     if (current.refreshToken.isEmpty) {

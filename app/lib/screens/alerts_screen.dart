@@ -4,6 +4,7 @@ import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import 'bank_detail_screen.dart';
+import 'connections_screen.dart';
 
 /// Alerts list screen with unread indicator and contextual navigation (RF-56).
 class AlertsScreen extends StatelessWidget {
@@ -109,12 +110,17 @@ class AlertsScreen extends StatelessWidget {
                           state.markAlertRead(alert.id);
                           switch (alert.target) {
                             case AlertTarget.bankAurora:
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => BankDetailScreen(
+                                    initialBankId: alert.targetBankId,
+                                  ),
+                                ),
+                              );
                             case AlertTarget.connections:
                               Navigator.of(context).push(
                                 MaterialPageRoute<void>(
-                                  builder: (_) => const BankDetailScreen(
-                                    initialBankId: 'aurora',
-                                  ),
+                                  builder: (_) => const ConnectionsScreen(),
                                 ),
                               );
                             case AlertTarget.spending:

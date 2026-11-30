@@ -441,7 +441,7 @@ void main() {
     testWidgets(
       'AppLockScreen animates Paçoca shield and calm error on wrong PIN',
       (tester) async {
-        final lock = AppLockController();
+        final lock = AppLockController(hashIterations: 100);
         await lock.configurePin('123456');
 
         await tester.pumpWidget(

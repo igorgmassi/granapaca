@@ -267,9 +267,17 @@ class EncryptedCacheStore {
        _masterKey = masterKey == null ? null : Uint8List.fromList(masterKey);
 
   static const String snapshotKey = 'offline_snapshot.enc';
+  static const String localVaultKey = 'local_vault.enc';
+  static const String localDeviceNamespace = 'local://device';
   static const String wrappedDekKey = 'wrapped_dek.enc';
   static const String deviceKeyName = 'device_cache.key';
   static const String _dekWrapAad = 'granapaca.cache.dek.v1';
+
+  /// Returns the distinct encrypted file key for [namespace], isolating the
+  /// zero-server local vault (`local_vault.enc`) from the server offline cache
+  /// (`offline_snapshot.enc`).
+  static String snapshotKeyForNamespace(String namespace) =>
+      namespace == localDeviceNamespace ? localVaultKey : snapshotKey;
 
   final CacheStorage _storage;
   final CacheStorage _keyStorage;
@@ -284,33 +292,62 @@ class EncryptedCacheStore {
     return envelope != null && envelope.isNotEmpty;
   }
 
+  /// Whether a zero-server encrypted local vault (`local_vault.enc`) exists.
+  Future<bool> hasLocalVault() async {
+    final bytes = await _storage.readBytes(localVaultKey);
+    return bytes != null && bytes.isNotEmpty;
+  }
+
+  /// Whether a server-mode encrypted offline snapshot exists.
+  Future<bool> hasServerSnapshot() async {
+    final bytes = await _storage.readBytes(snapshotKey);
+    return bytes != null && bytes.isNotEmpty;
+  }
+
   /// Wraps the cache DEK using a fresh random salt + PBKDF2-HMAC-SHA256 KEK
   /// derived from [pin], removing any unwrapped device key from [keyStorage].
-  Future<void> protectWithPin(String pin, {int iterations = 5000}) async {
-    final dek = _masterKey ?? await _resolveOrCreateUnwrappedKey();
+  Future<void> protectWithPin(
+    String pin, {
+    int iterations = PureCrypto.defaultPbkdf2Iterations,
+  }) async {
+    final resolvedDek = _masterKey ?? await _resolveOrCreateUnwrappedKey();
+    final dekCopy = Uint8List.fromList(resolvedDek);
     final salt = PureCrypto.randomBytes(16);
-    final kek = PureCrypto.pbkdf2Sha256(
-      password: Uint8List.fromList(utf8.encode(pin)),
-      salt: salt,
-      iterations: iterations,
-    );
-    final wrapped = PureCrypto.seal(
-      plaintext: dek,
-      masterKey: kek,
-      associatedData: Uint8List.fromList(utf8.encode(_dekWrapAad)),
-    );
-    final envelope = jsonEncode({
-      'v': 1,
-      'iterations': iterations,
-      'salt': base64Encode(salt),
-      'wrappedDek': base64Encode(wrapped),
-    });
-    await _keyStorage.writeBytes(
-      wrappedDekKey,
-      Uint8List.fromList(utf8.encode(envelope)),
-    );
-    await _keyStorage.delete(deviceKeyName);
-    _masterKey = Uint8List.fromList(dek);
+    final pinBytes = Uint8List.fromList(utf8.encode(pin));
+    Uint8List? kek;
+    try {
+      kek = PureCrypto.pbkdf2Sha256(
+        password: pinBytes,
+        salt: salt,
+        iterations: iterations,
+      );
+      final wrapped = PureCrypto.seal(
+        plaintext: dekCopy,
+        masterKey: kek,
+        associatedData: Uint8List.fromList(utf8.encode(_dekWrapAad)),
+      );
+      final envelope = jsonEncode({
+        'v': 1,
+        'iterations': iterations,
+        'salt': base64Encode(salt),
+        'wrappedDek': base64Encode(wrapped),
+      });
+      await _keyStorage.writeBytes(
+        wrappedDekKey,
+        Uint8List.fromList(utf8.encode(envelope)),
+      );
+      await _keyStorage.delete(deviceKeyName);
+      final nextMasterKey = Uint8List.fromList(dekCopy);
+      final previous = _masterKey;
+      _masterKey = nextMasterKey;
+      if (previous != null && !identical(previous, nextMasterKey)) {
+        PureCrypto.zeroBytes(previous);
+      }
+    } finally {
+      PureCrypto.zeroBytes(pinBytes);
+      PureCrypto.zeroBytes(kek);
+      PureCrypto.zeroBytes(dekCopy);
+    }
   }
 
   /// Unwraps the PIN-protected DEK into memory using [pin]. Returns `true`
@@ -318,41 +355,68 @@ class EncryptedCacheStore {
   Future<bool> unlockWithPin(String pin) async {
     final raw = await _keyStorage.readBytes(wrappedDekKey);
     if (raw == null || raw.isEmpty) return true;
+    final pinBytes = Uint8List.fromList(utf8.encode(pin));
+    Uint8List? kek;
     try {
       final decoded = jsonDecode(utf8.decode(raw));
       if (decoded is! Map<String, dynamic>) return false;
       final iterations = (decoded['iterations'] as num?)?.toInt() ?? 5000;
-      final salt = base64Decode((decoded['salt'] as String?) ?? '');
-      final wrapped = base64Decode((decoded['wrappedDek'] as String?) ?? '');
-      final kek = PureCrypto.pbkdf2Sha256(
-        password: Uint8List.fromList(utf8.encode(pin)),
-        salt: Uint8List.fromList(salt),
+      if (iterations < 1) return false;
+      final salt = Uint8List.fromList(
+        base64Decode((decoded['salt'] as String?) ?? ''),
+      );
+      final wrapped = Uint8List.fromList(
+        base64Decode((decoded['wrappedDek'] as String?) ?? ''),
+      );
+      kek = PureCrypto.pbkdf2Sha256(
+        password: pinBytes,
+        salt: salt,
         iterations: iterations,
       );
       final dek = PureCrypto.open(
-        sealed: Uint8List.fromList(wrapped),
+        sealed: wrapped,
         masterKey: kek,
         associatedData: Uint8List.fromList(utf8.encode(_dekWrapAad)),
       );
-      if (dek.length != 32) return false;
+      if (dek.length != 32) {
+        PureCrypto.zeroBytes(dek);
+        return false;
+      }
+      final previous = _masterKey;
       _masterKey = dek;
+      if (previous != null && !identical(previous, dek)) {
+        PureCrypto.zeroBytes(previous);
+      }
       return true;
     } catch (_) {
       return false;
+    } finally {
+      PureCrypto.zeroBytes(pinBytes);
+      PureCrypto.zeroBytes(kek);
     }
   }
 
   /// Removes PIN wrapping and stores the DEK back in the isolated [keyStorage].
+  ///
+  /// Refuses to delete `wrapped_dek.enc` if the DEK is not currently unlocked
+  /// in memory, preventing irreversible key loss.
   Future<void> removePinProtection() async {
     final dek = _masterKey;
-    if (dek != null) {
-      await _keyStorage.writeBytes(deviceKeyName, dek);
+    if (dek == null) {
+      if (await hasPinWrappedKey()) {
+        throw const CacheIntegrityException(
+          'Não é possível remover a proteção por PIN com o cofre bloqueado.',
+        );
+      }
+      return;
     }
+    await _keyStorage.writeBytes(deviceKeyName, dek);
     await _keyStorage.delete(wrappedDekKey);
   }
 
-  /// Evicts the unlocked DEK from RAM (called when locking the app).
+  /// Zeroes and evicts the unlocked DEK from RAM (called when locking the app).
   void lockInMemory() {
+    PureCrypto.zeroBytes(_masterKey);
     _masterKey = null;
   }
 
@@ -362,6 +426,7 @@ class EncryptedCacheStore {
       _masterKey = stored;
       return stored;
     }
+    PureCrypto.zeroBytes(stored);
     final generated = PureCrypto.randomBytes(32);
     await _keyStorage.writeBytes(deviceKeyName, generated);
     _masterKey = generated;
@@ -381,18 +446,23 @@ class EncryptedCacheStore {
   }
 
   /// Encrypts and writes [snapshot] atomically to local cache storage.
-  Future<void> saveSnapshot(CachedSnapshot snapshot) async {
+  Future<void> saveSnapshot(CachedSnapshot snapshot, {String? fileKey}) async {
     final key = await _resolveMasterKey();
+    final targetKey = fileKey ?? snapshotKeyForNamespace(snapshot.serverUrl);
     final plaintext = Uint8List.fromList(
       utf8.encode(jsonEncode(snapshot.toJson())),
     );
-    final aad = Uint8List.fromList(utf8.encode(snapshot.serverUrl));
-    final sealed = PureCrypto.seal(
-      plaintext: plaintext,
-      masterKey: key,
-      associatedData: aad,
-    );
-    await _storage.writeBytes(snapshotKey, sealed);
+    try {
+      final aad = Uint8List.fromList(utf8.encode(snapshot.serverUrl));
+      final sealed = PureCrypto.seal(
+        plaintext: plaintext,
+        masterKey: key,
+        associatedData: aad,
+      );
+      await _storage.writeBytes(targetKey, sealed);
+    } finally {
+      PureCrypto.zeroBytes(plaintext);
+    }
   }
 
   /// Reads, authenticates, and decrypts the cached snapshot.
@@ -402,8 +472,10 @@ class EncryptedCacheStore {
   /// not match the authenticated server URL used during encryption.
   Future<CachedSnapshot?> loadSnapshot({
     required String expectedServerUrl,
+    String? fileKey,
   }) async {
-    final sealed = await _storage.readBytes(snapshotKey);
+    final targetKey = fileKey ?? snapshotKeyForNamespace(expectedServerUrl);
+    final sealed = await _storage.readBytes(targetKey);
     if (sealed == null) return null;
 
     final key = await _resolveMasterKey();
@@ -413,25 +485,42 @@ class EncryptedCacheStore {
       masterKey: key,
       associatedData: aad,
     );
-    final decoded = jsonDecode(utf8.decode(plaintext));
-    if (decoded is! Map<String, dynamic>) {
-      throw const CacheIntegrityException(
-        'Estrutura do cache local inválida.',
-      );
+    try {
+      final decoded = jsonDecode(utf8.decode(plaintext));
+      if (decoded is! Map<String, dynamic>) {
+        throw const CacheIntegrityException(
+          'Estrutura do cache local inválida.',
+        );
+      }
+      return CachedSnapshot.fromJson(decoded);
+    } finally {
+      PureCrypto.zeroBytes(plaintext);
     }
-    return CachedSnapshot.fromJson(decoded);
   }
 
   /// Returns raw persisted ciphertext bytes (useful for verification/audits).
-  Future<Uint8List?> readRawCiphertext() => _storage.readBytes(snapshotKey);
-
-  /// Wipes the encrypted snapshot (called on server switch or logout).
-  Future<void> wipe() async {
-    await _storage.delete(snapshotKey);
+  Future<Uint8List?> readRawCiphertext({String? fileKey}) async {
+    if (fileKey != null) {
+      return _storage.readBytes(fileKey);
+    }
+    final serverBytes = await _storage.readBytes(snapshotKey);
+    if (serverBytes != null) return serverBytes;
+    return _storage.readBytes(localVaultKey);
   }
 
-  /// Wipes both the snapshot and all local encryption keys.
+  /// Wipes the encrypted server snapshot (called on server switch or logout).
+  Future<void> wipe({String? fileKey}) async {
+    await _storage.delete(fileKey ?? snapshotKey);
+  }
+
+  /// Wipes only the encrypted zero-server local vault (`local_vault.enc`).
+  Future<void> wipeLocalVault() async {
+    await _storage.delete(localVaultKey);
+  }
+
+  /// Zeroes the in-memory DEK and wipes all encrypted snapshots and local keys.
   Future<void> wipeAll() async {
+    PureCrypto.zeroBytes(_masterKey);
     _masterKey = null;
     await _storage.deleteAll();
     await _keyStorage.deleteAll();

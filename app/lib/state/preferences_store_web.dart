@@ -25,13 +25,20 @@ class WebPreferencesStore implements PreferencesStore {
   AppLockConfig? _appLockConfig;
   bool _hasActiveServerProfile = false;
   String? _appMode;
+  bool _loadFailed = false;
+
+  @override
+  bool get hasLoadError => _loadFailed;
 
   void _load() {
     try {
       final raw = _getItem(_storageKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return;
+      if (decoded is! Map<String, dynamic>) {
+        _loadFailed = true;
+        return;
+      }
       final hide = decoded['hideValues'];
       if (hide is bool) _hideValues = hide;
       final theme = decoded['themeMode'];
@@ -60,7 +67,7 @@ class WebPreferencesStore implements PreferencesStore {
         _appMode = mode.trim();
       }
     } catch (_) {
-      // Ignore storage read failures in private mode or non-browser runtimes.
+      _loadFailed = true;
     }
   }
 

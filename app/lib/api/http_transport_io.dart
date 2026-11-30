@@ -1,16 +1,46 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'http_transport_base.dart';
 
 /// Native (Android, iOS, Linux, macOS, Windows) HTTP transport built on
 /// `dart:io`'s [HttpClient] with zero third-party packages.
 class IoHttpTransport extends HttpTransport {
-  IoHttpTransport({HttpClient Function()? clientFactory})
-    : _clientFactory = clientFactory ?? HttpClient.new;
+  IoHttpTransport({
+    HttpClient Function()? clientFactory,
+    this.maxResponseBytes = defaultMaxResponseBytes,
+  }) : _clientFactory = clientFactory ?? HttpClient.new;
+
+  static const int defaultMaxResponseBytes = 16 * 1024 * 1024;
 
   final HttpClient Function() _clientFactory;
+  final int maxResponseBytes;
+
+  Future<String> _readBoundedBody(HttpClientResponse response) async {
+    if (response.contentLength > maxResponseBytes) {
+      throw HttpTransportException(
+        kind: HttpTransportErrorKind.network,
+        message:
+            'Response body exceeded maximum allowed size ($maxResponseBytes bytes)',
+      );
+    }
+    final builder = BytesBuilder(copy: false);
+    var totalBytes = 0;
+    await for (final chunk in response) {
+      totalBytes += chunk.length;
+      if (totalBytes > maxResponseBytes) {
+        throw HttpTransportException(
+          kind: HttpTransportErrorKind.network,
+          message:
+              'Response body exceeded maximum allowed size ($maxResponseBytes bytes)',
+        );
+      }
+      builder.add(chunk);
+    }
+    return utf8.decode(builder.takeBytes());
+  }
 
   @override
   Future<HttpTransportResponse> send(HttpTransportRequest request) async {
@@ -20,6 +50,9 @@ class IoHttpTransport extends HttpTransport {
       final ioRequest = await client
           .openUrl(request.method, request.uri)
           .timeout(request.timeout);
+
+      ioRequest.followRedirects = false;
+      ioRequest.maxRedirects = 0;
 
       request.headers.forEach((key, value) {
         ioRequest.headers.set(key, value);
@@ -32,10 +65,7 @@ class IoHttpTransport extends HttpTransport {
       }
 
       final ioResponse = await ioRequest.close().timeout(request.timeout);
-      final body = await ioResponse
-          .transform(utf8.decoder)
-          .join()
-          .timeout(request.timeout);
+      final body = await _readBoundedBody(ioResponse).timeout(request.timeout);
 
       final responseHeaders = <String, String>{};
       ioResponse.headers.forEach((name, values) {

@@ -213,9 +213,17 @@ void main() {
         expect(rawLatin1.contains('Padaria Pao Quente'), isFalse);
         expect(rawLatin1.contains('Reserva pessoal'), isFalse);
 
-        // Cryptographic AAD isolation: server URL cannot decrypt local://device data!
+        // File-level & cryptographic AAD isolation: server namespace cannot read
+        // or decrypt local://device data stored in local_vault.enc!
+        expect(
+          await cache.loadSnapshot(expectedServerUrl: 'https://outro.local'),
+          isNull,
+        );
         await expectLater(
-          cache.loadSnapshot(expectedServerUrl: 'https://outro.local'),
+          cache.loadSnapshot(
+            expectedServerUrl: 'https://outro.local',
+            fileKey: EncryptedCacheStore.localVaultKey,
+          ),
           throwsA(isA<CacheIntegrityException>()),
         );
 
