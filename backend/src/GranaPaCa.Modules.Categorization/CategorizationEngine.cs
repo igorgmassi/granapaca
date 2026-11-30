@@ -136,6 +136,7 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
             FROM categorization.rule
             WHERE household_id = @HouseholdId
               AND is_active = true
+              AND deleted_at IS NULL
               AND layer IN ('user', 'profile')
             ORDER BY
                 CASE layer WHEN 'user' THEN 1 WHEN 'profile' THEN 2 ELSE 3 END,
@@ -188,42 +189,42 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
         Guid? decidingRuleId = null;
         string? decidingRuleName = null;
         string? explanation = null;
+        var decidingHasPrimaryField = false;
 
-        // Layer 1: user rules
-        foreach (var rule in userRules)
+        void EvaluatePass(IReadOnlyList<StoredRule> layerRules, string layerName, bool categorySelectorsOnly, string? candidateCategory)
         {
-            if (!MatchesRule(rule, normalizedDescription, normalizedCnpj, category ?? systemMatch?.Category))
+            foreach (var rule in layerRules)
             {
-                continue;
-            }
+                if (!MatchesRule(rule, normalizedDescription, normalizedCnpj, candidateCategory, categorySelectorsOnly))
+                {
+                    continue;
+                }
 
-            var contributed = ApplyRuleFields(rule, ref category, ref essentiality, ref brand);
-            if (contributed && decidingLayer is null)
-            {
-                decidingLayer = "user";
-                decidingRuleId = rule.Id;
-                decidingRuleName = rule.Name;
-                explanation = rule.Explanation;
+                var (contributedAny, contributedPrimary) = ApplyRuleFields(rule, ref category, ref essentiality, ref brand);
+                if (!contributedAny)
+                {
+                    continue;
+                }
+
+                if (decidingLayer is null || (contributedPrimary && !decidingHasPrimaryField))
+                {
+                    decidingLayer = layerName;
+                    decidingRuleId = rule.Id;
+                    decidingRuleName = rule.Name;
+                    explanation = rule.Explanation;
+                    decidingHasPrimaryField = contributedPrimary;
+                }
             }
         }
 
-        // Layer 2: profile rules
-        foreach (var rule in profileRules)
-        {
-            if (!MatchesRule(rule, normalizedDescription, normalizedCnpj, category ?? systemMatch?.Category))
-            {
-                continue;
-            }
+        // Pass 1: Non-category rules (CNPJ, exact merchant, text keywords) resolve category first deterministically.
+        EvaluatePass(userRules, "user", categorySelectorsOnly: false, candidateCategory: null);
+        EvaluatePass(profileRules, "profile", categorySelectorsOnly: false, candidateCategory: null);
 
-            var contributed = ApplyRuleFields(rule, ref category, ref essentiality, ref brand);
-            if (contributed && decidingLayer is null)
-            {
-                decidingLayer = "profile";
-                decidingRuleId = rule.Id;
-                decidingRuleName = rule.Name;
-                explanation = rule.Explanation;
-            }
-        }
+        // Pass 2: Category-selector rules (category:...) evaluate against the resolved category (or system match).
+        var resolvedCandidateCategory = category ?? systemMatch?.Category;
+        EvaluatePass(userRules, "user", categorySelectorsOnly: true, candidateCategory: resolvedCandidateCategory);
+        EvaluatePass(profileRules, "profile", categorySelectorsOnly: true, candidateCategory: resolvedCandidateCategory);
 
         // Layer 3: deterministic system dictionary
         if (systemMatch is not null)
@@ -241,12 +242,13 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
                 contributed = true;
             }
 
-            if (contributed && decidingLayer is null)
+            if (contributed && (decidingLayer is null || !decidingHasPrimaryField))
             {
                 decidingLayer = "system";
                 decidingRuleId = null;
                 decidingRuleName = systemMatch.RuleName;
                 explanation = systemMatch.Explanation;
+                decidingHasPrimaryField = true;
             }
         }
 
@@ -272,56 +274,63 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
             Explanation: explanation!);
     }
 
-    private static bool ApplyRuleFields(
+    private static (bool ContributedAny, bool ContributedPrimary) ApplyRuleFields(
         StoredRule rule,
         ref string? category,
         ref string? essentiality,
         ref string? brand)
     {
-        var contributed = false;
+        var contributedAny = false;
+        var contributedPrimary = false;
 
         if (category is null && !string.IsNullOrWhiteSpace(rule.Category))
         {
             category = rule.Category;
-            contributed = true;
+            contributedAny = true;
+            contributedPrimary = true;
         }
 
         if (essentiality is null && !string.IsNullOrWhiteSpace(rule.Essentiality))
         {
             essentiality = rule.Essentiality;
-            contributed = true;
+            contributedAny = true;
+            contributedPrimary = true;
         }
 
         if (brand is null && !string.IsNullOrWhiteSpace(rule.Brand))
         {
             brand = rule.Brand;
-            contributed = true;
+            contributedAny = true;
         }
 
-        return contributed;
+        return (contributedAny, contributedPrimary);
     }
 
     private static bool MatchesRule(
         StoredRule rule,
         string normalizedDescription,
         string? normalizedCnpj,
-        string? candidateCategory)
+        string? candidateCategory,
+        bool categorySelectorsOnly)
     {
-        if (!string.IsNullOrWhiteSpace(rule.MatchCnpj) &&
-            normalizedCnpj is not null &&
-            string.Equals(rule.MatchCnpj, normalizedCnpj, StringComparison.Ordinal))
+        if (!categorySelectorsOnly)
         {
-            return true;
-        }
+            if (!string.IsNullOrWhiteSpace(rule.MatchCnpj) &&
+                normalizedCnpj is not null &&
+                string.Equals(rule.MatchCnpj, normalizedCnpj, StringComparison.Ordinal))
+            {
+                return true;
+            }
 
-        if (!string.IsNullOrWhiteSpace(rule.MatchMerchantNormalized) &&
-            string.Equals(rule.MatchMerchantNormalized, normalizedDescription, StringComparison.Ordinal))
-        {
-            return true;
+            if (!string.IsNullOrWhiteSpace(rule.MatchMerchantNormalized) &&
+                string.Equals(rule.MatchMerchantNormalized, normalizedDescription, StringComparison.Ordinal))
+            {
+                return true;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(rule.MatchPattern) &&
-            PatternMatches(normalizedDescription, rule.MatchPattern, candidateCategory))
+            PatternMatches(normalizedDescription, rule.MatchPattern, candidateCategory, categorySelectorsOnly))
         {
             return true;
         }
@@ -350,15 +359,22 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
     internal static bool PatternMatches(
         string normalizedDescription,
         string matchPattern,
-        string? candidateCategory)
+        string? candidateCategory,
+        bool? categorySelectorsOnly = null)
     {
         var paddedDescription = $" {normalizedDescription} ";
         var segments = matchPattern.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         foreach (var rawSegment in segments)
         {
-            if (rawSegment.StartsWith("category:", StringComparison.OrdinalIgnoreCase))
+            var isCategorySelector = rawSegment.StartsWith("category:", StringComparison.OrdinalIgnoreCase);
+            if (isCategorySelector)
             {
+                if (categorySelectorsOnly == false)
+                {
+                    continue;
+                }
+
                 var targetCategory = rawSegment["category:".Length..].Trim();
                 if (!string.IsNullOrEmpty(candidateCategory) &&
                     string.Equals(candidateCategory, targetCategory, StringComparison.OrdinalIgnoreCase))
@@ -369,20 +385,19 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
                 continue;
             }
 
+            if (categorySelectorsOnly == true)
+            {
+                continue;
+            }
+
             var normalizedSegment = MerchantNormalizer.NormalizeDescription(rawSegment);
             if (string.IsNullOrEmpty(normalizedSegment))
             {
                 continue;
             }
 
-            if (normalizedSegment.Length <= 2)
-            {
-                if (paddedDescription.Contains($" {normalizedSegment} ", StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-            else if (normalizedDescription.Contains(normalizedSegment, StringComparison.Ordinal))
+            // Always enforce word/token boundaries so e.g. "posto" never matches "imposto" and "gas" never matches "gasolina".
+            if (paddedDescription.Contains($" {normalizedSegment} ", StringComparison.Ordinal))
             {
                 return true;
             }

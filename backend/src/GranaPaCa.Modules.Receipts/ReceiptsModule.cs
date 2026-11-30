@@ -27,6 +27,7 @@ public static class ReceiptsModule
 
         services.AddScoped<ReceiptsService>();
         services.AddScoped<IReceiptsPurgeService>(sp => sp.GetRequiredService<ReceiptsService>());
+        services.AddScoped<IReceiptsBackupReader>(sp => sp.GetRequiredService<ReceiptsService>());
         return services;
     }
 

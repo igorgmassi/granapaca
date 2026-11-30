@@ -105,7 +105,8 @@ internal static class PlanningFormatting
             "yyyy-MM-dd",
             CultureInfo.InvariantCulture,
             DateTimeStyles.None,
-            out monthStart))
+            out monthStart) &&
+            monthStart.Year is >= 1900 and <= 2100)
         {
             monthLabel = monthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture);
             return true;
@@ -260,6 +261,13 @@ internal sealed record CreateSpendingAlertRuleRequest(
     string? Category,
     string? MerchantKeyword,
     long? LimitCents);
+
+internal sealed record UpdateSpendingAlertRuleRequest(
+    bool? IsActive = null,
+    string? Expression = null,
+    string? Category = null,
+    string? MerchantKeyword = null,
+    long? LimitCents = null);
 
 internal sealed record EvaluateAlertsRequest(string? Month);
 

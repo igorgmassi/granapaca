@@ -1007,11 +1007,30 @@ internal sealed class IdentityService(
         }
 
         var clientId = configuration["PLUGGY_CLIENT_ID"] ?? configuration["Pluggy:ClientId"];
-        var clientSecret = configuration["PLUGGY_CLIENT_SECRET"] ?? configuration["Pluggy:ClientSecret"];
+        var clientSecret = ResolvePluggyClientSecret();
 
         return !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(clientSecret)
             ? "pluggy"
             : "synthetic";
+    }
+
+    private string? ResolvePluggyClientSecret()
+    {
+        var secretFile = configuration["PLUGGY_CLIENT_SECRET_FILE"] ?? configuration["Pluggy:ClientSecretFile"];
+        if (!string.IsNullOrWhiteSpace(secretFile))
+        {
+            var path = secretFile.Trim();
+            if (File.Exists(path))
+            {
+                var fromFile = File.ReadAllText(path).Trim();
+                if (!string.IsNullOrWhiteSpace(fromFile))
+                {
+                    return fromFile;
+                }
+            }
+        }
+
+        return configuration["PLUGGY_CLIENT_SECRET"] ?? configuration["Pluggy:ClientSecret"];
     }
 
     private static IResult UnauthorizedCredentialsResult() =>

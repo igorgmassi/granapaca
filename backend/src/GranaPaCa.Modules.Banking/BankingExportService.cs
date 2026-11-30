@@ -4,6 +4,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Dapper;
+using GranaPaCa.Modules.Banking.Contracts;
+using GranaPaCa.Modules.Categorization.Contracts;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 
@@ -12,7 +14,9 @@ namespace GranaPaCa.Modules.Banking;
 internal sealed class BankingExportService(
     NpgsqlDataSource dataSource,
     BankingAnalyticsService analytics,
-    IConfiguration configuration)
+    ICategorizationDeltaReader categorizationDeltaReader,
+    IConfiguration configuration,
+    IBackupSupplementalReader? supplementalReader = null)
 {
     private const string CsvHeader =
         "Data;Descrição;Descrição Original;Conta;Banco;Tipo;Forma de Pagamento;Categoria;Essencialidade;Atípica;Tags;Valor (R$)";
@@ -350,6 +354,17 @@ internal sealed class BankingExportService(
             cancellationToken,
             dbTx);
 
+        var rules = await categorizationDeltaReader.GetRuleChangesAsync(
+            householdId,
+            cursor: null,
+            connection,
+            dbTx,
+            cancellationToken);
+
+        var supplemental = supplementalReader is not null
+            ? await supplementalReader.GetSupplementalDataAsync(householdId, connection, dbTx, cancellationToken)
+            : new BackupSupplementalData([], [], [], new BackupReceiptsConsentItem(false, false, false, null));
+
         await dbTx.CommitAsync(cancellationToken);
 
         var splitsByTx = splits
@@ -415,7 +430,12 @@ internal sealed class BankingExportService(
             tags,
             transactions,
             adjustments,
-            splits);
+            splits,
+            rules,
+            supplemental.Budgets,
+            supplemental.Goals,
+            supplemental.AlertRules,
+            supplemental.ReceiptsConsent);
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(backup, BackupJsonOptions);
         var fileName = $"granapaca-backup-{exportedAt:yyyyMMdd}.json";
@@ -438,7 +458,8 @@ internal sealed class BankingExportService(
             "yyyy-MM-dd",
             CultureInfo.InvariantCulture,
             DateTimeStyles.None,
-            out monthStart))
+            out monthStart) ||
+            monthStart.Year is < 1900 or > 2100)
         {
             return (false, "Mês inválido; use o formato YYYY-MM.", null);
         }
@@ -454,14 +475,18 @@ internal sealed class BankingExportService(
         var generatedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, _instanceTimeZone)
             .ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture);
 
-        var totalEssentialityBase = metrics.SpentCents > 0 ? metrics.SpentCents : 0L;
-        var essentialPct = ComputePercent(metrics.EssentialSpentCents, totalEssentialityBase);
-        var importantPct = ComputePercent(metrics.ImportantSpentCents, totalEssentialityBase);
-        var flexiblePct = ComputePercent(metrics.FlexibleSpentCents, totalEssentialityBase);
-        var unclassifiedEssentialityCents = Math.Max(
-            0L,
-            metrics.SpentCents - metrics.EssentialSpentCents - metrics.ImportantSpentCents - metrics.FlexibleSpentCents);
-        var unclassifiedPct = ComputePercent(unclassifiedEssentialityCents, totalEssentialityBase);
+        // Align 50/30/20 calculation with PlanningService.ComputeRule503020 (BANK-M04).
+        var needsCents = Math.Max(0L, metrics.EssentialSpentCents);
+        var wantsCents = Math.Max(0L, metrics.ImportantSpentCents + metrics.FlexibleSpentCents);
+        var savingsCents = Math.Max(0L, metrics.LeftoverCents);
+        var unclassifiedEssentialityCents = Math.Max(0L, metrics.SpentCents - (needsCents + wantsCents));
+        var rule503020Base = metrics.ReceivedCents > 0
+            ? metrics.ReceivedCents
+            : needsCents + wantsCents + savingsCents;
+        var needsPct = ComputePercent(needsCents, rule503020Base);
+        var wantsPct = ComputePercent(wantsCents, rule503020Base);
+        var savingsPct = ComputePercent(savingsCents, rule503020Base);
+        var unclassifiedPct = ComputePercent(unclassifiedEssentialityCents, rule503020Base);
 
         var sb = new StringBuilder(8192);
         sb.Append("""
@@ -621,9 +646,9 @@ internal sealed class BankingExportService(
 
         sb.Append("    <h2>Regra 50/30/20 — Essencialidade</h2>\n");
         sb.Append("    <div class=\"panel\">\n");
-        AppendRuleBar(sb, "Essenciais (meta 50%)", metrics.EssentialSpentCents, essentialPct);
-        AppendRuleBar(sb, "Importantes (meta 30%)", metrics.ImportantSpentCents, importantPct);
-        AppendRuleBar(sb, "Flexíveis (meta 20%)", metrics.FlexibleSpentCents, flexiblePct);
+        AppendRuleBar(sb, "Essenciais (meta 50%)", needsCents, needsPct);
+        AppendRuleBar(sb, "Importantes e flexíveis (meta 30%)", wantsCents, wantsPct);
+        AppendRuleBar(sb, "Poupança e sobra (meta 20%)", savingsCents, savingsPct);
         if (unclassifiedEssentialityCents > 0)
         {
             AppendRuleBar(sb, "Sem essencialidade definida", unclassifiedEssentialityCents, unclassifiedPct);
@@ -738,7 +763,7 @@ internal sealed class BankingExportService(
     private static string Html(string? text) =>
         string.IsNullOrEmpty(text) ? string.Empty : WebUtility.HtmlEncode(text);
 
-    private static string EscapeCsvTextField(string? value)
+    internal static string EscapeCsvTextField(string? value)
     {
         if (string.IsNullOrEmpty(value))
         {
@@ -749,16 +774,22 @@ internal sealed class BankingExportService(
         return EscapeCsvField(sanitized);
     }
 
-    private static bool NeedsFormulaNeutralization(string value)
+    internal static bool NeedsFormulaNeutralization(string value)
     {
         var first = value[0];
-        if (first is '=' or '+' or '-' or '@' or '\t' or '\r')
+        if (first is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n')
         {
             return true;
         }
 
-        var trimmedStart = value.AsSpan().TrimStart(' ');
-        return !trimmedStart.IsEmpty && trimmedStart[0] is '=' or '+' or '-' or '@';
+        var span = value.AsSpan();
+        var index = 0;
+        while (index < span.Length && (char.IsWhiteSpace(span[index]) || char.IsControl(span[index])))
+        {
+            index++;
+        }
+
+        return index < span.Length && span[index] is '=' or '+' or '-' or '@';
     }
 
     private static string EscapeCsvField(string? value)
@@ -922,4 +953,9 @@ internal sealed record ExportBackupResponse(
     IReadOnlyList<ExportBackupTagDto> Tags,
     IReadOnlyList<ExportBackupTransactionDto> Transactions,
     IReadOnlyList<ExportBackupAdjustmentDto> Adjustments,
-    IReadOnlyList<ExportBackupSplitDto> Splits);
+    IReadOnlyList<ExportBackupSplitDto> Splits,
+    IReadOnlyList<SyncRuleDto> Rules,
+    IReadOnlyList<BackupBudgetItem> Budgets,
+    IReadOnlyList<BackupGoalItem> Goals,
+    IReadOnlyList<BackupAlertRuleItem> AlertRules,
+    BackupReceiptsConsentItem ReceiptsConsent);

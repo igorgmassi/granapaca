@@ -17,4 +17,6 @@ public interface IAlertPublisher
     Task RaiseAsync(AlertRequest alert, CancellationToken cancellationToken = default);
 
     Task ResolveAsync(Guid householdId, string dedupKey, CancellationToken cancellationToken = default);
+
+    Task ResolveByPrefixAsync(Guid householdId, string dedupKeyPrefix, CancellationToken cancellationToken = default);
 }

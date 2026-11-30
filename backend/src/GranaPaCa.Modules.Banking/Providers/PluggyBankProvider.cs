@@ -56,8 +56,28 @@ internal sealed class PluggyBankProvider(
     ILogger<PluggyBankProvider> logger) : IBankProvider
 {
     private readonly string? _clientId = configuration["Pluggy:ClientId"] ?? configuration["PLUGGY_CLIENT_ID"];
-    private readonly string? _clientSecret = configuration["Pluggy:ClientSecret"] ?? configuration["PLUGGY_CLIENT_SECRET"];
+    private readonly string? _clientSecret = ResolveClientSecret(configuration);
     private readonly TimeZoneInfo _instanceTimeZone = DateParser.ResolveInstanceTimeZone(configuration);
+
+    internal static string? ResolveClientSecret(IConfiguration configuration)
+    {
+        var secretFile = configuration["Pluggy:ClientSecretFile"] ?? configuration["PLUGGY_CLIENT_SECRET_FILE"];
+        if (!string.IsNullOrWhiteSpace(secretFile))
+        {
+            var path = secretFile.Trim();
+            if (File.Exists(path))
+            {
+                var fromFile = File.ReadAllText(path).Trim();
+                if (!string.IsNullOrWhiteSpace(fromFile))
+                {
+                    return fromFile;
+                }
+            }
+        }
+
+        var direct = configuration["Pluggy:ClientSecret"] ?? configuration["PLUGGY_CLIENT_SECRET"];
+        return string.IsNullOrWhiteSpace(direct) ? null : direct.Trim();
+    }
 
     public string ProviderName => "pluggy";
 
@@ -127,9 +147,9 @@ internal sealed class PluggyBankProvider(
                         balanceCents = -balanceCents;
                     }
                 }
-                catch (InvalidOperationException)
+                catch (Exception ex) when (ex is InvalidOperationException or OverflowException)
                 {
-                    logger.LogWarning("Rejected account balance with fractional cents (ADR-013).");
+                    logger.LogWarning("Rejected account balance with invalid/overflow cents (ADR-013).");
                     balanceCents = 0;
                 }
 
@@ -137,7 +157,10 @@ internal sealed class PluggyBankProvider(
                     ? await FetchBillsAsync(externalAccountId, apiKey, cancellationToken)
                     : [];
 
-                var transactions = await FetchTransactionsAsync(externalAccountId, apiKey, cancellationToken);
+                var (transactions, isTransactionsTruncated) = await FetchTransactionsAsync(
+                    externalAccountId,
+                    apiKey,
+                    cancellationToken);
 
                 accounts.Add(new ProviderAccountData(
                     externalAccountId,
@@ -148,7 +171,8 @@ internal sealed class PluggyBankProvider(
                     0,
                     balanceCents,
                     bills,
-                    transactions));
+                    transactions,
+                    isTransactionsTruncated));
             }
         }
 
@@ -205,9 +229,9 @@ internal sealed class PluggyBankProvider(
                 {
                     totalCents = Math.Abs(MoneyConverter.ConvertDecimalToCents(totalDecimal));
                 }
-                catch (InvalidOperationException)
+                catch (Exception ex) when (ex is InvalidOperationException or OverflowException)
                 {
-                    logger.LogWarning("Rejected card bill with fractional cents (ADR-013).");
+                    logger.LogWarning("Rejected card bill with invalid/overflow cents (ADR-013).");
                     continue;
                 }
 
@@ -230,16 +254,17 @@ internal sealed class PluggyBankProvider(
         return bills;
     }
 
-    private async Task<IReadOnlyList<ProviderTransactionData>> FetchTransactionsAsync(
+    private async Task<(IReadOnlyList<ProviderTransactionData> Transactions, bool IsTruncated)> FetchTransactionsAsync(
         string externalAccountId,
         string apiKey,
         CancellationToken cancellationToken)
     {
+        const int maxPages = 50;
         var transactions = new List<ProviderTransactionData>();
         var page = 1;
         var totalPages = 1;
 
-        while (page <= totalPages && page <= 50)
+        while (page <= totalPages && page <= maxPages)
         {
             using var doc = await GetJsonAsync(
                 $"/transactions?accountId={Uri.EscapeDataString(externalAccountId)}&pageSize=500&page={page}",
@@ -279,9 +304,9 @@ internal sealed class PluggyBankProvider(
                     {
                         amountCents = MoneyConverter.ConvertDecimalToCents(rawAmount.Value);
                     }
-                    catch (InvalidOperationException)
+                    catch (Exception ex) when (ex is InvalidOperationException or OverflowException)
                     {
-                        logger.LogWarning("Rejected Pluggy transaction with fractional cents (ADR-013).");
+                        logger.LogWarning("Rejected Pluggy transaction with invalid/overflow cents (ADR-013).");
                         continue;
                     }
 
@@ -332,7 +357,16 @@ internal sealed class PluggyBankProvider(
             page++;
         }
 
-        return transactions;
+        var isTruncated = totalPages > maxPages;
+        if (isTruncated)
+        {
+            logger.LogWarning(
+                "Pluggy transaction feed truncated at {MaxPages} pages (totalPages={TotalPages}); skipping missing-item removals for this account.",
+                maxPages,
+                totalPages);
+        }
+
+        return (transactions, isTruncated);
     }
 
     private Task<string> GetApiKeyAsync(CancellationToken cancellationToken) =>
@@ -414,7 +448,8 @@ internal sealed class PluggyBankProvider(
         }
 
         var trimmed = color.Trim();
-        return trimmed.StartsWith('#') ? trimmed : $"#{trimmed}";
+        var candidate = trimmed.StartsWith('#') ? trimmed : $"#{trimmed}";
+        return BankingTaxonomy.IsValidHexColor(candidate) ? candidate.ToUpperInvariant() : "#A0521A";
     }
 
     private static string? GetString(JsonElement root, params string[] path)

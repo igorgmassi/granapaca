@@ -29,7 +29,8 @@ internal sealed record ProviderAccountData(
     long OpeningBalanceCents,
     long CurrentBalanceCents,
     IReadOnlyList<ProviderCardBillData> Bills,
-    IReadOnlyList<ProviderTransactionData> Transactions);
+    IReadOnlyList<ProviderTransactionData> Transactions,
+    bool IsTransactionsTruncated = false);
 
 internal sealed record ProviderCardBillData(
     string ExternalBillId,

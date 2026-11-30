@@ -35,6 +35,7 @@ internal sealed class CategorizationDeltaReader : ICategorizationDeltaReader
                   GREATEST(created_at, updated_at) AS UpdatedAt
               FROM categorization.rule
               WHERE household_id = @HouseholdId
+                AND deleted_at IS NULL
                 AND GREATEST(created_at, updated_at) > @Cursor
               ORDER BY UpdatedAt ASC, id ASC
               """
@@ -56,6 +57,7 @@ internal sealed class CategorizationDeltaReader : ICategorizationDeltaReader
                   GREATEST(created_at, updated_at) AS UpdatedAt
               FROM categorization.rule
               WHERE household_id = @HouseholdId
+                AND deleted_at IS NULL
               ORDER BY UpdatedAt ASC, id ASC
               """;
 
@@ -69,6 +71,30 @@ internal sealed class CategorizationDeltaReader : ICategorizationDeltaReader
         return (await connection.QueryAsync<SyncRuleDto>(new CommandDefinition(
             sql,
             parameters,
+            transaction: transaction,
+            cancellationToken: cancellationToken))).ToList();
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetRemovedRuleIdsAsync(
+        Guid householdId,
+        DateTimeOffset cursor,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+
+        return (await connection.QueryAsync<Guid>(new CommandDefinition(
+            """
+            SELECT id
+            FROM categorization.rule
+            WHERE household_id = @HouseholdId
+              AND deleted_at IS NOT NULL
+              AND deleted_at > @Cursor
+            ORDER BY deleted_at ASC, id ASC
+            """,
+            new { HouseholdId = householdId, Cursor = cursor },
             transaction: transaction,
             cancellationToken: cancellationToken))).ToList();
     }

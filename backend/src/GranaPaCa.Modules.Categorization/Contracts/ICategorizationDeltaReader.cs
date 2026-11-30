@@ -13,6 +13,13 @@ public interface ICategorizationDeltaReader
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Guid>> GetRemovedRuleIdsAsync(
+        Guid householdId,
+        DateTimeOffset cursor,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record SyncRuleDto(

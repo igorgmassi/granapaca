@@ -13,7 +13,7 @@ internal sealed class PlanningService(
     NpgsqlDataSource dataSource,
     IBankingAnalyticsReader bankingReader,
     IAlertPublisher alertPublisher,
-    IConfiguration configuration) : IPlanningReader, IPlanningPurgeService
+    IConfiguration configuration) : IPlanningReader, IPlanningAlertEvaluator, IPlanningBackupReader, IPlanningPurgeService
 {
     private static readonly string[] SubscriptionUnusedKeywords =
     [
@@ -72,6 +72,80 @@ internal sealed class PlanningService(
             activeBudgetsCount,
             activeGoalsCount,
             subscriptions.Count);
+    }
+
+    public async Task EvaluateCurrentMonthAlertsAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default)
+    {
+        await EvaluateAlertsAsync(householdId, month: null, cancellationToken);
+    }
+
+    public async Task<PlanningBackupData> GetBackupDataAsync(
+        Guid householdId,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+
+        var budgets = (await connection.QueryAsync<PlanningBackupBudgetDto>(new CommandDefinition(
+            """
+            SELECT
+                id AS Id,
+                category AS Category,
+                month_limit_cents AS MonthLimitCents,
+                alert_threshold_percent AS AlertThresholdPercent,
+                is_active AS IsActive,
+                created_at AS CreatedAt,
+                updated_at AS UpdatedAt
+            FROM planning.budget
+            WHERE household_id = @HouseholdId
+            ORDER BY category ASC
+            """,
+            new { HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken))).ToList();
+
+        var goals = (await connection.QueryAsync<PlanningBackupGoalDto>(new CommandDefinition(
+            """
+            SELECT
+                id AS Id,
+                name AS Name,
+                target_cents AS TargetCents,
+                current_cents AS CurrentCents,
+                target_date AS TargetDate,
+                is_completed AS IsCompleted,
+                created_at AS CreatedAt,
+                updated_at AS UpdatedAt
+            FROM planning.goal
+            WHERE household_id = @HouseholdId
+            ORDER BY is_completed ASC, target_date ASC NULLS LAST, created_at DESC
+            """,
+            new { HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken))).ToList();
+
+        var alertRules = (await connection.QueryAsync<PlanningBackupAlertRuleDto>(new CommandDefinition(
+            """
+            SELECT
+                id AS Id,
+                expression AS Expression,
+                category AS Category,
+                merchant_keyword AS MerchantKeyword,
+                limit_cents AS LimitCents,
+                is_active AS IsActive,
+                created_at AS CreatedAt
+            FROM planning.spending_alert_rule
+            WHERE household_id = @HouseholdId
+            ORDER BY created_at DESC, id DESC
+            """,
+            new { HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken))).ToList();
+
+        return new PlanningBackupData(budgets, goals, alertRules);
     }
 
     public async Task PurgeHouseholdAsync(
@@ -143,8 +217,8 @@ internal sealed class PlanningService(
         var goals = goalRows.Select(row => MapGoal(row, today)).ToList();
         var alertRules = ruleRows.Select(row => MapAlertRule(row, metrics, currentMonthTxs)).ToList();
 
-        var subMonthlyTotal = subscriptions.Sum(s => s.EstimatedMonthlyCents);
-        var subAnnualTotal = subscriptions.Sum(s => s.EstimatedAnnualCents);
+        var subMonthlyTotal = SafeSum(subscriptions.Select(s => s.EstimatedMonthlyCents));
+        var subAnnualTotal = SafeSum(subscriptions.Select(s => s.EstimatedAnnualCents));
 
         var response = new PlanningOverviewResponse(
             monthLabel,
@@ -251,6 +325,11 @@ internal sealed class PlanningService(
             },
             cancellationToken: cancellationToken));
 
+        if (!isActive)
+        {
+            await alertPublisher.ResolveByPrefixAsync(householdId, $"planning:budget:{category}:", cancellationToken);
+        }
+
         var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
         var currentMonth = new DateOnly(today.Year, today.Month, 1);
         var metrics = await bankingReader.GetMonthMetricsAsync(householdId, currentMonth, cancellationToken);
@@ -263,12 +342,22 @@ internal sealed class PlanningService(
         CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        var affected = await connection.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM planning.budget WHERE id = @Id AND household_id = @HouseholdId",
+        var deletedCategory = await connection.QuerySingleOrDefaultAsync<string?>(new CommandDefinition(
+            """
+            DELETE FROM planning.budget
+            WHERE id = @Id AND household_id = @HouseholdId
+            RETURNING category
+            """,
             new { Id = budgetId, HouseholdId = householdId },
             cancellationToken: cancellationToken));
 
-        return affected > 0;
+        if (deletedCategory is null)
+        {
+            return false;
+        }
+
+        await alertPublisher.ResolveByPrefixAsync(householdId, $"planning:budget:{deletedCategory}:", cancellationToken);
+        return true;
     }
 
     public async Task<GoalsListResponse> GetGoalsAsync(
@@ -369,6 +458,8 @@ internal sealed class PlanningService(
         }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
+
         var existing = await connection.QuerySingleOrDefaultAsync<GoalRow>(new CommandDefinition(
             """
             SELECT
@@ -382,12 +473,15 @@ internal sealed class PlanningService(
                 updated_at AS UpdatedAt
             FROM planning.goal
             WHERE id = @Id AND household_id = @HouseholdId
+            FOR UPDATE
             """,
             new { Id = goalId, HouseholdId = householdId },
+            transaction: dbTx,
             cancellationToken: cancellationToken));
 
         if (existing is null)
         {
+            await dbTx.RollbackAsync(cancellationToken);
             return (404, "Meta não encontrada.", null);
         }
 
@@ -397,6 +491,7 @@ internal sealed class PlanningService(
             name = request.Name.Trim();
             if (name.Length == 0 || name.Length > 120)
             {
+                await dbTx.RollbackAsync(cancellationToken);
                 return (400, "O nome da meta deve ter entre 1 e 120 caracteres.", null);
             }
         }
@@ -404,6 +499,7 @@ internal sealed class PlanningService(
         var targetCents = request.TargetCents ?? existing.TargetCents;
         if (targetCents <= 0)
         {
+            await dbTx.RollbackAsync(cancellationToken);
             return (400, "O valor alvo da meta deve ser maior que zero.", null);
         }
 
@@ -420,12 +516,14 @@ internal sealed class PlanningService(
             }
             catch (OverflowException)
             {
+                await dbTx.RollbackAsync(cancellationToken);
                 return (400, "O valor acumulado da meta excede o limite suportado.", null);
             }
         }
 
         if (currentCents < 0)
         {
+            await dbTx.RollbackAsync(cancellationToken);
             return (400, "O valor acumulado da meta não pode ser negativo.", null);
         }
 
@@ -465,7 +563,10 @@ internal sealed class PlanningService(
                 TargetDate = targetDate,
                 IsCompleted = isCompleted
             },
+            transaction: dbTx,
             cancellationToken: cancellationToken));
+
+        await dbTx.CommitAsync(cancellationToken);
 
         var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
         return (200, null, MapGoal(updated, today));
@@ -536,9 +637,17 @@ internal sealed class PlanningService(
         {
             merchantKeyword = null;
         }
+        else if (merchantKeyword.Length > 120)
+        {
+            return (false, "O termo da regra de alerta deve ter no máximo 120 caracteres.", null);
+        }
 
         var limitCents = request.LimitCents;
         var expression = request.Expression?.Trim();
+        if (expression is { Length: > SpendingAlertExpressionParser.MaxExpressionLength })
+        {
+            return (false, $"A expressão da regra de alerta deve ter no máximo {SpendingAlertExpressionParser.MaxExpressionLength} caracteres.", null);
+        }
 
         if (!string.IsNullOrWhiteSpace(expression) &&
             (limitCents is null || (category is null && merchantKeyword is null)))
@@ -624,6 +733,160 @@ internal sealed class PlanningService(
         return (true, null, MapAlertRule(saved, metrics, monthTxs));
     }
 
+    public async Task<(int StatusCode, string? Error, SpendingAlertRuleDto? Data)> UpdateAlertRuleAsync(
+        Guid householdId,
+        Guid ruleId,
+        UpdateSpendingAlertRuleRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null ||
+            (request.IsActive is null &&
+             request.Expression is null &&
+             request.Category is null &&
+             request.MerchantKeyword is null &&
+             request.LimitCents is null))
+        {
+            return (400, "Informe ao menos um campo para atualizar a regra de alerta.", null);
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var existing = await connection.QuerySingleOrDefaultAsync<SpendingAlertRuleRow>(new CommandDefinition(
+            """
+            SELECT
+                id AS Id,
+                expression AS Expression,
+                category AS Category,
+                merchant_keyword AS MerchantKeyword,
+                limit_cents AS LimitCents,
+                is_active AS IsActive,
+                created_at AS CreatedAt
+            FROM planning.spending_alert_rule
+            WHERE id = @Id AND household_id = @HouseholdId
+            """,
+            new { Id = ruleId, HouseholdId = householdId },
+            cancellationToken: cancellationToken));
+
+        if (existing is null)
+        {
+            return (404, "Regra de alerta não encontrada.", null);
+        }
+
+        var expression = existing.Expression;
+        var category = existing.Category;
+        var merchantKeyword = existing.MerchantKeyword;
+        var limitCents = existing.LimitCents;
+        var isActive = request.IsActive ?? existing.IsActive;
+
+        if (request.Expression is not null)
+        {
+            var trimmed = request.Expression.Trim();
+            if (trimmed.Length == 0 || trimmed.Length > SpendingAlertExpressionParser.MaxExpressionLength)
+            {
+                return (400, $"A expressão da regra de alerta deve ter entre 1 e {SpendingAlertExpressionParser.MaxExpressionLength} caracteres.", null);
+            }
+
+            expression = trimmed;
+            if (SpendingAlertExpressionParser.TryParse(trimmed, out var parsed) && parsed is not null)
+            {
+                category = parsed.Category;
+                merchantKeyword = parsed.MerchantKeyword;
+                limitCents = parsed.LimitCents;
+            }
+            else if (request.Category is null && request.MerchantKeyword is null && request.LimitCents is null)
+            {
+                return (400, "Não foi possível interpretar a expressão da regra de alerta.", null);
+            }
+        }
+
+        if (request.Category is not null)
+        {
+            if (string.IsNullOrWhiteSpace(request.Category))
+            {
+                category = null;
+            }
+            else if (PlanningFormatting.TryNormalizeCategory(request.Category, out var normalizedCat))
+            {
+                category = normalizedCat;
+            }
+            else
+            {
+                return (400, "Categoria inválida para a regra de alerta.", null);
+            }
+        }
+
+        if (request.MerchantKeyword is not null)
+        {
+            var normalizedKeyword = MerchantNormalizer.NormalizeDescription(request.MerchantKeyword);
+            if (normalizedKeyword.Length > 120)
+            {
+                return (400, "O termo da regra de alerta deve ter no máximo 120 caracteres.", null);
+            }
+
+            merchantKeyword = string.IsNullOrWhiteSpace(normalizedKeyword) ? null : normalizedKeyword;
+        }
+
+        if (request.LimitCents.HasValue)
+        {
+            limitCents = request.LimitCents.Value;
+        }
+
+        if (limitCents <= 0)
+        {
+            return (400, "Informe um valor limite maior que zero.", null);
+        }
+
+        if (category is null && merchantKeyword is null)
+        {
+            return (400, "Informe uma categoria ou termo para a regra de alerta.", null);
+        }
+
+        var updated = await connection.QuerySingleAsync<SpendingAlertRuleRow>(new CommandDefinition(
+            """
+            UPDATE planning.spending_alert_rule
+            SET expression = @Expression,
+                category = @Category,
+                merchant_keyword = @MerchantKeyword,
+                limit_cents = @LimitCents,
+                is_active = @IsActive
+            WHERE id = @Id AND household_id = @HouseholdId
+            RETURNING
+                id AS Id,
+                expression AS Expression,
+                category AS Category,
+                merchant_keyword AS MerchantKeyword,
+                limit_cents AS LimitCents,
+                is_active AS IsActive,
+                created_at AS CreatedAt
+            """,
+            new
+            {
+                Id = ruleId,
+                HouseholdId = householdId,
+                Expression = expression,
+                Category = category,
+                MerchantKeyword = merchantKeyword,
+                LimitCents = limitCents,
+                IsActive = isActive
+            },
+            cancellationToken: cancellationToken));
+
+        if (!isActive)
+        {
+            await alertPublisher.ResolveByPrefixAsync(householdId, $"planning:rule:{ruleId:N}:", cancellationToken);
+        }
+
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var currentMonth = new DateOnly(today.Year, today.Month, 1);
+        var metrics = await bankingReader.GetMonthMetricsAsync(householdId, currentMonth, cancellationToken);
+        var monthTxs = await bankingReader.GetTransactionsInRangeAsync(
+            householdId,
+            currentMonth,
+            currentMonth.AddMonths(1),
+            cancellationToken);
+
+        return (200, null, MapAlertRule(updated, metrics, monthTxs));
+    }
+
     public async Task<bool> DeleteAlertRuleAsync(
         Guid householdId,
         Guid ruleId,
@@ -635,7 +898,13 @@ internal sealed class PlanningService(
             new { Id = ruleId, HouseholdId = householdId },
             cancellationToken: cancellationToken));
 
-        return affected > 0;
+        if (affected == 0)
+        {
+            return false;
+        }
+
+        await alertPublisher.ResolveByPrefixAsync(householdId, $"planning:rule:{ruleId:N}:", cancellationToken);
+        return true;
     }
 
     public async Task<(bool Ok, string? Error, EvaluateAlertsResponse? Data)> EvaluateAlertsAsync(
@@ -674,7 +943,9 @@ internal sealed class PlanningService(
                 ? Math.Round(spentCents * 100m / budget.MonthLimitCents, 2, MidpointRounding.AwayFromZero)
                 : 0m;
 
-            var dedupKey = $"planning:budget:{budget.Category}:{monthLabel}";
+            var legacyDedupKey = $"planning:budget:{budget.Category}:{monthLabel}";
+            var thresholdDedupKey = $"planning:budget:{budget.Category}:{monthLabel}:threshold";
+            var exceededDedupKey = $"planning:budget:{budget.Category}:{monthLabel}:exceeded";
             var categoryLabel = PlanningFormatting.GetCategoryLabel(budget.Category);
 
             if (spentCents > budget.MonthLimitCents)
@@ -683,10 +954,12 @@ internal sealed class PlanningService(
                 var message =
                     $"Em {monthLabel}, {categoryLabel} chegou a {PlanningFormatting.FormatBrl(spentCents)}, acima do limite de {PlanningFormatting.FormatBrl(budget.MonthLimitCents)}.";
 
+                await alertPublisher.ResolveAsync(householdId, thresholdDedupKey, cancellationToken);
+                await alertPublisher.ResolveAsync(householdId, legacyDedupKey, cancellationToken);
                 await alertPublisher.RaiseAsync(
                     new AlertRequest(
                         householdId,
-                        dedupKey,
+                        exceededDedupKey,
                         "budget_exceeded",
                         "warning",
                         title,
@@ -696,7 +969,7 @@ internal sealed class PlanningService(
 
                 raised++;
                 triggered.Add(new TriggeredPlanningAlertDto(
-                    dedupKey,
+                    exceededDedupKey,
                     "budget_exceeded",
                     "warning",
                     title,
@@ -710,10 +983,12 @@ internal sealed class PlanningService(
                 var message =
                     $"Em {monthLabel}, {categoryLabel} já consumiu {PlanningFormatting.FormatBrl(spentCents)} de {PlanningFormatting.FormatBrl(budget.MonthLimitCents)}.";
 
+                await alertPublisher.ResolveAsync(householdId, exceededDedupKey, cancellationToken);
+                await alertPublisher.ResolveAsync(householdId, legacyDedupKey, cancellationToken);
                 await alertPublisher.RaiseAsync(
                     new AlertRequest(
                         householdId,
-                        dedupKey,
+                        thresholdDedupKey,
                         "budget_threshold",
                         "warning",
                         title,
@@ -723,7 +998,7 @@ internal sealed class PlanningService(
 
                 raised++;
                 triggered.Add(new TriggeredPlanningAlertDto(
-                    dedupKey,
+                    thresholdDedupKey,
                     "budget_threshold",
                     "warning",
                     title,
@@ -733,7 +1008,9 @@ internal sealed class PlanningService(
             }
             else
             {
-                await alertPublisher.ResolveAsync(householdId, dedupKey, cancellationToken);
+                await alertPublisher.ResolveAsync(householdId, thresholdDedupKey, cancellationToken);
+                await alertPublisher.ResolveAsync(householdId, exceededDedupKey, cancellationToken);
+                await alertPublisher.ResolveAsync(householdId, legacyDedupKey, cancellationToken);
                 resolved++;
             }
         }
@@ -859,18 +1136,24 @@ internal sealed class PlanningService(
         if (elapsedDays > 0)
         {
             var dailyAverageDecimal = (decimal)regularSpentCents / elapsedDays;
-            dailyAverageCents = decimal.ToInt64(Math.Round(dailyAverageDecimal, 0, MidpointRounding.AwayFromZero));
-            projectedMonthEndSpentCents = isClosedMonth
-                ? regularSpentCents
-                : decimal.ToInt64(Math.Round(dailyAverageDecimal * daysInMonth, 0, MidpointRounding.AwayFromZero));
+            dailyAverageCents = SafeDecimalToInt64(Math.Round(dailyAverageDecimal, 0, MidpointRounding.AwayFromZero));
+            if (isClosedMonth)
+            {
+                projectedMonthEndSpentCents = metrics.SpentCents;
+            }
+            else
+            {
+                var projectedRegular = SafeDecimalToInt64(Math.Round(dailyAverageDecimal * daysInMonth, 0, MidpointRounding.AwayFromZero));
+                projectedMonthEndSpentCents = SafeAdd(projectedRegular, atypicalSpentCents);
+            }
         }
         else
         {
             dailyAverageCents = 0;
-            projectedMonthEndSpentCents = regularSpentCents;
+            projectedMonthEndSpentCents = metrics.SpentCents;
         }
 
-        var projectedLeftoverCents = metrics.ReceivedCents - projectedMonthEndSpentCents;
+        var projectedLeftoverCents = SafeSubtract(metrics.ReceivedCents, projectedMonthEndSpentCents);
 
         return new MonthProjectionDto(
             monthLabel,
@@ -915,7 +1198,7 @@ internal sealed class PlanningService(
                     delta,
                     deltaPct);
             })
-            .OrderByDescending(d => Math.Abs(d.DeltaCents))
+            .OrderByDescending(d => SafeAbs(d.DeltaCents))
             .ThenByDescending(d => d.CurrentSpentCents)
             .ToList();
 
@@ -1020,7 +1303,7 @@ internal sealed class PlanningService(
             }
 
             var absAmounts = items
-                .Select(t => Math.Abs(t.AmountCents))
+                .Select(t => SafeAbs(t.AmountCents))
                 .OrderBy(a => a)
                 .ToList();
 
@@ -1031,16 +1314,16 @@ internal sealed class PlanningService(
             }
 
             var tolerance = median * 0.15m;
-            if (!absAmounts.All(amount => Math.Abs(amount - median) <= tolerance))
+            if (!absAmounts.All(amount => Math.Abs((decimal)amount - median) <= tolerance))
             {
                 continue;
             }
 
-            var estimatedMonthlyCents = decimal.ToInt64(Math.Round(
+            var estimatedMonthlyCents = SafeDecimalToInt64(Math.Round(
                 absAmounts.Average(a => (decimal)a),
                 0,
                 MidpointRounding.AwayFromZero));
-            var estimatedAnnualCents = estimatedMonthlyCents * 12;
+            var estimatedAnnualCents = SafeDecimalToInt64((decimal)estimatedMonthlyCents * 12m);
 
             var latest = items[^1];
             var category = items
@@ -1209,35 +1492,121 @@ internal sealed class PlanningService(
                 continue;
             }
 
+            var txDescriptionMatched = terms.Length == 0 || MatchesTerms(tx.Description, tx.Tags, terms);
+
+            if (tx.Splits is { Count: > 0 })
+            {
+                foreach (var split in tx.Splits)
+                {
+                    var splitCategory = split.Category ?? tx.Category;
+                    if (!string.IsNullOrWhiteSpace(rule.Category) &&
+                        !string.Equals(splitCategory, rule.Category, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (terms.Length > 0 && !txDescriptionMatched && !MatchesTerms(split.Description, [], terms))
+                    {
+                        continue;
+                    }
+
+                    totalCents = SafeAdd(totalCents, SafeNegate(split.AmountCents));
+                }
+
+                continue;
+            }
+
             if (!string.IsNullOrWhiteSpace(rule.Category) &&
                 !string.Equals(tx.Category, rule.Category, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (terms.Length > 0)
+            if (!txDescriptionMatched)
             {
-                var normalizedDesc = MerchantNormalizer.NormalizeDescription(tx.Description);
-                var matched = terms.Any(term => normalizedDesc.Contains(term, StringComparison.Ordinal));
-                if (!matched && tx.Tags.Count > 0)
-                {
-                    matched = tx.Tags.Any(tag =>
-                    {
-                        var normTag = MerchantNormalizer.NormalizeDescription(tag);
-                        return terms.Any(term => normTag.Contains(term, StringComparison.Ordinal));
-                    });
-                }
-
-                if (!matched)
-                {
-                    continue;
-                }
+                continue;
             }
 
-            totalCents += -tx.AmountCents;
+            totalCents = SafeAdd(totalCents, SafeNegate(tx.AmountCents));
         }
 
         return Math.Max(0L, totalCents);
+    }
+
+    private static bool MatchesTerms(string description, IReadOnlyList<string> tags, string[] terms)
+    {
+        var normalizedDesc = MerchantNormalizer.NormalizeDescription(description);
+        if (terms.Any(term => normalizedDesc.Contains(term, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        if (tags.Count > 0)
+        {
+            return tags.Any(tag =>
+            {
+                var normTag = MerchantNormalizer.NormalizeDescription(tag);
+                return terms.Any(term => normTag.Contains(term, StringComparison.Ordinal));
+            });
+        }
+
+        return false;
+    }
+
+    private static long SafeAbs(long value) =>
+        value == long.MinValue ? long.MaxValue : Math.Abs(value);
+
+    private static long SafeNegate(long value) =>
+        value == long.MinValue ? long.MaxValue : -value;
+
+    private static long SafeAdd(long a, long b)
+    {
+        try
+        {
+            return checked(a + b);
+        }
+        catch (OverflowException)
+        {
+            return b >= 0 ? long.MaxValue : long.MinValue;
+        }
+    }
+
+    private static long SafeSubtract(long a, long b)
+    {
+        try
+        {
+            return checked(a - b);
+        }
+        catch (OverflowException)
+        {
+            return b < 0 ? long.MaxValue : long.MinValue;
+        }
+    }
+
+    private static long SafeSum(IEnumerable<long> values)
+    {
+        long total = 0;
+        foreach (var value in values)
+        {
+            total = SafeAdd(total, value);
+        }
+
+        return total;
+    }
+
+    private static long SafeDecimalToInt64(decimal value)
+    {
+        if (value >= long.MaxValue)
+        {
+            return long.MaxValue;
+        }
+
+        if (value <= long.MinValue)
+        {
+            return long.MinValue;
+        }
+
+        return decimal.ToInt64(value);
     }
 
     private static async Task<List<BudgetRow>> LoadBudgetsAsync(

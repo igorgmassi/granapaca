@@ -13,10 +13,14 @@ internal sealed partial class BankingDeltaSyncService(
     ICategorizationDeltaReader categorizationDeltaReader,
     IAlertsDeltaReader alertsDeltaReader)
 {
+    private const int DefaultTransactionLimit = 5000;
+    private const int MaxTransactionLimit = 5000;
+
     public async Task<(bool Ok, string? ErrorCode, string? Error, SyncChangesResponse? Data)> GetChangesAsync(
         Guid householdId,
         string? rawCursor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? limit = null)
     {
         DateTimeOffset? parsedCursor = null;
         string? normalizedInputCursor = null;
@@ -36,6 +40,7 @@ internal sealed partial class BankingDeltaSyncService(
             normalizedInputCursor = FormatCursor(dto);
         }
 
+        var effectiveLimit = Math.Clamp(limit ?? DefaultTransactionLimit, 1, MaxTransactionLimit);
         var isFullSync = !parsedCursor.HasValue;
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -46,6 +51,8 @@ internal sealed partial class BankingDeltaSyncService(
             transaction: transaction,
             cancellationToken: cancellationToken));
 
+        // Only inspect active write transactions (backend_xid IS NOT NULL) started within the last 5 minutes
+        // so unrelated read-only queries or abandoned idle connections never stall the sync watermark (BANK-H03).
         var watermark = await connection.QuerySingleAsync<WatermarkRow>(new CommandDefinition(
             """
             SELECT
@@ -55,10 +62,12 @@ internal sealed partial class BankingDeltaSyncService(
                     FROM pg_stat_activity
                     WHERE datname = current_database()
                       AND backend_type = 'client backend'
-                      AND state <> 'idle'
+                      AND state IN ('active', 'idle in transaction')
+                      AND backend_xid IS NOT NULL
                       AND xact_start IS NOT NULL
+                      AND xact_start >= now() - interval '5 minutes'
                       AND pid <> pg_backend_pid()
-                ) AS OldestActiveXactStart
+                ) AS OldestActiveWriteXactStart
             """,
             transaction: transaction,
             cancellationToken: cancellationToken));
@@ -74,14 +83,15 @@ internal sealed partial class BankingDeltaSyncService(
                 null);
         }
 
-        var oldestActiveXact = watermark.OldestActiveXactStart?.ToUniversalTime();
-        var hasConcurrentActiveTx = oldestActiveXact.HasValue && oldestActiveXact.Value <= serverTime;
-        var safeWatermark = hasConcurrentActiveTx
-            ? oldestActiveXact!.Value.AddMicroseconds(-1)
+        var oldestActiveWriteXact = watermark.OldestActiveWriteXactStart?.ToUniversalTime();
+        var hasConcurrentWriteTx = oldestActiveWriteXact.HasValue && oldestActiveWriteXact.Value <= serverTime;
+        var safeWatermark = hasConcurrentWriteTx
+            ? oldestActiveWriteXact!.Value.AddMicroseconds(-1)
             : serverTime;
 
         var parameters = new DynamicParameters();
         parameters.Add("HouseholdId", householdId);
+        parameters.Add("TxLimitPlusOne", effectiveLimit + 1);
         if (parsedCursor.HasValue)
         {
             parameters.Add("Cursor", parsedCursor.Value);
@@ -155,82 +165,69 @@ internal sealed partial class BankingDeltaSyncService(
             transaction: transaction,
             cancellationToken: cancellationToken))).ToList();
 
-        var accountsSql = parsedCursor.HasValue
-            ? """
-              WITH account_state AS (
-                  SELECT
-                      a.id,
-                      a.connection_id,
-                      a.external_account_id,
-                      a.name,
-                      a.kind,
-                      a.last_four_digits,
-                      a.currency,
-                      a.opening_balance_cents,
-                      COALESCE(snap.balance_cents, a.opening_balance_cents) AS balance_cents,
-                      GREATEST(a.created_at, a.updated_at, COALESCE(snap.captured_at, a.created_at)) AS updated_at
-                  FROM banking.account a
-                  LEFT JOIN LATERAL (
-                      SELECT bs.balance_cents, bs.captured_at
-                      FROM banking.balance_snapshot bs
-                      WHERE bs.account_id = a.id
-                      ORDER BY bs.captured_at DESC, bs.id DESC
-                      LIMIT 1
-                  ) snap ON true
-                  WHERE a.household_id = @HouseholdId
-              )
-              SELECT
-                  id AS Id,
-                  connection_id AS ConnectionId,
-                  external_account_id AS ExternalAccountId,
-                  name AS Name,
-                  kind AS Kind,
-                  last_four_digits AS LastFourDigits,
-                  currency AS Currency,
-                  opening_balance_cents AS OpeningBalanceCents,
-                  balance_cents AS BalanceCents,
-                  updated_at AS UpdatedAt
-              FROM account_state
-              WHERE updated_at > @Cursor
-              ORDER BY updated_at ASC, id ASC
-              """
-            : """
-              WITH account_state AS (
-                  SELECT
-                      a.id,
-                      a.connection_id,
-                      a.external_account_id,
-                      a.name,
-                      a.kind,
-                      a.last_four_digits,
-                      a.currency,
-                      a.opening_balance_cents,
-                      COALESCE(snap.balance_cents, a.opening_balance_cents) AS balance_cents,
-                      GREATEST(a.created_at, a.updated_at, COALESCE(snap.captured_at, a.created_at)) AS updated_at
-                  FROM banking.account a
-                  LEFT JOIN LATERAL (
-                      SELECT bs.balance_cents, bs.captured_at
-                      FROM banking.balance_snapshot bs
-                      WHERE bs.account_id = a.id
-                      ORDER BY bs.captured_at DESC, bs.id DESC
-                      LIMIT 1
-                  ) snap ON true
-                  WHERE a.household_id = @HouseholdId
-              )
-              SELECT
-                  id AS Id,
-                  connection_id AS ConnectionId,
-                  external_account_id AS ExternalAccountId,
-                  name AS Name,
-                  kind AS Kind,
-                  last_four_digits AS LastFourDigits,
-                  currency AS Currency,
-                  opening_balance_cents AS OpeningBalanceCents,
-                  balance_cents AS BalanceCents,
-                  updated_at AS UpdatedAt
-              FROM account_state
-              ORDER BY updated_at ASC, id ASC
-              """;
+        var accountsWhere = parsedCursor.HasValue ? "WHERE updated_at > @Cursor" : string.Empty;
+        var accountsSql = $"""
+            WITH account_state AS (
+                SELECT
+                    a.id,
+                    a.connection_id,
+                    a.external_account_id,
+                    a.name,
+                    a.kind,
+                    a.last_four_digits,
+                    a.currency,
+                    a.opening_balance_cents,
+                    COALESCE(snap.balance_cents, a.opening_balance_cents) AS balance_cents,
+                    CASE
+                        WHEN a.kind = 'credit_card' AND latest_bill.closing_on IS NOT NULL
+                            THEN EXTRACT(DAY FROM latest_bill.closing_on)::int
+                        ELSE NULL
+                    END AS closing_day,
+                    CASE
+                        WHEN a.kind = 'credit_card' AND latest_bill.due_on IS NOT NULL
+                            THEN EXTRACT(DAY FROM latest_bill.due_on)::int
+                        ELSE NULL
+                    END AS due_day,
+                    GREATEST(
+                        a.created_at,
+                        a.updated_at,
+                        COALESCE(snap.captured_at, a.created_at),
+                        COALESCE(latest_bill.updated_at, a.created_at)
+                    ) AS updated_at
+                FROM banking.account a
+                LEFT JOIN LATERAL (
+                    SELECT bs.balance_cents, bs.captured_at
+                    FROM banking.balance_snapshot bs
+                    WHERE bs.account_id = a.id
+                    ORDER BY bs.captured_at DESC, bs.id DESC
+                    LIMIT 1
+                ) snap ON true
+                LEFT JOIN LATERAL (
+                    SELECT cb.closing_on, cb.due_on, cb.updated_at
+                    FROM banking.card_bill cb
+                    WHERE cb.account_id = a.id
+                    ORDER BY cb.is_open DESC, cb.period_month DESC, cb.due_on DESC, cb.id DESC
+                    LIMIT 1
+                ) latest_bill ON true
+                WHERE a.household_id = @HouseholdId
+            )
+            SELECT
+                id AS Id,
+                connection_id AS ConnectionId,
+                external_account_id AS ExternalAccountId,
+                name AS Name,
+                kind AS Kind,
+                last_four_digits AS LastFourDigits,
+                currency AS Currency,
+                opening_balance_cents AS OpeningBalanceCents,
+                balance_cents AS BalanceCents,
+                closing_day AS ClosingDay,
+                due_day AS DueDay,
+                updated_at AS UpdatedAt
+            FROM account_state
+            {accountsWhere}
+            ORDER BY updated_at ASC, id ASC
+            """;
 
         var accounts = (await connection.QueryAsync<SyncAccountDto>(new CommandDefinition(
             accountsSql,
@@ -303,7 +300,10 @@ internal sealed partial class BankingDeltaSyncService(
                     te.effective_category AS category,
                     te.effective_essentiality AS essentiality,
                     te.effective_brand AS brand,
+                    te.original_payment_method,
                     te.effective_payment_method AS payment_method,
+                    te.classified_category,
+                    te.classified_essentiality,
                     te.effective_is_atypical AS is_atypical,
                     te.bill_id,
                     te.installment_number,
@@ -315,10 +315,12 @@ internal sealed partial class BankingDeltaSyncService(
                     te.ingested_at,
                     GREATEST(
                         te.ingested_at,
+                        t.updated_at,
                         COALESCE(cl.classified_at, te.ingested_at),
                         COALESCE(adj.latest_adjustment_at, te.ingested_at)
                     ) AS updated_at
                 FROM banking.transaction_effective te
+                JOIN banking.transaction t ON t.id = te.id
                 LEFT JOIN banking.classification cl ON cl.transaction_id = te.id
                 LEFT JOIN LATERAL (
                     SELECT MAX(a.created_at) AS latest_adjustment_at
@@ -348,7 +350,10 @@ internal sealed partial class BankingDeltaSyncService(
                 category AS Category,
                 essentiality AS Essentiality,
                 brand AS Brand,
+                original_payment_method AS OriginalPaymentMethod,
                 payment_method AS PaymentMethod,
+                classified_category AS ClassifiedCategory,
+                classified_essentiality AS ClassifiedEssentiality,
                 is_atypical AS IsAtypical,
                 bill_id AS BillId,
                 installment_number AS InstallmentNumber,
@@ -362,13 +367,129 @@ internal sealed partial class BankingDeltaSyncService(
             FROM tx_changes
             {transactionsWhere}
             ORDER BY updated_at ASC, id ASC
+            LIMIT @TxLimitPlusOne
             """;
 
-        var transactions = (await connection.QueryAsync<SyncTransactionDto>(new CommandDefinition(
+        var txRows = (await connection.QueryAsync<SyncTransactionRow>(new CommandDefinition(
             transactionsSql,
             parameters,
             transaction: transaction,
             cancellationToken: cancellationToken))).ToList();
+
+        var hasMore = txRows.Count > effectiveLimit;
+        DateTimeOffset? pageBoundaryCursor = null;
+        if (hasMore)
+        {
+            var lastIncluded = txRows[effectiveLimit - 1];
+            var firstExcluded = txRows[effectiveLimit];
+            if (lastIncluded.UpdatedAt < firstExcluded.UpdatedAt)
+            {
+                txRows = txRows.GetRange(0, effectiveLimit);
+                pageBoundaryCursor = lastIncluded.UpdatedAt;
+            }
+            else
+            {
+                // Keep all rows strictly before the tied boundary timestamp so no same-microsecond row is skipped.
+                var strictlyEarlier = txRows.TakeWhile(r => r.UpdatedAt < firstExcluded.UpdatedAt).ToList();
+                if (strictlyEarlier.Count > 0)
+                {
+                    txRows = strictlyEarlier;
+                    pageBoundaryCursor = strictlyEarlier[^1].UpdatedAt;
+                }
+                else
+                {
+                    // All rows on this page share the exact same microsecond; return them and keep cursor one microsecond prior?
+                    // Advance by fetching all rows at that microsecond on the current page instead to guarantee progress.
+                    txRows = txRows.GetRange(0, effectiveLimit);
+                    pageBoundaryCursor = lastIncluded.UpdatedAt.AddMicroseconds(-1);
+                }
+            }
+        }
+
+        var txIds = txRows.Select(r => r.Id).ToArray();
+        var tagsByTx = await BankingQueries.LoadTagsByTransactionIdsAsync(
+            connection,
+            txIds,
+            cancellationToken,
+            transaction);
+
+        var splitsByTx = new Dictionary<Guid, IReadOnlyList<SyncTransactionSplitDto>>();
+        if (txIds.Length > 0)
+        {
+            var splitRows = await connection.QueryAsync<SyncSplitRow>(new CommandDefinition(
+                """
+                SELECT
+                    id AS Id,
+                    transaction_id AS TransactionId,
+                    part_index AS PartIndex,
+                    description AS Description,
+                    amount_cents AS AmountCents,
+                    category AS Category,
+                    essentiality AS Essentiality,
+                    created_at AS CreatedAt
+                FROM banking.transaction_split
+                WHERE transaction_id = ANY(@TransactionIds)
+                ORDER BY transaction_id ASC, part_index ASC
+                """,
+                new { TransactionIds = txIds },
+                transaction: transaction,
+                cancellationToken: cancellationToken));
+
+            splitsByTx = splitRows
+                .GroupBy(s => s.TransactionId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<SyncTransactionSplitDto>)g
+                        .Select(s => new SyncTransactionSplitDto(
+                            s.Id,
+                            s.PartIndex,
+                            s.Description,
+                            s.AmountCents,
+                            s.Category,
+                            s.Essentiality,
+                            s.CreatedAt))
+                        .ToList());
+        }
+
+        var transactions = txRows
+            .Select(r => new SyncTransactionDto(
+                r.Id,
+                r.AccountId,
+                r.AccountName,
+                r.AccountKind,
+                r.BankId,
+                r.InstitutionName,
+                r.BrandColor,
+                r.VersionNumber,
+                r.OccurredOn,
+                r.PurchaseOn,
+                r.Description,
+                r.OriginalDescription,
+                r.MerchantCnpj,
+                r.AmountCents,
+                r.Currency,
+                r.Status,
+                r.Kind,
+                r.Category,
+                r.Essentiality,
+                r.Brand,
+                r.PaymentMethod,
+                r.IsAtypical,
+                r.BillId,
+                r.InstallmentNumber,
+                r.InstallmentTotal,
+                r.HasManualAdjustments,
+                r.DecidingLayer,
+                r.DecidingRuleName,
+                r.Explanation,
+                r.IngestedAt,
+                r.UpdatedAt,
+                r.OriginalPaymentMethod,
+                r.ClassifiedCategory,
+                r.ClassifiedEssentiality,
+                tagsByTx.TryGetValue(r.Id, out var txTags) ? txTags : [],
+                splitsByTx.TryGetValue(r.Id, out var txSplits) ? txSplits : []))
+            .ToList();
 
         var removedRows = parsedCursor.HasValue
             ? (await connection.QueryAsync<RemovedTransactionRow>(new CommandDefinition(
@@ -442,6 +563,15 @@ internal sealed partial class BankingDeltaSyncService(
             transaction,
             cancellationToken);
 
+        IReadOnlyList<Guid> removedRuleIds = parsedCursor.HasValue
+            ? await categorizationDeltaReader.GetRemovedRuleIdsAsync(
+                householdId,
+                parsedCursor.Value,
+                connection,
+                transaction,
+                cancellationToken)
+            : [];
+
         var alerts = await alertsDeltaReader.GetAlertChangesAsync(
             householdId,
             parsedCursor,
@@ -451,78 +581,88 @@ internal sealed partial class BankingDeltaSyncService(
 
         await transaction.CommitAsync(cancellationToken);
 
-        // Hold nextCursor at or below the oldest concurrent active transaction so uncommitted writes
-        // whose now() timestamp precedes this snapshot are never skipped on the next delta poll.
-        var nextCursorTimestamp = safeWatermark;
-        if (!hasConcurrentActiveTx)
+        // Hold nextCursor at or below the oldest concurrent active write transaction (and page boundary if paginated)
+        // so uncommitted writes or remaining pages are never skipped on the next delta poll.
+        DateTimeOffset nextCursorTimestamp;
+        if (hasMore && pageBoundaryCursor.HasValue)
         {
-            foreach (var item in connections)
-            {
-                if (item.UpdatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.UpdatedAt;
-                }
-            }
-
-            foreach (var item in accounts)
-            {
-                if (item.UpdatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.UpdatedAt;
-                }
-            }
-
-            foreach (var item in cardBills)
-            {
-                if (item.UpdatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.UpdatedAt;
-                }
-            }
-
-            foreach (var item in transactions)
-            {
-                if (item.UpdatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.UpdatedAt;
-                }
-            }
-
-            foreach (var item in removedRows)
-            {
-                if (item.IngestedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.IngestedAt;
-                }
-            }
-
-            foreach (var item in adjustments)
-            {
-                if (item.CreatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.CreatedAt;
-                }
-            }
-
-            foreach (var item in rules)
-            {
-                if (item.UpdatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.UpdatedAt;
-                }
-            }
-
-            foreach (var item in alerts)
-            {
-                if (item.UpdatedAt > nextCursorTimestamp)
-                {
-                    nextCursorTimestamp = item.UpdatedAt;
-                }
-            }
+            nextCursorTimestamp = pageBoundaryCursor.Value < safeWatermark
+                ? pageBoundaryCursor.Value
+                : safeWatermark;
         }
-        else if (parsedCursor.HasValue && parsedCursor.Value > nextCursorTimestamp)
+        else
         {
-            nextCursorTimestamp = parsedCursor.Value;
+            nextCursorTimestamp = safeWatermark;
+            if (!hasConcurrentWriteTx)
+            {
+                foreach (var item in connections)
+                {
+                    if (item.UpdatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.UpdatedAt;
+                    }
+                }
+
+                foreach (var item in accounts)
+                {
+                    if (item.UpdatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.UpdatedAt;
+                    }
+                }
+
+                foreach (var item in cardBills)
+                {
+                    if (item.UpdatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.UpdatedAt;
+                    }
+                }
+
+                foreach (var item in transactions)
+                {
+                    if (item.UpdatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.UpdatedAt;
+                    }
+                }
+
+                foreach (var item in removedRows)
+                {
+                    if (item.IngestedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.IngestedAt;
+                    }
+                }
+
+                foreach (var item in adjustments)
+                {
+                    if (item.CreatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.CreatedAt;
+                    }
+                }
+
+                foreach (var item in rules)
+                {
+                    if (item.UpdatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.UpdatedAt;
+                    }
+                }
+
+                foreach (var item in alerts)
+                {
+                    if (item.UpdatedAt > nextCursorTimestamp)
+                    {
+                        nextCursorTimestamp = item.UpdatedAt;
+                    }
+                }
+            }
+            else if (parsedCursor.HasValue && parsedCursor.Value > nextCursorTimestamp)
+            {
+                nextCursorTimestamp = parsedCursor.Value;
+            }
         }
 
         var response = new SyncChangesResponse(
@@ -538,7 +678,9 @@ internal sealed partial class BankingDeltaSyncService(
             removedRows.Select(r => r.TransactionId).ToList(),
             adjustments,
             rules,
-            alerts);
+            alerts,
+            removedRuleIds,
+            hasMore);
 
         return (true, null, null, response);
     }
@@ -571,9 +713,55 @@ internal sealed partial class BankingDeltaSyncService(
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex IsoUtcCursorRegex();
 
-    private sealed record WatermarkRow(DateTimeOffset ServerTime, DateTimeOffset? OldestActiveXactStart);
+    private sealed record WatermarkRow(DateTimeOffset ServerTime, DateTimeOffset? OldestActiveWriteXactStart);
 
     private sealed record RemovedTransactionRow(Guid TransactionId, DateTimeOffset IngestedAt);
+
+    private sealed record SyncSplitRow(
+        Guid Id,
+        Guid TransactionId,
+        int PartIndex,
+        string Description,
+        long AmountCents,
+        string? Category,
+        string? Essentiality,
+        DateTimeOffset CreatedAt);
+
+    private sealed record SyncTransactionRow(
+        Guid Id,
+        Guid AccountId,
+        string AccountName,
+        string AccountKind,
+        Guid BankId,
+        string InstitutionName,
+        string BrandColor,
+        int VersionNumber,
+        DateOnly OccurredOn,
+        DateOnly? PurchaseOn,
+        string Description,
+        string OriginalDescription,
+        string? MerchantCnpj,
+        long AmountCents,
+        string Currency,
+        string Status,
+        string Kind,
+        string? Category,
+        string? Essentiality,
+        string? Brand,
+        string? OriginalPaymentMethod,
+        string? PaymentMethod,
+        string? ClassifiedCategory,
+        string? ClassifiedEssentiality,
+        bool IsAtypical,
+        Guid? BillId,
+        int? InstallmentNumber,
+        int? InstallmentTotal,
+        bool HasManualAdjustments,
+        string DecidingLayer,
+        string? DecidingRuleName,
+        string Explanation,
+        DateTimeOffset IngestedAt,
+        DateTimeOffset UpdatedAt);
 }
 
 internal sealed record SyncConnectionDto(
@@ -599,6 +787,8 @@ internal sealed record SyncAccountDto(
     string Currency,
     long OpeningBalanceCents,
     long BalanceCents,
+    int? ClosingDay,
+    int? DueDay,
     DateTimeOffset UpdatedAt);
 
 internal sealed record SyncCardBillDto(
@@ -611,6 +801,15 @@ internal sealed record SyncCardBillDto(
     long TotalCents,
     bool IsOpen,
     DateTimeOffset UpdatedAt);
+
+internal sealed record SyncTransactionSplitDto(
+    Guid Id,
+    int PartIndex,
+    string Description,
+    long AmountCents,
+    string? Category,
+    string? Essentiality,
+    DateTimeOffset CreatedAt);
 
 internal sealed record SyncTransactionDto(
     Guid Id,
@@ -643,7 +842,12 @@ internal sealed record SyncTransactionDto(
     string? DecidingRuleName,
     string Explanation,
     DateTimeOffset IngestedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? OriginalPaymentMethod,
+    string? ClassifiedCategory,
+    string? ClassifiedEssentiality,
+    IReadOnlyList<string> Tags,
+    IReadOnlyList<SyncTransactionSplitDto> Splits);
 
 internal sealed record SyncAdjustmentDto(
     Guid Id,
@@ -668,4 +872,6 @@ internal sealed record SyncChangesResponse(
     IReadOnlyList<Guid> RemovedTransactionIds,
     IReadOnlyList<SyncAdjustmentDto> Adjustments,
     IReadOnlyList<SyncRuleDto> Rules,
-    IReadOnlyList<SyncAlertDto> Alerts);
+    IReadOnlyList<SyncAlertDto> Alerts,
+    IReadOnlyList<Guid> RemovedRuleIds,
+    bool HasMore);

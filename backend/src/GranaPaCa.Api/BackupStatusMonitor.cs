@@ -193,6 +193,11 @@ internal sealed class BackupStatusMonitor(
                 var message = BuildFailureMessage(snapshot);
                 foreach (var householdId in householdIds)
                 {
+                    if (await householdDirectory.GetPrivacyProfileAsync(householdId, cancellationToken) is null)
+                    {
+                        continue;
+                    }
+
                     await alertPublisher.RaiseAsync(
                         new AlertRequest(
                             householdId,

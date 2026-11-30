@@ -430,6 +430,7 @@ public static class BankingModule
 
         api.MapGet("/sync/changes", async (
             string? cursor,
+            int? limit,
             ClaimsPrincipal user,
             BankingDeltaSyncService deltaSync,
             CancellationToken cancellationToken) =>
@@ -439,7 +440,7 @@ public static class BankingModule
                 return Results.Unauthorized();
             }
 
-            var (ok, errorCode, error, data) = await deltaSync.GetChangesAsync(householdId, cursor, cancellationToken);
+            var (ok, errorCode, error, data) = await deltaSync.GetChangesAsync(householdId, cursor, cancellationToken, limit);
             return ok
                 ? Results.Ok(data)
                 : Results.Problem(
@@ -778,6 +779,6 @@ public static class BankingModule
     private static bool TryGetHouseholdId(ClaimsPrincipal user, out Guid householdId)
     {
         var raw = user.FindFirst("household_id")?.Value;
-        return Guid.TryParse(raw, out householdId);
+        return Guid.TryParse(raw, out householdId) && householdId != Guid.Empty;
     }
 }

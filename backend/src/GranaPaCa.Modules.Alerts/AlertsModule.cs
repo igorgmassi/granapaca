@@ -100,7 +100,8 @@ public static class AlertsModule
                 """
                 UPDATE alerts.alert
                 SET is_read = true,
-                    read_at = COALESCE(read_at, now())
+                    read_at = COALESCE(read_at, now()),
+                    updated_at = CASE WHEN is_read THEN updated_at ELSE now() END
                 WHERE id = @Id
                   AND household_id = @HouseholdId
                 """,
@@ -116,7 +117,7 @@ public static class AlertsModule
     private static bool TryGetHouseholdId(ClaimsPrincipal user, out Guid householdId)
     {
         var raw = user.FindFirst("household_id")?.Value;
-        return Guid.TryParse(raw, out householdId);
+        return Guid.TryParse(raw, out householdId) && householdId != Guid.Empty;
     }
 }
 

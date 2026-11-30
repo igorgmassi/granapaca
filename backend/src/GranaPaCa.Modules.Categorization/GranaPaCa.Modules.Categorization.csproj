@@ -6,4 +6,7 @@
     <PackageReference Include="YamlDotNet" />
     <EmbeddedResource Include="Migrations\*.sql" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="GranaPaCa.Tests" />
+  </ItemGroup>
 </Project>

@@ -62,10 +62,12 @@ internal static partial class SpendingAlertExpressionParser
             ["other"] = "other"
         };
 
+    public const int MaxExpressionLength = 500;
+
     public static bool TryParse(string expression, out ParsedAlertRule? parsed)
     {
         parsed = null;
-        if (string.IsNullOrWhiteSpace(expression))
+        if (string.IsNullOrWhiteSpace(expression) || expression.Length > MaxExpressionLength)
         {
             return false;
         }
@@ -108,29 +110,41 @@ internal static partial class SpendingAlertExpressionParser
     public static bool TryExtractAmountCents(string text, out long cents)
     {
         cents = 0;
-
-        var currencyMatch = BrlAmountRegex().Match(text);
-        if (currencyMatch.Success &&
-            TryParseBrazilianDecimal(currencyMatch.Groups[1].Value, out var value) &&
-            TryDecimalToCents(value, out cents))
+        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxExpressionLength)
         {
-            return cents > 0;
+            return false;
         }
 
-        var reaisMatch = ReaisSuffixRegex().Match(text);
-        if (reaisMatch.Success &&
-            TryParseBrazilianDecimal(reaisMatch.Groups[1].Value, out value) &&
-            TryDecimalToCents(value, out cents))
+        try
         {
-            return cents > 0;
-        }
+            var currencyMatch = BrlAmountRegex().Match(text);
+            if (currencyMatch.Success &&
+                TryParseBrazilianDecimal(currencyMatch.Groups[1].Value, out var value) &&
+                TryDecimalToCents(value, out cents))
+            {
+                return cents > 0;
+            }
 
-        var fallbackMatch = ThresholdNumberRegex().Match(text);
-        if (fallbackMatch.Success &&
-            TryParseBrazilianDecimal(fallbackMatch.Groups[1].Value, out value) &&
-            TryDecimalToCents(value, out cents))
+            var reaisMatch = ReaisSuffixRegex().Match(text);
+            if (reaisMatch.Success &&
+                TryParseBrazilianDecimal(reaisMatch.Groups[1].Value, out value) &&
+                TryDecimalToCents(value, out cents))
+            {
+                return cents > 0;
+            }
+
+            var fallbackMatch = ThresholdNumberRegex().Match(text);
+            if (fallbackMatch.Success &&
+                TryParseBrazilianDecimal(fallbackMatch.Groups[1].Value, out value) &&
+                TryDecimalToCents(value, out cents))
+            {
+                return cents > 0;
+            }
+        }
+        catch (RegexMatchTimeoutException)
         {
-            return cents > 0;
+            cents = 0;
+            return false;
         }
 
         return false;
@@ -243,13 +257,13 @@ internal static partial class SpendingAlertExpressionParser
         return sb.ToString();
     }
 
-    [GeneratedRegex(@"R\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"R\$\s*(?<!\d)(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex BrlAmountRegex();
 
-    [GeneratedRegex(@"(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)\s*(?:reais|real|brl)\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?<!\d)(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)\s*(?:reais|real|brl)\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ReaisSuffixRegex();
 
-    [GeneratedRegex(@"(?:passar(?:em)?\s+de|ultrapassar(?:em)?|exceder(?:em)?|chegar(?:em)?\s+(?:a|em)|atingir(?:em)?|superar(?:em)?|acima\s+de|mais\s+de|>=|>)\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?:passar(?:em)?\s+de|ultrapassar(?:em)?|exceder(?:em)?|chegar(?:em)?\s+(?:a|em)|atingir(?:em)?|superar(?:em)?|acima\s+de|mais\s+de|>=|>)\s*(?:R\$\s*)?(?<!\d)(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ThresholdNumberRegex();
 
     [GeneratedRegex(@"(?:quando|se)\s+(?:eu\s+)?(?:(?:os|meus|o)\s+)?(?:gastos?\s+(?:com|em|de|no|na)\s+)?(.+?)\s+(?:passar(?:em)?|ultrapassar(?:em)?|exceder(?:em)?|chegar(?:em)?|atingir(?:em)?|superar(?:em)?|for(?:em)?|ficar(?:em)?|>=|>)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]

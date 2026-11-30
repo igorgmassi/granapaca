@@ -13,7 +13,7 @@ internal sealed class ReceiptsService(
     NpgsqlDataSource dataSource,
     EncryptedReceiptFileStore fileStore,
     IBankingAnalyticsReader bankingReader,
-    IBankingSplitWriter splitWriter) : IReceiptsPurgeService
+    IBankingSplitWriter splitWriter) : IReceiptsPurgeService, IReceiptsBackupReader
 {
     private const int MaxFileSizeBytes = 10 * 1024 * 1024;
     private const int MaxBase64NonWhitespaceChars = ((MaxFileSizeBytes + 2) / 3) * 4;
@@ -68,6 +68,33 @@ internal sealed class ReceiptsService(
     public void DeletePurgedFiles(Guid householdId, IReadOnlyList<string> storageRelPaths)
     {
         fileStore.DeleteHouseholdFiles(householdId, storageRelPaths);
+    }
+
+    public async Task<ReceiptsBackupConsentDto> GetConsentSnapshotAsync(
+        Guid householdId,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+
+        var row = await connection.QuerySingleOrDefaultAsync<ConsentRow>(new CommandDefinition(
+            """
+            SELECT
+                item_analysis_accepted AS ItemAnalysisAccepted,
+                dietary_notes_accepted AS DietaryNotesAccepted,
+                decided_at AS DecidedAt
+            FROM receipts.consent
+            WHERE household_id = @HouseholdId
+            """,
+            new { HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        return row is null
+            ? new ReceiptsBackupConsentDto(false, false, false, null)
+            : new ReceiptsBackupConsentDto(true, row.ItemAnalysisAccepted, row.DietaryNotesAccepted, row.DecidedAt);
     }
 
     public async Task<ReceiptConsentDto> GetConsentAsync(

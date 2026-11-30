@@ -1,5 +1,8 @@
+using GranaPaCa.Modules.Categorization.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -31,6 +34,10 @@ internal sealed record ProfileCatalogSnapshot(
 
 internal sealed class ProfileCatalog
 {
+    private const long MaxYamlFileBytes = 256 * 1024;
+    private const int MaxYamlNestingDepth = 16;
+    private const int MaxYamlEvents = 10_000;
+
     private readonly Dictionary<string, ProfileEntry> _occupations;
     private readonly Dictionary<string, ProfileEntry> _homeTraits;
     private readonly Dictionary<string, ProfileEntry> _transportModes;
@@ -49,6 +56,10 @@ internal sealed class ProfileCatalog
             _occupations.Values.OrderBy(p => p.Label, StringComparer.OrdinalIgnoreCase).ToList(),
             _homeTraits.Values.OrderBy(p => p.Label, StringComparer.OrdinalIgnoreCase).ToList(),
             _transportModes.Values.OrderBy(p => p.Label, StringComparer.OrdinalIgnoreCase).ToList());
+
+    public bool IsKnownOccupation(string id) => !string.IsNullOrWhiteSpace(id) && _occupations.ContainsKey(id.Trim());
+    public bool IsKnownHomeTrait(string id) => !string.IsNullOrWhiteSpace(id) && _homeTraits.ContainsKey(id.Trim());
+    public bool IsKnownTransportMode(string id) => !string.IsNullOrWhiteSpace(id) && _transportModes.ContainsKey(id.Trim());
 
     public IReadOnlyList<ProfileRuleTemplate> PreviewRules(
         IReadOnlyCollection<string> occupations,
@@ -114,50 +125,75 @@ internal sealed class ProfileCatalog
         {
             try
             {
-                var content = File.ReadAllText(file);
-                var doc = deserializer.Deserialize<YamlProfileDocument?>(content);
-                if (doc is null || string.IsNullOrWhiteSpace(doc.Id) || string.IsNullOrWhiteSpace(doc.Kind))
+                var fileInfo = new FileInfo(file);
+                if (fileInfo.Length > MaxYamlFileBytes)
                 {
+                    logger.LogWarning(
+                        "Skipped YAML profile file {FileName} exceeding {MaxBytes} bytes.",
+                        Path.GetFileName(file),
+                        MaxYamlFileBytes);
                     continue;
                 }
 
-                var kind = doc.Kind.Trim().ToLowerInvariant();
-                var target = kind switch
+                var content = File.ReadAllText(file);
+                using var reader = new StringReader(content);
+                var boundedParser = new BoundedYamlParser(new Parser(reader), MaxYamlNestingDepth, MaxYamlEvents);
+                var doc = deserializer.Deserialize<YamlProfileDocument?>(boundedParser);
+
+                var rawGroupOrKind = !string.IsNullOrWhiteSpace(doc?.Group) ? doc.Group : doc?.Kind;
+                if (doc is null || string.IsNullOrWhiteSpace(doc.Id) || string.IsNullOrWhiteSpace(rawGroupOrKind))
                 {
-                    "occupation" => _occupations,
-                    "home_trait" or "hometrait" => _homeTraits,
-                    "transport_mode" or "transportmode" or "transport" => _transportModes,
-                    _ => null
+                    logger.LogWarning(
+                        "Skipped YAML profile file {FileName}: missing id or group/kind.",
+                        Path.GetFileName(file));
+                    continue;
+                }
+
+                var normalizedGroup = rawGroupOrKind.Trim().ToLowerInvariant();
+                var (canonicalKind, target, basePriority) = normalizedGroup switch
+                {
+                    "occupation" => ("occupation", _occupations, 200),
+                    "home" or "home_trait" or "hometrait" => ("home_trait", _homeTraits, 220),
+                    "transport" or "transport_mode" or "transportmode" => ("transport_mode", _transportModes, 210),
+                    _ => (string.Empty, (Dictionary<string, ProfileEntry>?)null, 0)
                 };
 
                 if (target is null)
                 {
+                    logger.LogWarning(
+                        "Skipped YAML profile file {FileName}: unknown group '{Group}'.",
+                        Path.GetFileName(file),
+                        rawGroupOrKind);
                     continue;
                 }
-
-                var basePriority = kind switch
-                {
-                    "occupation" => 200,
-                    "transport_mode" or "transportmode" or "transport" => 210,
-                    _ => 220
-                };
 
                 var rules = new List<ProfileRuleTemplate>();
                 var index = 0;
                 foreach (var rule in doc.Rules ?? [])
                 {
                     index++;
-                    if (string.IsNullOrWhiteSpace(rule.MatchPattern) ||
-                        string.IsNullOrWhiteSpace(rule.Name) ||
-                        string.IsNullOrWhiteSpace(rule.Explanation))
+                    if (string.IsNullOrWhiteSpace(rule.Name) || string.IsNullOrWhiteSpace(rule.Explanation))
                     {
+                        logger.LogWarning("Skipped YAML profile rule #{Index} in {FileName}: missing name or explanation.", index, Path.GetFileName(file));
                         continue;
                     }
 
-                    if (!TaxonomyConstants.TryNormalizeCategory(rule.Category, out var category) ||
-                        !TaxonomyConstants.TryNormalizeEssentiality(rule.Essentiality, out var essentiality))
+                    if (!TryResolveMatchAndCategory(rule, out var matchPattern, out var resolvedCategory))
                     {
-                        logger.LogWarning("Skipped invalid YAML profile rule in {FileName}.", Path.GetFileName(file));
+                        logger.LogWarning("Skipped invalid YAML profile rule #{Index} in {FileName}: invalid match criteria or category.", index, Path.GetFileName(file));
+                        continue;
+                    }
+
+                    if (!TaxonomyConstants.TryNormalizeEssentiality(rule.Essentiality, out var essentiality))
+                    {
+                        logger.LogWarning("Skipped invalid YAML profile rule #{Index} in {FileName}: invalid essentiality.", index, Path.GetFileName(file));
+                        continue;
+                    }
+
+                    var brand = string.IsNullOrWhiteSpace(rule.Brand) ? null : rule.Brand.Trim();
+                    if (resolvedCategory is null && essentiality is null && brand is null)
+                    {
+                        logger.LogWarning("Skipped invalid YAML profile rule #{Index} in {FileName}: no output fields.", index, Path.GetFileName(file));
                         continue;
                     }
 
@@ -167,20 +203,26 @@ internal sealed class ProfileCatalog
 
                     rules.Add(new ProfileRuleTemplate(
                         templateId,
-                        kind,
+                        canonicalKind,
                         doc.Id.Trim().ToLowerInvariant(),
                         rule.Name.Trim(),
                         rule.Explanation.Trim(),
-                        rule.MatchPattern.Trim(),
-                        category,
+                        matchPattern,
+                        resolvedCategory,
                         essentiality,
-                        string.IsNullOrWhiteSpace(rule.Brand) ? null : rule.Brand.Trim(),
+                        brand,
                         rule.Priority ?? (basePriority + index)));
+                }
+
+                if (rules.Count == 0)
+                {
+                    logger.LogWarning("Skipped YAML profile file {FileName}: no valid rules parsed.", Path.GetFileName(file));
+                    continue;
                 }
 
                 var entry = new ProfileEntry(
                     doc.Id.Trim().ToLowerInvariant(),
-                    kind,
+                    canonicalKind,
                     string.IsNullOrWhiteSpace(doc.Label) ? doc.Id.Trim() : doc.Label.Trim(),
                     string.IsNullOrWhiteSpace(doc.Description) ? string.Empty : doc.Description.Trim(),
                     rules);
@@ -192,6 +234,86 @@ internal sealed class ProfileCatalog
                 logger.LogWarning(ex, "Failed to parse YAML profile file {FileName}; keeping defaults.", Path.GetFileName(file));
             }
         }
+    }
+
+    private static bool TryResolveMatchAndCategory(
+        YamlProfileRule rule,
+        out string matchPattern,
+        out string? category)
+    {
+        matchPattern = string.Empty;
+        category = null;
+
+        if (!TaxonomyConstants.TryNormalizeCategory(rule.Category, out category))
+        {
+            return false;
+        }
+
+        // Legacy custom YAML format: direct match_pattern string.
+        if (!string.IsNullOrWhiteSpace(rule.MatchPattern))
+        {
+            matchPattern = rule.MatchPattern.Trim();
+            return true;
+        }
+
+        // Canonical profiles/schema.json format: match: { categories?: [...], keywords?: [...] }.
+        if (rule.Match is null)
+        {
+            return false;
+        }
+
+        var normalizedCategories = new List<string>();
+        foreach (var rawCat in rule.Match.Categories ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(rawCat))
+            {
+                continue;
+            }
+
+            if (!TaxonomyConstants.TryNormalizeCategory(rawCat, out var normCat) || normCat is null)
+            {
+                return false;
+            }
+
+            if (!normalizedCategories.Contains(normCat, StringComparer.Ordinal))
+            {
+                normalizedCategories.Add(normCat);
+            }
+        }
+
+        var normalizedKeywords = new List<string>();
+        foreach (var rawKw in rule.Match.Keywords ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(rawKw))
+            {
+                continue;
+            }
+
+            var normKw = MerchantNormalizer.NormalizeDescription(rawKw);
+            if (!string.IsNullOrEmpty(normKw) && !normalizedKeywords.Contains(normKw, StringComparer.Ordinal))
+            {
+                normalizedKeywords.Add(normKw);
+            }
+        }
+
+        if (normalizedKeywords.Count > 0)
+        {
+            matchPattern = string.Join('|', normalizedKeywords);
+            if (category is null && normalizedCategories.Count == 1)
+            {
+                category = normalizedCategories[0];
+            }
+
+            return true;
+        }
+
+        if (normalizedCategories.Count > 0)
+        {
+            matchPattern = string.Join('|', normalizedCategories.Select(c => $"category:{c}"));
+            return true;
+        }
+
+        return false;
     }
 
     private static string? ResolveProfilesDirectory(string? configuredPath)
@@ -638,9 +760,53 @@ internal sealed class ProfileCatalog
             ])
     ];
 
+    private sealed class BoundedYamlParser(IParser inner, int maxDepth, int maxEvents) : IParser
+    {
+        private int _depth;
+        private int _events;
+
+        public ParsingEvent? Current => inner.Current;
+
+        public bool MoveNext()
+        {
+            if (!inner.MoveNext())
+            {
+                return false;
+            }
+
+            _events++;
+            if (_events > maxEvents)
+            {
+                throw new InvalidDataException($"YAML profile exceeded maximum event limit ({maxEvents}).");
+            }
+
+            var current = inner.Current;
+            if (current is AnchorAlias)
+            {
+                throw new InvalidDataException("YAML aliases are not allowed in profile files.");
+            }
+
+            if (current is MappingStart or SequenceStart)
+            {
+                _depth++;
+                if (_depth > maxDepth)
+                {
+                    throw new InvalidDataException($"YAML profile exceeded maximum nesting depth ({maxDepth}).");
+                }
+            }
+            else if (current is MappingEnd or SequenceEnd)
+            {
+                _depth = Math.Max(0, _depth - 1);
+            }
+
+            return true;
+        }
+    }
+
     private sealed class YamlProfileDocument
     {
         public string? Id { get; set; }
+        public string? Group { get; set; }
         public string? Kind { get; set; }
         public string? Label { get; set; }
         public string? Description { get; set; }
@@ -653,9 +819,16 @@ internal sealed class ProfileCatalog
         public string? Name { get; set; }
         public string? Explanation { get; set; }
         public string? MatchPattern { get; set; }
+        public YamlProfileRuleMatch? Match { get; set; }
         public string? Category { get; set; }
         public string? Essentiality { get; set; }
         public string? Brand { get; set; }
         public int? Priority { get; set; }
+    }
+
+    private sealed class YamlProfileRuleMatch
+    {
+        public List<string>? Categories { get; set; }
+        public List<string>? Keywords { get; set; }
     }
 }

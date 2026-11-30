@@ -8,6 +8,10 @@ namespace GranaPaCa.Modules.Banking;
 
 internal static partial class CsvStatementParser
 {
+    private const int MaxTransactions = 10_000;
+    private const int MaxColumnsPerRow = 64;
+    private const int MaxHeaderScanRows = 15;
+
     private static readonly HashSet<string> DateHeaders = new(StringComparer.Ordinal)
     {
         "data",
@@ -85,14 +89,26 @@ internal static partial class CsvStatementParser
         if (!TryDetectDelimiterAndHeader(
                 cleaned,
                 out var delimiter,
-                out var records,
                 out var headerRowIndex,
                 out var dateCol,
                 out var descriptionCol,
                 out var amountCol,
-                out var externalIdCol))
+                out var externalIdCol,
+                out var headerError))
         {
-            return (false, "Cabeçalho CSV inválido: informe colunas de Data, Descrição e Valor.", null);
+            return (false, headerError ?? "Cabeçalho CSV inválido: informe colunas de Data, Descrição e Valor.", null);
+        }
+
+        if (!TryParseCsvRecords(
+                cleaned,
+                delimiter,
+                maxRecords: headerRowIndex + 1 + MaxTransactions + 5000,
+                maxColumns: MaxColumnsPerRow,
+                stopAtMaxRecords: false,
+                out var records,
+                out var parseLimitError))
+        {
+            return (false, parseLimitError, null);
         }
 
         var transactions = new List<ParsedStatementTransaction>();
@@ -104,6 +120,11 @@ internal static partial class CsvStatementParser
             if (IsBlankRow(row))
             {
                 continue;
+            }
+
+            if (transactions.Count >= MaxTransactions)
+            {
+                return (false, $"O arquivo CSV excede o limite máximo de {MaxTransactions} transações por importação.", null);
             }
 
             var lineNumber = i + 1;
@@ -188,20 +209,20 @@ internal static partial class CsvStatementParser
     private static bool TryDetectDelimiterAndHeader(
         string content,
         out char detectedDelimiter,
-        out List<List<string>> parsedRecords,
         out int headerRowIndex,
         out int dateCol,
         out int descriptionCol,
         out int amountCol,
-        out int externalIdCol)
+        out int externalIdCol,
+        out string? error)
     {
         detectedDelimiter = ';';
-        parsedRecords = [];
         headerRowIndex = -1;
         dateCol = -1;
         descriptionCol = -1;
         amountCol = -1;
         externalIdCol = -1;
+        error = null;
 
         var firstLine = GetFirstNonEmptyLine(content);
         var semicolonCount = CountUnquoted(firstLine, ';');
@@ -211,12 +232,16 @@ internal static partial class CsvStatementParser
 
         foreach (var candidate in candidates)
         {
-            var records = ParseCsvRecords(content, candidate);
-            var maxScan = Math.Min(records.Count, 15);
-
-            for (var r = 0; r < maxScan; r++)
+            // Only parse the first 15 records while probing delimiters so large files are parsed once (BANK-M03).
+            if (!TryParseCsvRecords(content, candidate, maxRecords: MaxHeaderScanRows, maxColumns: MaxColumnsPerRow, stopAtMaxRecords: true, out var previewRecords, out var previewError))
             {
-                var row = records[r];
+                error = previewError;
+                return false;
+            }
+
+            for (var r = 0; r < previewRecords.Count; r++)
+            {
+                var row = previewRecords[r];
                 if (row.Count < 3 || IsBlankRow(row))
                 {
                     continue;
@@ -251,7 +276,6 @@ internal static partial class CsvStatementParser
                 if (dCol >= 0 && descCol >= 0 && amtCol >= 0)
                 {
                     detectedDelimiter = candidate;
-                    parsedRecords = records;
                     headerRowIndex = r;
                     dateCol = dCol;
                     descriptionCol = descCol;
@@ -298,9 +322,17 @@ internal static partial class CsvStatementParser
         return count;
     }
 
-    private static List<List<string>> ParseCsvRecords(string content, char delimiter)
+    private static bool TryParseCsvRecords(
+        string content,
+        char delimiter,
+        int maxRecords,
+        int maxColumns,
+        bool stopAtMaxRecords,
+        out List<List<string>> records,
+        out string? error)
     {
-        var records = new List<List<string>>();
+        records = [];
+        error = null;
         var currentRow = new List<string>();
         var field = new StringBuilder();
         var inQuotes = false;
@@ -338,6 +370,12 @@ internal static partial class CsvStatementParser
             else if (ch == delimiter)
             {
                 currentRow.Add(field.ToString());
+                if (currentRow.Count >= maxColumns)
+                {
+                    error = $"Uma linha do CSV excede o limite máximo de {maxColumns} colunas.";
+                    return false;
+                }
+
                 field.Clear();
             }
             else if (ch == '\r' || ch == '\n')
@@ -350,6 +388,17 @@ internal static partial class CsvStatementParser
                 currentRow.Add(field.ToString());
                 field.Clear();
                 records.Add(currentRow);
+                if (records.Count >= maxRecords)
+                {
+                    if (stopAtMaxRecords)
+                    {
+                        return true;
+                    }
+
+                    error = $"O arquivo CSV excede o limite máximo de {MaxTransactions} transações por importação.";
+                    return false;
+                }
+
                 currentRow = [];
             }
             else
@@ -361,10 +410,16 @@ internal static partial class CsvStatementParser
         if (field.Length > 0 || currentRow.Count > 0)
         {
             currentRow.Add(field.ToString());
+            if (currentRow.Count > maxColumns)
+            {
+                error = $"Uma linha do CSV excede o limite máximo de {maxColumns} colunas.";
+                return false;
+            }
+
             records.Add(currentRow);
         }
 
-        return records;
+        return true;
     }
 
     private static bool IsBlankRow(List<string> row)
