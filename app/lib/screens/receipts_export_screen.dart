@@ -170,6 +170,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     setState(() {
       _exportFormatLabel = 'CSV (RFC 4180)';
       _exportPreview = csv;
+      _revealExportPreview = false;
     });
   }
 
@@ -1038,7 +1039,7 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
               ? null
               : () async {
                   final raw = _controller.text.trim();
-                  final isOfx = raw.toUpperCase().contains('<STMTTRN>');
+                  final isOfx = looksLikeOfx(raw);
                   if (state.isServerMode &&
                       !state.isOffline &&
                       state.isAuthenticated) {

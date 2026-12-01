@@ -49,6 +49,16 @@ AuthTokens _sampleTokens() => AuthTokens(
   ),
 );
 
+AppState _localState({Dataset? dataset}) => AppState(
+  dataset: dataset,
+  preferencesStore: InMemoryPreferencesStore(),
+  encryptedCache: EncryptedCacheStore(
+    storage: InMemoryCacheStorage(),
+    keyStorage: InMemoryCacheStorage(),
+  ),
+  initialMode: AppMode.localDevice,
+);
+
 AppState _serverState(HttpTransport transport) {
   final client = GranaPaCaApiClient(
     transport: transport,
@@ -722,9 +732,34 @@ void main() {
         }
         if (req.method == 'PUT' && req.uri.path == '/api/v1/profiles') {
           final body = jsonDecode(req.body!) as Map<String, dynamic>;
+          final accepted = (body['acceptedRuleIds'] as List<dynamic>? ?? const [])
+              .cast<String>();
+          if (accepted.isEmpty) {
+            return HttpTransportResponse(
+              statusCode: 200,
+              body: jsonEncode({
+                'savedRules': const [],
+                'savedRuleCount': 0,
+                'reclassifiedCount': 0,
+              }),
+            );
+          }
           expect(body['occupations'], contains('desenvolvedor'));
           expect(body['homeTraits'], contains('casa-familia'));
           expect(body['transportModes'], contains('transporte-carro-moto'));
+          expect(
+            accepted,
+            containsAll([
+              'dev-internet-estavel',
+              'dev-ferramentas-nuvem',
+              'dev-equipamento-escritorio',
+              'dev-educacao-tecnica',
+              'family-mercado-mensal',
+              'family-moradia-compartilhada',
+              'vehicle-combustivel',
+              'vehicle-manutencao-seguro',
+            ]),
+          );
           return HttpTransportResponse(
             statusCode: 200,
             body: jsonEncode({
@@ -787,7 +822,7 @@ void main() {
       await state.flushPendingMutations();
       expect(calls, contains('POST /api/v1/alerts/$serverAlertUuid/read'));
 
-      // Profile rules persist via PUT /api/v1/profiles with backend slug IDs
+      // Profile rules persist via PUT /api/v1/profiles with backend slug & YAML template IDs
       const answers = ProfileAnswers(
         occupations: {ProfileOccupation.developer},
         homeTraits: {HomeTrait.withFamily},
@@ -799,6 +834,14 @@ void main() {
       expect(
         state.rules.any((r) => r.id == '77777777-7777-4777-8777-777777777777'),
         isTrue,
+      );
+
+      // Unchecking all profile rules reconciles empty savedRules cleanly
+      state.applyProfileRules(answers, const []);
+      await state.flushPendingMutations();
+      expect(
+        state.rules.where((r) => r.layer == RuleLayer.profile),
+        isEmpty,
       );
 
       // Account purge wipes session & local data
@@ -874,6 +917,13 @@ void main() {
         ),
         throwsA(isA<ApiException>()),
       );
+      expect(
+        () => GranaPaCaApiClient.validateAiProviderBaseUrl(
+          provider: AiProviderKind.ollama,
+          rawUrl: 'http://instance-data./latest/meta-data',
+        ),
+        throwsA(isA<ApiException>()),
+      );
     });
   });
 
@@ -900,7 +950,7 @@ OFXHEADER:100
       expect(parsed.single.amountCents, -150);
       expect(parsed.single.externalFitId, 'FIT-001');
 
-      final state = AppState(initialMode: AppMode.localDevice);
+      final state = _localState();
       addTearDown(state.dispose);
       expect(state.importStatementTransactions(parsed), 1);
       // Re-importing same FITID inserts 0 duplicates!
@@ -911,6 +961,8 @@ OFXHEADER:100
       const csv =
           'Data,Descricao,Valor\n'
           '2026-03-10,"Padaria; Centro <STMTTRN>",-18.50\n';
+      expect(looksLikeOfx(csv), isFalse);
+      expect(looksLikeOfx('<OFX><STMTTRN></STMTTRN></OFX>'), isTrue);
       final parsed = parseStatementImport(csv, accountId: 'acct-1');
       expect(parsed, hasLength(1));
       expect(parsed.single.description, 'Padaria; Centro <STMTTRN>');
@@ -976,7 +1028,7 @@ OFXHEADER:100
     });
 
     testWidgets('AlertsScreen hides currency when hideValues=true and renders empty state', (tester) async {
-      final state = AppState(initialMode: AppMode.localDevice);
+      final state = _localState();
       addTearDown(state.dispose);
       state.setHideValues(true);
 
@@ -1005,15 +1057,19 @@ OFXHEADER:100
       expect(find.textContaining('450'), findsNothing);
     });
 
-    testWidgets('SpendingPlanningTab hides R$ in alert rules while keeping % visible', (tester) async {
-      final state = AppState(initialMode: AppMode.localDevice);
+    testWidgets('SpendingPlanningTab hides R\$ and bare thresholds while keeping % visible and accessible', (tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+      addTearDown(semanticsHandle.dispose);
+
+      final state = _localState();
       addTearDown(state.dispose);
       await state.addCashTransaction(
         description: 'Delivery Pizza',
         amountCents: 15000,
         date: state.spendingMonth,
       );
-      state.addSpendingAlertRuleFromText('me avise quando delivery passar de R\$ 300');
+      // Rule written WITHOUT "R$" or "reais" must still be masked cleanly!
+      state.addSpendingAlertRuleFromText('me avise quando delivery passar de 300');
       state.setHideValues(true);
 
       await tester.pumpWidget(
@@ -1037,9 +1093,22 @@ OFXHEADER:100
 
       expect(find.textContaining('50% do limite'), findsOneWidget);
       expect(find.textContaining('300'), findsNothing);
+      expect(
+        maskAlertExpression('me avise quando delivery passar de 300', true),
+        r'me avise quando delivery passar de R$ •••',
+      );
+      expect(
+        maskedAlertSemanticsLabel('me avise quando delivery passar de 300', true),
+        'me avise quando delivery passar de valor oculto',
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'Ativar alerta .*valor oculto')),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(RegExp(r'\bnull\b')), findsNothing);
     });
 
-    testWidgets('ReceiptsExportScreen hides export preview when hideValues=true and supports >20th target tx', (tester) async {
+    testWidgets('ReceiptsExportScreen hides export preview when hideValues=true, resets reveal on CSV, and supports >20th target tx', (tester) async {
       final txs = [
         for (var i = 1; i <= 25; i++)
           Transaction(
@@ -1065,7 +1134,7 @@ OFXHEADER:100
         transactions: txs,
         today: DateTime(2026, 3, 28),
       );
-      final state = AppState(initialDataset: ds, initialMode: AppMode.localDevice);
+      final state = _localState(dataset: ds);
       addTearDown(state.dispose);
       state.setHideValues(true);
 
@@ -1092,6 +1161,28 @@ OFXHEADER:100
       await tester.pumpAndSettle();
 
       // Export preview must NOT leak raw JSON when hideValues == true
+      expect(find.byKey(const Key('export_preview_hidden_notice')), findsOneWidget);
+      expect(find.byKey(const Key('export_preview_text')), findsNothing);
+
+      // Reveal temporarily, then generate CSV -> reveal flag must reset to false!
+      final revealBtn = find.byKey(const Key('export_preview_reveal_button'));
+      await tester.scrollUntilVisible(
+        revealBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(revealBtn);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('export_preview_text')), findsOneWidget);
+
+      final csvBtn = find.byKey(const Key('export_csv_button'));
+      await tester.scrollUntilVisible(
+        csvBtn,
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(csvBtn);
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('export_preview_hidden_notice')), findsOneWidget);
       expect(find.byKey(const Key('export_preview_text')), findsNothing);
     });

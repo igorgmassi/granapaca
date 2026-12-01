@@ -1587,6 +1587,7 @@ class AppState extends ChangeNotifier {
       _authTokens = result.tokens;
       _mode = AppMode.server;
       _isOffline = false;
+      _simulateNoConnections = false;
       await _preferences.writeHasActiveServerProfile(true);
       notifyListeners();
     }
@@ -1604,6 +1605,7 @@ class AppState extends ChangeNotifier {
     _authTokens = result.tokens;
     _mode = AppMode.server;
     _isOffline = false;
+    _simulateNoConnections = false;
     await _preferences.writeHasActiveServerProfile(true);
     notifyListeners();
     return result;
@@ -2208,12 +2210,7 @@ class AppState extends ChangeNotifier {
 
     try {
       final config = await _apiClient.fetchAiProviderConfig();
-      if (config.provider != AiProviderKind.none ||
-          config.model.isNotEmpty ||
-          config.endpointUrl.isNotEmpty ||
-          config.privacyConsentAccepted) {
-        _aiProviderConfig = config;
-      }
+      _aiProviderConfig = config;
     } on ApiException {
       // Best-effort hydration.
     }
@@ -2229,11 +2226,9 @@ class AppState extends ChangeNotifier {
 
     try {
       final suggestions = await _apiClient.fetchAssistantSuggestions();
-      if (suggestions.isNotEmpty) {
-        _assistantSuggestions
-          ..clear()
-          ..addAll(suggestions);
-      }
+      _assistantSuggestions
+        ..clear()
+        ..addAll(suggestions);
     } on ApiException {
       // Best-effort hydration.
     }
@@ -2523,24 +2518,115 @@ class AppState extends ChangeNotifier {
   };
 
   static const Map<String, List<String>> _localProfileRuleToServerTemplates = {
-    'profile-dev-internet': ['dev-internet'],
-    'profile-dev-notebook': ['dev-hardware', 'dev-cloud-tools', 'dev-education'],
-    'profile-driver-fuel': ['driver-fuel', 'driver-maintenance', 'driver-mobile'],
-    'profile-designer-notebook': ['designer-software', 'designer-internet', 'designer-hardware'],
-    'profile-designer-books': ['designer-hardware'],
-    'profile-student-books': ['student-education', 'student-internet'],
-    'profile-student-rideshare': ['student-transport'],
-    'profile-teacher-books': ['teacher-materials', 'teacher-health'],
-    'profile-teacher-internet': ['teacher-internet'],
-    'profile-alone-bakery': ['home-solo-market', 'home-solo-delivery'],
-    'profile-family-market': ['home-family-market'],
-    'profile-family-home': ['home-family-housing'],
-    'profile-children-pharmacy': ['home-kids-education', 'home-kids-health'],
-    'profile-pets-shop': ['home-pets-care'],
-    'profile-car-fuel': ['transport-own-vehicle'],
-    'profile-transit-fuel': ['transport-public', 'transport-public-apps'],
-    'profile-rideshare-app': ['transport-app-rides'],
-    'profile-bike-rideshare': ['transport-bike', 'transport-bike-apps'],
+    'profile-dev-internet': [
+      'dev-internet-estavel',
+      'dev-ferramentas-nuvem',
+      'dev-internet',
+      'dev-cloud-tools',
+    ],
+    'profile-dev-notebook': [
+      'dev-equipamento-escritorio',
+      'dev-educacao-tecnica',
+      'dev-hardware',
+      'dev-education',
+    ],
+    'profile-driver-fuel': [
+      'driver-combustivel',
+      'driver-manutencao-veiculo',
+      'driver-plano-dados',
+      'driver-lavagem-estetica',
+      'driver-fuel',
+      'driver-maintenance',
+      'driver-mobile',
+    ],
+    'profile-designer-notebook': [
+      'designer-ferramentas-criativas',
+      'designer-internet-armazenamento',
+      'designer-software',
+      'designer-internet',
+      'designer-hardware',
+    ],
+    'profile-designer-books': [
+      'designer-cursos-referencias',
+      'designer-materiais-impressao',
+    ],
+    'profile-student-books': [
+      'student-mensalidade-cursos',
+      'student-livros-materiais',
+      'student-internet-estudo',
+      'student-education',
+      'student-internet',
+    ],
+    'profile-student-rideshare': [
+      'student-transporte-aulas',
+      'student-transport',
+    ],
+    'profile-teacher-books': [
+      'teacher-livros-didaticos',
+      'teacher-formacao-continuada',
+      'teacher-saude-voz',
+      'teacher-materials',
+      'teacher-health',
+    ],
+    'profile-teacher-internet': [
+      'teacher-internet-aulas',
+      'teacher-internet',
+    ],
+    'profile-alone-bakery': [
+      'solo-contas-moradia',
+      'solo-mercado-essencial',
+      'solo-refeicoes-praticas',
+      'home-solo-market',
+      'home-solo-delivery',
+    ],
+    'profile-family-market': [
+      'family-mercado-mensal',
+      'family-saude-plano',
+      'home-family-market',
+    ],
+    'profile-family-home': [
+      'family-moradia-compartilhada',
+      'home-family-housing',
+    ],
+    'profile-children-pharmacy': [
+      'kids-escola-creche',
+      'kids-saude-pediatria',
+      'kids-alimentacao-lanches',
+      'kids-atividades-extras',
+      'home-kids-education',
+      'home-kids-health',
+    ],
+    'profile-pets-shop': [
+      'pets-racao-petshop',
+      'pets-veterinario',
+      'pets-banho-tosa',
+      'home-pets-care',
+    ],
+    'profile-car-fuel': [
+      'vehicle-combustivel',
+      'vehicle-manutencao-seguro',
+      'vehicle-pedagio-estacionamento',
+      'vehicle-lavagem',
+      'transport-own-vehicle',
+    ],
+    'profile-transit-fuel': [
+      'transit-passagens-recarga',
+      'transit-corrida-apoio',
+      'transport-public',
+      'transport-public-apps',
+    ],
+    'profile-rideshare-app': [
+      'ridehail-corridas-rotina',
+      'ridehail-assinatura-desconto',
+      'transport-app-rides',
+    ],
+    'profile-bike-rideshare': [
+      'active-manutencao-bike',
+      'active-calcados-equipamentos',
+      'active-transporte-alternativo',
+      'transport-bike',
+      'transport-bike-apps',
+    ],
   };
 
   void _enqueueServerMutation(Future<void> Function() task) {
@@ -3423,11 +3509,9 @@ class AppState extends ChangeNotifier {
             transportModes: transportModes,
             acceptedRuleIds: acceptedTemplates.toList(growable: false),
           );
-          if (saved.isNotEmpty) {
-            _rules.removeWhere((r) => r.layer == RuleLayer.profile);
-            _rules.addAll(saved);
-            _recompute();
-          }
+          _rules.removeWhere((r) => r.layer == RuleLayer.profile);
+          _rules.addAll(saved);
+          _recompute();
           await _persistEncryptedCache();
           notifyListeners();
         } on ApiException {
@@ -3763,8 +3847,7 @@ class AppState extends ChangeNotifier {
           body:
               'Em ${formatMonthYear(month)}, o gasto acumulado chegou a '
               '${formatBrl(eval.currentCents)}, acima do limite de '
-              '${formatBrl(rule.thresholdCents)} configurado em '
-              '"${rule.rawExpression}".',
+              '${formatBrl(rule.thresholdCents)} (${rule.label}).',
           dateLabel: formatFullDate(_dataset.today),
           target: AlertTarget.spending,
         ),

@@ -1288,10 +1288,19 @@ class GranaPaCaApiClient {
       (o[0] == 192 && o[1] == 168) ||
       (o[0] == 100 && o[1] >= 64 && o[1] <= 127);
 
+  static String _normalizeHost(String rawHost) {
+    var normalized = rawHost.trim().toLowerCase();
+    if (normalized.startsWith('[') && normalized.endsWith(']')) {
+      normalized = normalized.substring(1, normalized.length - 1);
+    }
+    while (normalized.endsWith('.')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized;
+  }
+
   static bool _isBlockedMetadataOrLinkLocalHost(String rawHost) {
-    final normalized = rawHost.startsWith('[') && rawHost.endsWith(']')
-        ? rawHost.substring(1, rawHost.length - 1).toLowerCase()
-        : rawHost.toLowerCase();
+    final normalized = _normalizeHost(rawHost);
 
     if (normalized == 'metadata.google.internal' ||
         normalized == 'metadata.goog' ||
@@ -1345,9 +1354,7 @@ class GranaPaCaApiClient {
   }
 
   static bool _isLoopbackOrPrivateHost(String host) {
-    final normalized = host.startsWith('[') && host.endsWith(']')
-        ? host.substring(1, host.length - 1).toLowerCase()
-        : host.toLowerCase();
+    final normalized = _normalizeHost(host);
     if (normalized == 'localhost' ||
         normalized == '::1' ||
         normalized == 'host.docker.internal' ||

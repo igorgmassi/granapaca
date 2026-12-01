@@ -729,11 +729,19 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                       data.transactions,
                       month,
                     );
-                    final maskedLabel = maskCurrencyText(
+                    final maskedLabel = maskAlertExpression(
                       rule.label,
                       state.hideValues,
                     );
-                    final maskedExpr = maskCurrencyText(
+                    final maskedExpr = maskAlertExpression(
+                      rule.rawExpression,
+                      state.hideValues,
+                    );
+                    final labelSemantics = maskedAlertSemanticsLabel(
+                      rule.label,
+                      state.hideValues,
+                    );
+                    final exprSemantics = maskedAlertSemanticsLabel(
                       rule.rawExpression,
                       state.hideValues,
                     );
@@ -745,10 +753,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                           Expanded(
                             child: Text(
                               maskedLabel,
-                              semanticsLabel: maskedSemanticsLabel(
-                                rule.label,
-                                state.hideValues,
-                              ),
+                              semanticsLabel: labelSemantics,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -781,7 +786,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         '"$maskedExpr" · '
                         '${formatPercent(eval.ratio, decimals: 0)} do limite',
                         semanticsLabel: state.hideValues
-                            ? '${maskedSemanticsLabel(rule.rawExpression, true)} · '
+                            ? '${exprSemantics ?? maskedExpr} · '
                                   '${formatPercent(eval.ratio, decimals: 0)} do limite'
                             : null,
                         style: TextStyle(
@@ -793,7 +798,8 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Semantics(
-                            label: 'Ativar alerta $maskedLabel',
+                            label:
+                                'Ativar alerta ${labelSemantics ?? maskedLabel}',
                             child: Switch(
                               value: rule.isActive,
                               onChanged: (v) =>

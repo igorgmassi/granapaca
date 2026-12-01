@@ -1339,7 +1339,7 @@ BackupPayload parseBackupJson(String raw) {
           'Identificador duplicado encontrado no backup para "${tx.description}".',
         );
       }
-      if (tx.amountCents.abs() > maxSafeCents) {
+      if (tx.amountCents < -maxSafeCents || tx.amountCents > maxSafeCents) {
         throw FormatException(
           'Valor fora do limite seguro no backup para "${tx.description}".',
         );
@@ -1384,7 +1384,7 @@ BackupPayload parseBackupJson(String raw) {
     for (final tx in transactions) {
       final resolvedSplits = splitsByTxId[tx.id] ?? tx.splits;
       for (final s in resolvedSplits) {
-        if (s.amountCents.abs() > maxSafeCents) {
+        if (s.amountCents < -maxSafeCents || s.amountCents > maxSafeCents) {
           throw FormatException(
             'Valor de divisão fora do limite seguro no backup para "${tx.description}".',
           );
@@ -1562,8 +1562,12 @@ int? _parseOfxAmountToCents(String raw) {
   return negative ? -total : total;
 }
 
-bool _looksLikeOfx(String trimmed) {
-  final upper = trimmed.toUpperCase();
+/// Returns true when [raw] is a genuine OFX bank statement (header/tag
+/// structure or unquoted `<STMTTRN>`), avoiding false positives on CSV files
+/// whose quoted description text contains `<STMTTRN>`.
+bool looksLikeOfx(String raw) {
+  final upper = raw.trim().toUpperCase();
+  if (upper.isEmpty) return false;
   if (upper.startsWith('OFXHEADER') ||
       upper.startsWith('<OFX') ||
       upper.startsWith('<?XML') ||
@@ -1628,7 +1632,7 @@ List<Transaction> parseStatementImport(
   final result = <Transaction>[];
 
   // Path 1: OFX
-  if (_looksLikeOfx(trimmed)) {
+  if (looksLikeOfx(trimmed)) {
     final blocks = RegExp(
       r'<STMTTRN>([\s\S]*?)(?:</STMTTRN>|(?=<STMTTRN>)|$)',
       caseSensitive: false,

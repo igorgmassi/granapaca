@@ -106,6 +106,28 @@ String? maskedSemanticsLabel(String text, bool hideValues) {
   return masked.replaceAll(r'R$ •••', 'valor oculto');
 }
 
+/// Masks both explicit BRL figures AND bare numeric threshold literals (e.g.
+/// `"me avise quando delivery passar de 300"`) inside custom spending-alert
+/// expressions when [hideValues] is enabled, while leaving percentages intact.
+final RegExp _bareThresholdNumberPattern = RegExp(
+  r'(?<![\w%])[-−+]?\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?!\s*%|\w)',
+);
+
+String maskAlertExpression(String text, bool hideValues) {
+  if (!hideValues || text.isEmpty) return text;
+  final currencyMasked = maskCurrencyText(text, true);
+  return currencyMasked.replaceAll(_bareThresholdNumberPattern, r'R$ •••');
+}
+
+/// Screen-reader label for custom spending alert titles/expressions replacing
+/// every masked monetary token with `"valor oculto"` when [hideValues] is true.
+String? maskedAlertSemanticsLabel(String text, bool hideValues) {
+  if (!hideValues) return null;
+  final masked = maskAlertExpression(text, true);
+  if (!masked.contains(r'R$ •••')) return null;
+  return masked.replaceAll(r'R$ •••', 'valor oculto');
+}
+
 /// Current balance (or negative open bill for a credit card) of one account.
 /// Prefers the server-provided [Account.currentBalanceCents] snapshot when
 /// present (e.g. Pluggy Open Finance balances).
