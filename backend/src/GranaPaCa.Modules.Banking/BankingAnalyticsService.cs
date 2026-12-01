@@ -47,13 +47,14 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
         {
             if (string.Equals(acc.Kind, "credit_card", StringComparison.Ordinal))
             {
-                cardBillCents += acc.OpenBillCents > 0
+                var cardAmount = acc.OpenBillCents > 0
                     ? acc.OpenBillCents
-                    : Math.Max(0, -acc.BalanceCents);
+                    : Math.Max(0L, SafeNegate(acc.BalanceCents));
+                cardBillCents = SafeAdd(cardBillCents, cardAmount);
             }
             else
             {
-                balanceCents += acc.BalanceCents;
+                balanceCents = SafeAdd(balanceCents, acc.BalanceCents);
             }
         }
 
@@ -141,7 +142,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
         {
             if (string.Equals(tx.EffectiveKind, "income", StringComparison.Ordinal))
             {
-                receivedCents += tx.AmountCents;
+                receivedCents = SafeAdd(receivedCents, tx.AmountCents);
                 continue;
             }
 
@@ -150,25 +151,25 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 continue;
             }
 
-            var txSpent = -tx.AmountCents;
-            spentCents += txSpent;
+            var txSpent = SafeNegate(tx.AmountCents);
+            spentCents = SafeAdd(spentCents, txSpent);
 
             if (tx.EffectiveIsAtypical)
             {
-                atypicalSpentCents += txSpent;
+                atypicalSpentCents = SafeAdd(atypicalSpentCents, txSpent);
             }
 
-            dailySpending[tx.OccurredOn] = dailySpending.GetValueOrDefault(tx.OccurredOn) + txSpent;
+            dailySpending[tx.OccurredOn] = SafeAdd(dailySpending.GetValueOrDefault(tx.OccurredOn), txSpent);
 
             if (splitsByTx.TryGetValue(tx.Id, out var txSplits) && txSplits.Count > 0)
             {
                 foreach (var part in txSplits)
                 {
-                    var partSpent = -part.AmountCents;
+                    var partSpent = SafeNegate(part.AmountCents);
                     var partCategory = part.Category ?? tx.EffectiveCategory ?? "uncategorized";
                     var partEssentiality = part.Essentiality ?? tx.EffectiveEssentiality;
 
-                    spentByCategory[partCategory] = spentByCategory.GetValueOrDefault(partCategory) + partSpent;
+                    spentByCategory[partCategory] = SafeAdd(spentByCategory.GetValueOrDefault(partCategory), partSpent);
                     AccumulateEssentiality(
                         partEssentiality,
                         partSpent,
@@ -180,7 +181,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             else
             {
                 var category = tx.EffectiveCategory ?? "uncategorized";
-                spentByCategory[category] = spentByCategory.GetValueOrDefault(category) + txSpent;
+                spentByCategory[category] = SafeAdd(spentByCategory.GetValueOrDefault(category), txSpent);
                 AccumulateEssentiality(
                     tx.EffectiveEssentiality,
                     txSpent,
@@ -208,7 +209,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             balanceCents,
             spentCents,
             receivedCents,
-            receivedCents - spentCents,
+            SafeSubtract(receivedCents, spentCents),
             cardBillCents,
             essentialSpentCents,
             importantSpentCents,
@@ -256,10 +257,42 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             },
             cancellationToken: cancellationToken))).ToList();
 
+        var txIds = rows.Select(r => r.Id).ToArray();
         var tagsByTx = await BankingQueries.LoadTagsByTransactionIdsAsync(
             connection,
-            rows.Select(r => r.Id).ToArray(),
+            txIds,
             cancellationToken);
+
+        var splitsByTx = new Dictionary<Guid, IReadOnlyList<BankingTransactionSplitFact>>();
+        if (txIds.Length > 0)
+        {
+            var splitRows = await connection.QueryAsync<SplitFactRow>(new CommandDefinition(
+                """
+                SELECT
+                    transaction_id AS TransactionId,
+                    description AS Description,
+                    amount_cents AS AmountCents,
+                    category AS Category,
+                    essentiality AS Essentiality
+                FROM banking.transaction_split
+                WHERE transaction_id = ANY(@TransactionIds)
+                ORDER BY transaction_id ASC, part_index ASC
+                """,
+                new { TransactionIds = txIds },
+                cancellationToken: cancellationToken));
+
+            splitsByTx = splitRows
+                .GroupBy(s => s.TransactionId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<BankingTransactionSplitFact>)g
+                        .Select(s => new BankingTransactionSplitFact(
+                            s.Description,
+                            s.AmountCents,
+                            s.Category,
+                            s.Essentiality))
+                        .ToList());
+        }
 
         return rows
             .Select(r => new BankingTransactionFact(
@@ -275,7 +308,8 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 r.Essentiality,
                 r.PaymentMethod,
                 r.IsAtypical,
-                tagsByTx.TryGetValue(r.Id, out var tags) ? tags : []))
+                tagsByTx.TryGetValue(r.Id, out var tags) ? tags : [],
+                splitsByTx.TryGetValue(r.Id, out var splits) ? splits : null))
             .ToList();
     }
 
@@ -369,7 +403,32 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             return (400, "Informe a lista de partes do rateio.", null);
         }
 
+        if (splits.Count > 100)
+        {
+            return (400, "Um rateio pode conter no máximo 100 partes.", null);
+        }
+
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
+
+        // Lock parent transaction row inside transaction so concurrent version/split writes cannot violate exact-cent sum (BANK-M05).
+        var lockedTxId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
+            """
+            SELECT id
+            FROM banking.transaction
+            WHERE id = @TransactionId
+              AND household_id = @HouseholdId
+            FOR UPDATE
+            """,
+            new { TransactionId = transactionId, HouseholdId = householdId },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
+        if (!lockedTxId.HasValue)
+        {
+            await dbTx.RollbackAsync(cancellationToken);
+            return (404, "Transação não encontrada.", null);
+        }
 
         var txAmount = await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
             """
@@ -379,10 +438,12 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
               AND household_id = @HouseholdId
             """,
             new { TransactionId = transactionId, HouseholdId = householdId },
+            transaction: dbTx,
             cancellationToken: cancellationToken));
 
         if (!txAmount.HasValue)
         {
+            await dbTx.RollbackAsync(cancellationToken);
             return (404, "Transação não encontrada.", null);
         }
 
@@ -398,16 +459,26 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             {
                 if (string.IsNullOrWhiteSpace(part.Description))
                 {
+                    await dbTx.RollbackAsync(cancellationToken);
                     return (400, "Informe a descrição de cada parte do rateio.", null);
                 }
 
-                if (part.AmountCents == 0)
+                var trimmedDesc = part.Description.Trim();
+                if (trimmedDesc.Length > 255)
                 {
+                    await dbTx.RollbackAsync(cancellationToken);
+                    return (400, "A descrição de cada parte do rateio deve ter no máximo 255 caracteres.", null);
+                }
+
+                if (part.AmountCents == 0 || part.AmountCents == long.MinValue)
+                {
+                    await dbTx.RollbackAsync(cancellationToken);
                     return (400, "Cada parte do rateio deve ter valor diferente de zero.", null);
                 }
 
                 if (Math.Sign(part.AmountCents) != expectedSign)
                 {
+                    await dbTx.RollbackAsync(cancellationToken);
                     return (400, "Todas as partes do rateio devem ter o mesmo sinal da transação.", null);
                 }
 
@@ -417,6 +488,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                     normalizedCategory = part.Category.Trim().ToLowerInvariant();
                     if (!BankingTaxonomy.EditableCategories.Contains(normalizedCategory))
                     {
+                        await dbTx.RollbackAsync(cancellationToken);
                         return (400, "Categoria inválida em uma das partes do rateio.", null);
                     }
                 }
@@ -427,6 +499,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                     normalizedEssentiality = part.Essentiality.Trim().ToLowerInvariant();
                     if (!BankingTaxonomy.Essentialities.Contains(normalizedEssentiality))
                     {
+                        await dbTx.RollbackAsync(cancellationToken);
                         return (400, "Essencialidade inválida em uma das partes do rateio; use essential, important ou flexible.", null);
                     }
                 }
@@ -437,21 +510,21 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 }
                 catch (OverflowException)
                 {
+                    await dbTx.RollbackAsync(cancellationToken);
                     return (400, "A soma das partes do rateio excede o limite suportado.", null);
                 }
 
-                normalized.Add((part.Description.Trim(), part.AmountCents, normalizedCategory, normalizedEssentiality));
+                normalized.Add((trimmedDesc, part.AmountCents, normalizedCategory, normalizedEssentiality));
             }
 
             if (runningTotal != expectedTotal)
             {
+                await dbTx.RollbackAsync(cancellationToken);
                 return (400, "A soma das partes do rateio deve ser exatamente igual ao valor da transação.", null);
             }
         }
 
         var insertedParts = new List<TransactionSplitDto>(normalized.Count);
-
-        await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
 
         await connection.ExecuteAsync(new CommandDefinition(
             "DELETE FROM banking.transaction_split WHERE transaction_id = @TransactionId",
@@ -509,6 +582,12 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 createdAt));
         }
 
+        await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE banking.transaction SET updated_at = now() WHERE id = @TransactionId",
+            new { TransactionId = transactionId },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
         await dbTx.CommitAsync(cancellationToken);
 
         return (200, null, new TransactionSplitsResponse(transactionId, expectedTotal, insertedParts));
@@ -524,13 +603,13 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
         switch (essentiality)
         {
             case "essential":
-                essentialSpentCents += spentCents;
+                essentialSpentCents = SafeAdd(essentialSpentCents, spentCents);
                 break;
             case "important":
-                importantSpentCents += spentCents;
+                importantSpentCents = SafeAdd(importantSpentCents, spentCents);
                 break;
             case "flexible":
-                flexibleSpentCents += spentCents;
+                flexibleSpentCents = SafeAdd(flexibleSpentCents, spentCents);
                 break;
         }
     }
@@ -567,7 +646,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 priorSinglePerMonth[group.Key.Merchant] = amounts;
             }
 
-            amounts.Add(-items[0].AmountCents);
+            amounts.Add(SafeNegate(items[0].AmountCents));
         }
 
         var currentMerchantCounts = monthTxs
@@ -583,7 +662,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 continue;
             }
 
-            var spent = -tx.AmountCents;
+            var spent = SafeNegate(tx.AmountCents);
             if (spent <= 0)
             {
                 continue;
@@ -591,7 +670,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
 
             if (tx.InstallmentTotal is > 1)
             {
-                recurring += spent;
+                recurring = SafeAdd(recurring, spent);
                 continue;
             }
 
@@ -603,13 +682,40 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
 
             if (currentMerchantCounts.GetValueOrDefault(merchant) == 1 &&
                 priorSinglePerMonth.TryGetValue(merchant, out var priorAmounts) &&
-                priorAmounts.Any(prior => Math.Abs(prior - spent) * 4 <= Math.Max(prior, spent)))
+                priorAmounts.Any(prior => Math.Abs((decimal)prior - spent) * 4m <= Math.Max(prior, spent)))
             {
-                recurring += spent;
+                recurring = SafeAdd(recurring, spent);
             }
         }
 
         return recurring;
+    }
+
+    private static long SafeNegate(long value) =>
+        value == long.MinValue ? long.MaxValue : -value;
+
+    private static long SafeAdd(long a, long b)
+    {
+        try
+        {
+            return checked(a + b);
+        }
+        catch (OverflowException)
+        {
+            return b >= 0 ? long.MaxValue : long.MinValue;
+        }
+    }
+
+    private static long SafeSubtract(long a, long b)
+    {
+        try
+        {
+            return checked(a - b);
+        }
+        catch (OverflowException)
+        {
+            return b < 0 ? long.MaxValue : long.MinValue;
+        }
     }
 
     private sealed record AccountBalanceRow(
@@ -630,6 +736,13 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
 
     private sealed record SplitPartRow(
         Guid TransactionId,
+        long AmountCents,
+        string? Category,
+        string? Essentiality);
+
+    private sealed record SplitFactRow(
+        Guid TransactionId,
+        string Description,
         long AmountCents,
         string? Category,
         string? Essentiality);

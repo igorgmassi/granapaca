@@ -89,6 +89,13 @@ internal static class AccountPurgeEndpoints
             await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
             await using (var transaction = await connection.BeginTransactionAsync(cancellationToken))
             {
+                // Serialize purge against background sync/monitoring writes for this household (BANK-M07).
+                await connection.ExecuteAsync(new CommandDefinition(
+                    "SELECT pg_advisory_xact_lock(@HouseholdLockKey)",
+                    new { HouseholdLockKey = HouseholdLockKey.Compute(householdId) },
+                    transaction: transaction,
+                    cancellationToken: cancellationToken));
+
                 // Authorize deletion of append-only provider versions and adjustments within this transaction (ADR-012).
                 await connection.ExecuteAsync(new CommandDefinition(
                     "SELECT set_config('granapaca.purge', 'on', true)",

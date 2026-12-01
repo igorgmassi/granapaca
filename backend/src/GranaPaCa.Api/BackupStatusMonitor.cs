@@ -1,10 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
+using Dapper;
 using GranaPaCa.Modules.Alerts.Contracts;
+using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Identity.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace GranaPaCa.Api;
 
@@ -120,6 +123,7 @@ internal static class BackupStatusParser
 
 internal sealed class BackupStatusMonitor(
     IConfiguration configuration,
+    NpgsqlDataSource dataSource,
     IHouseholdDirectory householdDirectory,
     IAlertPublisher alertPublisher,
     ILogger<BackupStatusMonitor> logger)
@@ -193,6 +197,23 @@ internal sealed class BackupStatusMonitor(
                 var message = BuildFailureMessage(snapshot);
                 foreach (var householdId in householdIds)
                 {
+                    // Coordinate with AccountPurgeEndpoints via shared household advisory lock so a purged
+                    // household never receives an orphaned backup alert (BANK-M07).
+                    await using var lockConn = await dataSource.OpenConnectionAsync(cancellationToken);
+                    await using var lockTx = await lockConn.BeginTransactionAsync(cancellationToken);
+
+                    await lockConn.ExecuteAsync(new CommandDefinition(
+                        "SELECT pg_advisory_xact_lock_shared(@HouseholdLockKey)",
+                        new { HouseholdLockKey = HouseholdLockKey.Compute(householdId) },
+                        transaction: lockTx,
+                        cancellationToken: cancellationToken));
+
+                    if (await householdDirectory.GetPrivacyProfileAsync(householdId, cancellationToken) is null)
+                    {
+                        await lockTx.CommitAsync(cancellationToken);
+                        continue;
+                    }
+
                     await alertPublisher.RaiseAsync(
                         new AlertRequest(
                             householdId,
@@ -203,6 +224,8 @@ internal sealed class BackupStatusMonitor(
                             message,
                             AlertActionTarget),
                         cancellationToken);
+
+                    await lockTx.CommitAsync(cancellationToken);
                 }
             }
             else

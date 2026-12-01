@@ -51,20 +51,6 @@ internal sealed class BankingPurgeService : IBankingPurgeService
             transaction: transaction,
             cancellationToken: cancellationToken));
 
-        // Clear self-referencing adjustment undo links before deleting adjustments.
-        await connection.ExecuteAsync(new CommandDefinition(
-            """
-            UPDATE banking.adjustment a
-            SET undoes_id = NULL
-            FROM banking.transaction t
-            WHERE a.transaction_id = t.id
-              AND t.household_id = @HouseholdId
-              AND a.undoes_id IS NOT NULL
-            """,
-            param,
-            transaction: transaction,
-            cancellationToken: cancellationToken));
-
         await connection.ExecuteAsync(new CommandDefinition(
             """
             DELETE FROM banking.adjustment a

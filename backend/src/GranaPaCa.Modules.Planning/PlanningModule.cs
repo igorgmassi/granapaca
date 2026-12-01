@@ -13,6 +13,8 @@ public static class PlanningModule
     {
         services.AddScoped<PlanningService>();
         services.AddScoped<IPlanningReader>(sp => sp.GetRequiredService<PlanningService>());
+        services.AddScoped<IPlanningAlertEvaluator>(sp => sp.GetRequiredService<PlanningService>());
+        services.AddScoped<IPlanningBackupReader>(sp => sp.GetRequiredService<PlanningService>());
         services.AddScoped<IPlanningPurgeService>(sp => sp.GetRequiredService<PlanningService>());
         return services;
     }
@@ -260,6 +262,40 @@ public static class PlanningModule
         .WithName("CreateSpendingAlertRule")
         .Produces<SpendingAlertRuleDto>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapPatch("/alert-rules/{id:guid}", async (
+            Guid id,
+            UpdateSpendingAlertRuleRequest? request,
+            ClaimsPrincipal user,
+            PlanningService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (statusCode, error, data) = await service.UpdateAlertRuleAsync(householdId, id, request, cancellationToken);
+            return statusCode switch
+            {
+                200 => Results.Ok(data),
+                404 => Results.Problem(
+                    title: "Regra de alerta não encontrada",
+                    detail: error ?? "Regra de alerta não encontrada.",
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = "alert_rule_not_found" }),
+                _ => Results.Problem(
+                    title: "Atualização de regra de alerta inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_alert_rule_update" })
+            };
+        })
+        .WithName("UpdateSpendingAlertRule")
+        .Produces<SpendingAlertRuleDto>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .Produces(StatusCodes.Status401Unauthorized);
 
         group.MapDelete("/alert-rules/{id:guid}", async (

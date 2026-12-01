@@ -5,6 +5,7 @@ using GranaPaCa.Modules.Alerts;
 using GranaPaCa.Modules.Assistant;
 using GranaPaCa.Modules.Assistant.Contracts;
 using GranaPaCa.Modules.Banking;
+using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Categorization;
 using GranaPaCa.Modules.Identity;
 using GranaPaCa.Modules.Keyring;
@@ -66,6 +67,9 @@ public sealed class Program
         builder.Services.AddBankingModule(builder.Configuration);
         builder.Services.AddPlanningModule();
         builder.Services.AddReceiptsModule(builder.Configuration);
+        builder.Services.AddScoped<IPostSyncAlertEvaluator, PostSyncAlertEvaluatorAdapter>();
+        builder.Services.AddScoped<IBackupSupplementalReader, BackupSupplementalReaderAdapter>();
+        builder.Services.AddSingleton<IHouseholdExistenceGuard, HouseholdExistenceGuardAdapter>();
         builder.Services.AddSingleton<IAssistantIdentityReader, HouseholdIdentityReaderAdapter>();
         builder.Services.AddAssistantModule(builder.Configuration);
         builder.Services.AddSingleton<BackupStatusMonitor>();

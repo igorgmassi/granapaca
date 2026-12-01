@@ -60,6 +60,8 @@ internal static class StatementIdHelper
 
 internal static partial class OfxStatementParser
 {
+    private const int MaxTransactions = 10_000;
+
     public static (bool Ok, string? Error, ParsedStatement? Statement) Parse(
         string content,
         TimeZoneInfo instanceTimeZone)
@@ -117,6 +119,11 @@ internal static partial class OfxStatementParser
         if (txBlocks.Count == 0)
         {
             return (false, "Nenhuma transação encontrada no arquivo OFX.", null);
+        }
+
+        if (txBlocks.Count > MaxTransactions)
+        {
+            return (false, $"O arquivo OFX excede o limite máximo de {MaxTransactions} transações por importação.", null);
         }
 
         var transactions = new List<ParsedStatementTransaction>(txBlocks.Count);
@@ -449,10 +456,17 @@ internal static partial class OfxStatementParser
             return true;
         }
 
-        var dto = new DateTimeOffset(year, month, day, hour, minute, second, offset);
-        var local = TimeZoneInfo.ConvertTime(dto, instanceTimeZone);
-        date = DateOnly.FromDateTime(local.Date);
-        return true;
+        try
+        {
+            var dto = new DateTimeOffset(year, month, day, hour, minute, second, offset);
+            var local = TimeZoneInfo.ConvertTime(dto, instanceTimeZone);
+            date = DateOnly.FromDateTime(local.Date);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     private static bool TryParseOfxOffset(string rawOffset, out TimeSpan offset)
@@ -481,21 +495,29 @@ internal static partial class OfxStatementParser
             if (parts.Length == 2 &&
                 int.TryParse(parts[0], CultureInfo.InvariantCulture, out var h) &&
                 int.TryParse(parts[1], CultureInfo.InvariantCulture, out var m) &&
-                h <= 14 && m <= 59)
+                h >= 0 && h <= 14 && m >= 0 && m <= 59)
             {
-                offset = new TimeSpan(sign * h, sign * m, 0);
-                return true;
+                var candidate = new TimeSpan(sign * h, sign * m, 0);
+                if (candidate.Duration() <= TimeSpan.FromHours(14))
+                {
+                    offset = candidate;
+                    return true;
+                }
             }
 
             return false;
         }
 
         if (decimal.TryParse(trimmed, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var hoursDec) &&
-            hoursDec <= 14m)
+            hoursDec >= 0m && hoursDec <= 14m)
         {
             var totalMinutes = (int)Math.Round(hoursDec * 60m, MidpointRounding.AwayFromZero);
-            offset = TimeSpan.FromMinutes(sign * totalMinutes);
-            return true;
+            var candidate = TimeSpan.FromMinutes(sign * totalMinutes);
+            if (candidate.Duration() <= TimeSpan.FromHours(14))
+            {
+                offset = candidate;
+                return true;
+            }
         }
 
         return false;

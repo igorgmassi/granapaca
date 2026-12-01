@@ -33,6 +33,7 @@ internal sealed class AlertsDeltaReader : IAlertsDeltaReader
                       resolved_at,
                       GREATEST(
                           created_at,
+                          updated_at,
                           COALESCE(read_at, created_at),
                           COALESCE(resolved_at, created_at)
                       ) AS updated_at
@@ -71,6 +72,7 @@ internal sealed class AlertsDeltaReader : IAlertsDeltaReader
                   resolved_at AS ResolvedAt,
                   GREATEST(
                       created_at,
+                      updated_at,
                       COALESCE(read_at, created_at),
                       COALESCE(resolved_at, created_at)
                   ) AS UpdatedAt

@@ -19,7 +19,9 @@ internal sealed class BankingSyncService(
     IEnvelopeEncryptor envelopeEncryptor,
     IAlertPublisher alertPublisher,
     IConfiguration configuration,
-    ILogger<BankingSyncService> logger) : IBankingSyncTrigger, ITransactionReclassifier
+    ILogger<BankingSyncService> logger,
+    IPostSyncAlertEvaluator? postSyncAlertEvaluator = null,
+    IHouseholdExistenceGuard? householdExistenceGuard = null) : IBankingSyncTrigger, ITransactionReclassifier
 {
     private const string RawPayloadPurpose = "banking.raw_payload";
     private const int MaxImportBytes = 5 * 1024 * 1024;
@@ -31,6 +33,12 @@ internal sealed class BankingSyncService(
         Guid householdId,
         CancellationToken cancellationToken = default)
     {
+        if (householdExistenceGuard is not null &&
+            !await householdExistenceGuard.HouseholdExistsAsync(householdId, cancellationToken))
+        {
+            return new SyncSummary(0, 0, 0, 0, 0, 0, 0);
+        }
+
         var connections = await LoadConnectionsAsync(householdId, cancellationToken);
 
         if (!pluggyProvider.IsConfigured && connections.Count == 0)
@@ -121,9 +129,16 @@ internal sealed class BankingSyncService(
                 fetched.LastErrorCode,
                 cancellationToken);
 
+            var canMarkMissingAsRemoved = string.Equals(effectiveStatus, "up_to_date", StringComparison.Ordinal);
+
             foreach (var account in fetched.Accounts)
             {
-                var ingest = await IngestAccountAsync(householdId, conn.Id, account, cancellationToken);
+                var ingest = await IngestAccountAsync(
+                    householdId,
+                    conn.Id,
+                    account,
+                    cancellationToken,
+                    markMissingAsRemoved: canMarkMissingAsRemoved && !account.IsTransactionsTruncated);
                 accountsSynced++;
                 transactionsInserted += ingest.Inserted;
                 transactionsVersioned += ingest.Versioned;
@@ -140,6 +155,8 @@ internal sealed class BankingSyncService(
         }
 
         var (_, transfersLinked) = await ReclassifyAndLinkInternalAsync(householdId, cancellationToken);
+
+        await EvaluatePostSyncAlertsBestEffortAsync(householdId, cancellationToken);
 
         logger.LogInformation(
             "Household sync finished: connections={Connections} accounts={Accounts} inserted={Inserted} versioned={Versioned} removed={Removed} transfers={Transfers} failed={Failed}",
@@ -343,6 +360,8 @@ internal sealed class BankingSyncService(
             recordBalanceSnapshot: statement.LedgerBalanceCents.HasValue);
 
         var (_, transfersLinked) = await ReclassifyAndLinkInternalAsync(householdId, cancellationToken);
+
+        await EvaluatePostSyncAlertsBestEffortAsync(householdId, cancellationToken);
 
         var uncategorizedCount = 0;
         if (ingest.SeenTransactionIds.Count > 0)
@@ -604,6 +623,23 @@ internal sealed class BankingSyncService(
     {
         await using var dbConn = await dataSource.OpenConnectionAsync(cancellationToken);
 
+        // Open transaction, acquire shared household advisory lock, and verify household existence BEFORE
+        // creating accounts, balance snapshots, DEKs, or card bills so concurrent purge never leaves orphans (BANK-M07).
+        await using var dbTx = await dbConn.BeginTransactionAsync(cancellationToken);
+
+        await dbConn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock_shared(@HouseholdLockKey)",
+            new { HouseholdLockKey = HouseholdLockKey.Compute(householdId) },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
+        if (householdExistenceGuard is not null &&
+            !await householdExistenceGuard.HouseholdExistsAsync(householdId, cancellationToken))
+        {
+            await dbTx.RollbackAsync(cancellationToken);
+            return new AccountIngestCounts(Guid.Empty, 0, 0, 0, 0, []);
+        }
+
         // 1. Upsert account
         var accountId = await dbConn.ExecuteScalarAsync<Guid>(new CommandDefinition(
             """
@@ -656,6 +692,14 @@ internal sealed class BankingSyncService(
                 account.Currency,
                 account.OpeningBalanceCents
             },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
+        // Serialize concurrent ingestion for this account (BANK-H01).
+        await dbConn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(@AccountLockKey)",
+            new { AccountLockKey = HouseholdLockKey.Compute(accountId, scope: 2) },
+            transaction: dbTx,
             cancellationToken: cancellationToken));
 
         // 2. Append balance snapshot when provided by the feed
@@ -672,6 +716,7 @@ internal sealed class BankingSyncService(
                     AccountId = accountId,
                     BalanceCents = account.CurrentBalanceCents
                 },
+                transaction: dbTx,
                 cancellationToken: cancellationToken));
         }
 
@@ -683,6 +728,7 @@ internal sealed class BankingSyncService(
             WHERE account_id = @AccountId
             """,
             new { AccountId = accountId },
+            transaction: dbTx,
             cancellationToken: cancellationToken)))
             .ToDictionary(b => b.ExternalBillId, b => b.Id, StringComparer.Ordinal);
 
@@ -750,12 +796,13 @@ internal sealed class BankingSyncService(
                     bill.IsOpen,
                     RawPayloadEnc = encryptedBill
                 },
+                transaction: dbTx,
                 cancellationToken: cancellationToken));
 
             billIdMap[bill.ExternalBillId] = billId;
         }
 
-        // 4. Load existing transaction sources and latest versions for append-only ingestion (ADR-012)
+        // 4. Load existing transaction sources and latest versions inside the locked transaction (ADR-012, BANK-H01).
         var existingSources = (await dbConn.QueryAsync<ExistingSourceRow>(new CommandDefinition(
             """
             SELECT
@@ -766,6 +813,7 @@ internal sealed class BankingSyncService(
             WHERE account_id = @AccountId
             """,
             new { AccountId = accountId },
+            transaction: dbTx,
             cancellationToken: cancellationToken)))
             .ToDictionary(s => (s.Source, s.ExternalId), s => s.TransactionId);
 
@@ -792,15 +840,22 @@ internal sealed class BankingSyncService(
             ORDER BY v.transaction_id, v.version_number DESC
             """,
             new { AccountId = accountId },
+            transaction: dbTx,
             cancellationToken: cancellationToken)))
             .ToDictionary(v => v.TransactionId);
 
         var knownIncoming = new List<(Guid TransactionId, ProviderTransactionData Tx)>();
         var newIncoming = new List<ProviderTransactionData>();
         var seenTransactionIds = new HashSet<Guid>();
+        DateOnly? minFetchedDate = null;
 
         foreach (var tx in account.Transactions)
         {
+            if (!minFetchedDate.HasValue || tx.OccurredOn < minFetchedDate.Value)
+            {
+                minFetchedDate = tx.OccurredOn;
+            }
+
             if (existingSources.TryGetValue((tx.Source, tx.ExternalId), out var existingTxId))
             {
                 knownIncoming.Add((existingTxId, tx));
@@ -824,7 +879,7 @@ internal sealed class BankingSyncService(
         var removed = 0;
         var skippedDuplicates = 0;
 
-        var pendingInserts = new List<(Guid TxId, ProviderTransactionData Tx, Guid? BillId, int VersionNumber, string ContentHash, Guid VersionId, byte[] RawEnc, bool IsNewTx, bool NeedsSourceLink)>();
+        var pendingInserts = new List<(Guid TxId, ProviderTransactionData Tx, Guid? BillId, int VersionNumber, string ContentHash, Guid VersionId, byte[] RawEnc, bool IsNewTx, bool NeedsSourceLink, bool AmountChanged)>();
 
         foreach (var (txId, tx) in knownIncoming)
         {
@@ -858,7 +913,7 @@ internal sealed class BankingSyncService(
                     versionId,
                     cancellationToken);
 
-                pendingInserts.Add((txId, tx, billId, 1, contentHash, versionId, rawEnc, false, false));
+                pendingInserts.Add((txId, tx, billId, 1, contentHash, versionId, rawEnc, false, false, false));
                 versioned++;
             }
             else if (!string.Equals(latest.ContentHash, contentHash, StringComparison.Ordinal) || latest.IsRemoved)
@@ -873,7 +928,7 @@ internal sealed class BankingSyncService(
                     versionId,
                     cancellationToken);
 
-                pendingInserts.Add((txId, tx, billId, latest.VersionNumber + 1, contentHash, versionId, rawEnc, false, false));
+                pendingInserts.Add((txId, tx, billId, latest.VersionNumber + 1, contentHash, versionId, rawEnc, false, false, latest.AmountCents != tx.AmountCents));
                 versioned++;
             }
             else
@@ -933,7 +988,8 @@ internal sealed class BankingSyncService(
                     versionId,
                     rawEnc,
                     IsNewTx: false,
-                    NeedsSourceLink: true));
+                    NeedsSourceLink: true,
+                    AmountChanged: matchedPending.AmountCents != tx.AmountCents));
                 versioned++;
             }
             else
@@ -959,24 +1015,28 @@ internal sealed class BankingSyncService(
                     versionId,
                     rawEnc,
                     IsNewTx: true,
-                    NeedsSourceLink: true));
+                    NeedsSourceLink: true,
+                    AmountChanged: false));
                 inserted++;
             }
         }
 
-        // Transactions that vanished from full provider feeds get an appended removal version (ADR-012).
+        // Only mark missing transactions within the provider's returned date window (or vanished pending rows)
+        // so rolling 90-day feeds or empty/partial responses never erase older history (BANK-H02).
         var removals = markMissingAsRemoved
             ? latestVersions.Values
-                .Where(v => !v.IsRemoved && !seenTransactionIds.Contains(v.TransactionId))
+                .Where(v => !v.IsRemoved &&
+                            !seenTransactionIds.Contains(v.TransactionId) &&
+                            (string.Equals(v.Status, "pending", StringComparison.Ordinal) ||
+                             (minFetchedDate.HasValue && v.OccurredOn >= minFetchedDate.Value)))
                 .ToList()
             : [];
 
         if (pendingInserts.Count == 0 && removals.Count == 0)
         {
+            await dbTx.CommitAsync(cancellationToken);
             return new AccountIngestCounts(accountId, 0, 0, 0, skippedDuplicates, seenTransactionIds.ToList());
         }
-
-        await using var dbTx = await dbConn.BeginTransactionAsync(cancellationToken);
 
         foreach (var item in pendingInserts)
         {
@@ -994,7 +1054,7 @@ internal sealed class BankingSyncService(
 
             if (item.NeedsSourceLink)
             {
-                await dbConn.ExecuteAsync(new CommandDefinition(
+                var linked = await dbConn.ExecuteAsync(new CommandDefinition(
                     """
                     INSERT INTO banking.transaction_source (id, transaction_id, account_id, source, external_id)
                     VALUES (@Id, @TransactionId, @AccountId, @Source, @ExternalId)
@@ -1010,6 +1070,26 @@ internal sealed class BankingSyncService(
                     },
                     transaction: dbTx,
                     cancellationToken: cancellationToken));
+
+                if (linked == 0)
+                {
+                    if (item.IsNewTx)
+                    {
+                        await dbConn.ExecuteAsync(new CommandDefinition(
+                            "DELETE FROM banking.transaction WHERE id = @Id",
+                            new { Id = item.TxId },
+                            transaction: dbTx,
+                            cancellationToken: cancellationToken));
+                        inserted = Math.Max(0, inserted - 1);
+                    }
+                    else
+                    {
+                        versioned = Math.Max(0, versioned - 1);
+                    }
+
+                    skippedDuplicates++;
+                    continue;
+                }
             }
 
             await dbConn.ExecuteAsync(new CommandDefinition(
@@ -1069,6 +1149,22 @@ internal sealed class BankingSyncService(
                     item.Tx.InstallmentTotal,
                     RawPayloadEnc = item.RawEnc
                 },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
+            if (item.AmountChanged)
+            {
+                // Invalidate splits that no longer match the updated amount_cents (BANK-M05).
+                await dbConn.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM banking.transaction_split WHERE transaction_id = @TransactionId",
+                    new { TransactionId = item.TxId },
+                    transaction: dbTx,
+                    cancellationToken: cancellationToken));
+            }
+
+            await dbConn.ExecuteAsync(new CommandDefinition(
+                "UPDATE banking.transaction SET updated_at = now() WHERE id = @TransactionId",
+                new { TransactionId = item.TxId },
                 transaction: dbTx,
                 cancellationToken: cancellationToken));
         }
@@ -1147,6 +1243,18 @@ internal sealed class BankingSyncService(
                 transaction: dbTx,
                 cancellationToken: cancellationToken));
 
+            await dbConn.ExecuteAsync(new CommandDefinition(
+                "DELETE FROM banking.transaction_split WHERE transaction_id = @TransactionId",
+                new { vanish.TransactionId },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
+            await dbConn.ExecuteAsync(new CommandDefinition(
+                "UPDATE banking.transaction SET updated_at = now() WHERE id = @TransactionId",
+                new { vanish.TransactionId },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
             removed++;
         }
 
@@ -1195,9 +1303,12 @@ internal sealed class BankingSyncService(
             return (0, 0);
         }
 
+        var activeById = activeTransactions.ToDictionary(t => t.TransactionId);
+
         var existingLinks = (await connection.QueryAsync<TransferLinkRow>(new CommandDefinition(
             """
             SELECT
+                id AS Id,
                 outflow_transaction_id AS OutflowTransactionId,
                 inflow_transaction_id AS InflowTransactionId
             FROM banking.transfer_link
@@ -1207,24 +1318,78 @@ internal sealed class BankingSyncService(
             new { HouseholdId = householdId },
             cancellationToken: cancellationToken))).ToList();
 
+        // Deactivate stale transfer links whose endpoints were removed or whose amounts no longer cancel out (BANK-H05).
+        var staleLinkIds = new List<Guid>();
         var linkedTxIds = new HashSet<Guid>();
         foreach (var link in existingLinks)
         {
-            linkedTxIds.Add(link.OutflowTransactionId);
-            linkedTxIds.Add(link.InflowTransactionId);
+            if (activeById.TryGetValue(link.OutflowTransactionId, out var outTx) &&
+                activeById.TryGetValue(link.InflowTransactionId, out var inTx) &&
+                outTx.AmountCents < 0 &&
+                inTx.AmountCents > 0 &&
+                outTx.AmountCents != long.MinValue &&
+                inTx.AmountCents == -outTx.AmountCents)
+            {
+                linkedTxIds.Add(link.OutflowTransactionId);
+                linkedTxIds.Add(link.InflowTransactionId);
+            }
+            else
+            {
+                staleLinkIds.Add(link.Id);
+            }
+        }
+
+        // Pair card bill payments across bank outflow and credit card inflow within +/-3 days with opposite amounts (BANK-H05).
+        var cardPaymentTxIds = new HashSet<Guid>();
+        var bankDebits = activeTransactions
+            .Where(t => !linkedTxIds.Contains(t.TransactionId) &&
+                        t.AccountKind is not ("credit_card" or "cash") &&
+                        t.AmountCents < 0 &&
+                        t.AmountCents != long.MinValue)
+            .ToList();
+        var cardCredits = activeTransactions
+            .Where(t => !linkedTxIds.Contains(t.TransactionId) &&
+                        string.Equals(t.AccountKind, "credit_card", StringComparison.Ordinal) &&
+                        t.AmountCents > 0 &&
+                        !IsExplicitRefundDescription(MerchantNormalizer.NormalizeDescription(t.Description)))
+            .ToList();
+
+        foreach (var cardCredit in cardCredits)
+        {
+            if (cardPaymentTxIds.Contains(cardCredit.TransactionId))
+            {
+                continue;
+            }
+
+            var matchingDebit = bankDebits
+                .Where(debit => !cardPaymentTxIds.Contains(debit.TransactionId) &&
+                                -debit.AmountCents == cardCredit.AmountCents &&
+                                Math.Abs(debit.OccurredOn.DayNumber - cardCredit.OccurredOn.DayNumber) <= 3)
+                .OrderBy(debit => Math.Abs(debit.OccurredOn.DayNumber - cardCredit.OccurredOn.DayNumber))
+                .ThenBy(debit => debit.TransactionId)
+                .FirstOrDefault();
+
+            if (matchingDebit is not null)
+            {
+                cardPaymentTxIds.Add(matchingDebit.TransactionId);
+                cardPaymentTxIds.Add(cardCredit.TransactionId);
+            }
         }
 
         // Pair unlinked opposite-sign movements across two distinct non-card accounts within +/-2 days (ADR-014).
         var newLinks = new List<(Guid OutflowId, Guid InflowId)>();
         var outflows = activeTransactions
             .Where(t => !linkedTxIds.Contains(t.TransactionId) &&
+                        !cardPaymentTxIds.Contains(t.TransactionId) &&
                         t.AccountKind is not ("credit_card" or "cash") &&
                         t.AmountCents < 0 &&
+                        t.AmountCents != long.MinValue &&
                         IsTransferCandidate(t))
             .ToList();
 
         var inflows = activeTransactions
             .Where(t => !linkedTxIds.Contains(t.TransactionId) &&
+                        !cardPaymentTxIds.Contains(t.TransactionId) &&
                         t.AccountKind is not ("credit_card" or "cash") &&
                         t.AmountCents > 0 &&
                         IsTransferCandidate(t))
@@ -1259,7 +1424,10 @@ internal sealed class BankingSyncService(
 
         foreach (var tx in activeTransactions)
         {
-            var txKind = DetermineMovementKind(tx, linkedTxIds.Contains(tx.TransactionId));
+            var txKind = DetermineMovementKind(
+                tx,
+                linkedTxIds.Contains(tx.TransactionId),
+                cardPaymentTxIds.Contains(tx.TransactionId));
             txKinds.Add(txKind);
             inputs.Add(new CategorizationInput(
                 householdId,
@@ -1272,6 +1440,20 @@ internal sealed class BankingSyncService(
         var results = await categorizationEngine.ClassifyBatchAsync(householdId, inputs, cancellationToken);
 
         await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
+
+        if (staleLinkIds.Count > 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE banking.transfer_link
+                SET is_active = false
+                WHERE household_id = @HouseholdId
+                  AND id = ANY(@StaleLinkIds)
+                """,
+                new { HouseholdId = householdId, StaleLinkIds = staleLinkIds.ToArray() },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+        }
 
         var transfersLinked = 0;
         foreach (var (outflowId, inflowId) in newLinks)
@@ -1456,9 +1638,33 @@ internal sealed class BankingSyncService(
         }
     }
 
-    private static bool IsTransferCandidate(ActiveTransactionRow tx)
+    private async Task EvaluatePostSyncAlertsBestEffortAsync(
+        Guid householdId,
+        CancellationToken cancellationToken)
     {
-        var norm = MerchantNormalizer.NormalizeDescription(tx.Description);
+        if (postSyncAlertEvaluator is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await postSyncAlertEvaluator.EvaluateHouseholdAlertsAsync(householdId, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            logger.LogWarning("Post-sync planning alert evaluation failed; errorCode=planning_alert_eval_failed");
+        }
+    }
+
+    internal static bool IsTransferCandidateDescription(string description)
+    {
+        var norm = MerchantNormalizer.NormalizeDescription(description);
+        var padded = $" {norm} ";
 
         // Exclude clear non-transfer movements
         if (norm.Contains("fatura", StringComparison.Ordinal) ||
@@ -1467,45 +1673,65 @@ internal sealed class BankingSyncService(
             norm.Contains("saque", StringComparison.Ordinal) ||
             norm.Contains("aplicacao", StringComparison.Ordinal) ||
             norm.Contains("resgate", StringComparison.Ordinal) ||
-            norm.Contains("cdb", StringComparison.Ordinal))
+            padded.Contains(" cdb ", StringComparison.Ordinal))
         {
             return false;
         }
 
         return norm.Contains("transferencia", StringComparison.Ordinal) ||
-               norm.Contains("transf", StringComparison.Ordinal) ||
-               norm.Contains("pix", StringComparison.Ordinal) ||
-               norm.Contains("ted", StringComparison.Ordinal) ||
-               norm.Contains("doc", StringComparison.Ordinal) ||
+               padded.Contains(" transf ", StringComparison.Ordinal) ||
+               padded.Contains(" pix ", StringComparison.Ordinal) ||
+               padded.Contains(" ted ", StringComparison.Ordinal) ||
+               padded.Contains(" doc ", StringComparison.Ordinal) ||
                norm.Contains("poupanca", StringComparison.Ordinal) ||
                norm.Contains("conta corrente", StringComparison.Ordinal);
     }
 
-    private static string DetermineMovementKind(ActiveTransactionRow tx, bool isLinkedTransfer)
+    private static bool IsTransferCandidate(ActiveTransactionRow tx) =>
+        IsTransferCandidateDescription(tx.Description);
+
+    private static bool IsExplicitRefundDescription(string norm) =>
+        norm.Contains("estorno", StringComparison.Ordinal) ||
+        norm.Contains("reembolso", StringComparison.Ordinal) ||
+        norm.Contains("refund", StringComparison.Ordinal) ||
+        norm.Contains("devolucao", StringComparison.Ordinal) ||
+        norm.Contains("cashback", StringComparison.Ordinal);
+
+    private static string DetermineMovementKind(
+        ActiveTransactionRow tx,
+        bool isLinkedTransfer,
+        bool isPairedCardPayment)
     {
         if (isLinkedTransfer)
         {
             return "own_transfer";
         }
 
+        if (isPairedCardPayment)
+        {
+            return "card_payment";
+        }
+
         var norm = MerchantNormalizer.NormalizeDescription(tx.Description);
+        var padded = $" {norm} ";
 
         if (string.Equals(tx.AccountKind, "credit_card", StringComparison.Ordinal))
         {
             if (tx.AmountCents > 0)
             {
-                if (norm.Contains("estorno", StringComparison.Ordinal) ||
-                    norm.Contains("reembolso", StringComparison.Ordinal) ||
-                    norm.Contains("refund", StringComparison.Ordinal) ||
-                    norm.Contains("devolucao", StringComparison.Ordinal) ||
-                    norm.Contains("cashback", StringComparison.Ordinal))
+                if (IsExplicitRefundDescription(norm))
                 {
                     return "refund";
                 }
 
                 if (norm.Contains("pagamento", StringComparison.Ordinal) ||
                     norm.Contains("fatura", StringComparison.Ordinal) ||
-                    norm.Contains("pagto", StringComparison.Ordinal))
+                    norm.Contains("pagto", StringComparison.Ordinal) ||
+                    padded.Contains(" pgto ", StringComparison.Ordinal) ||
+                    norm.Contains("pix recebido", StringComparison.Ordinal) ||
+                    norm.Contains("boleto liquidado", StringComparison.Ordinal) ||
+                    norm.Contains("credito em conta", StringComparison.Ordinal) ||
+                    norm.Contains("debito automatico", StringComparison.Ordinal))
                 {
                     return "card_payment";
                 }
@@ -1521,7 +1747,11 @@ internal sealed class BankingSyncService(
             norm.Contains("fatura do cartao", StringComparison.Ordinal) ||
             norm.Contains("fatura cartao", StringComparison.Ordinal) ||
             norm.Contains("pgto fatura", StringComparison.Ordinal) ||
-            norm.Contains("pagto cartao", StringComparison.Ordinal))
+            norm.Contains("pagto fatura", StringComparison.Ordinal) ||
+            norm.Contains("pagto cartao", StringComparison.Ordinal) ||
+            norm.Contains("pgto cartao", StringComparison.Ordinal) ||
+            norm.Contains("pagamento cartao", StringComparison.Ordinal) ||
+            norm.Contains("debito automatico cartao", StringComparison.Ordinal))
         {
             return "card_payment";
         }
@@ -1618,7 +1848,7 @@ internal sealed class BankingSyncService(
         string? MerchantCnpj,
         long AmountCents);
 
-    private sealed record TransferLinkRow(Guid OutflowTransactionId, Guid InflowTransactionId);
+    private sealed record TransferLinkRow(Guid Id, Guid OutflowTransactionId, Guid InflowTransactionId);
 
     private sealed record RuleMatchRow(Guid RuleId, int MatchCount);
 

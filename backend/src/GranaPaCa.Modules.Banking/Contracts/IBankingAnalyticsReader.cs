@@ -15,6 +15,12 @@ public sealed record BankingMonthMetrics(
     IReadOnlyDictionary<string, long> SpentByCategoryCents,
     IReadOnlyDictionary<DateOnly, long> DailySpendingCents);
 
+public sealed record BankingTransactionSplitFact(
+    string Description,
+    long AmountCents,
+    string? Category,
+    string? Essentiality);
+
 public sealed record BankingTransactionFact(
     Guid Id,
     Guid AccountId,
@@ -28,7 +34,8 @@ public sealed record BankingTransactionFact(
     string? Essentiality,
     string? PaymentMethod,
     bool IsAtypical,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags,
+    IReadOnlyList<BankingTransactionSplitFact>? Splits = null);
 
 public sealed record BankingSplitInput(
     string Description,

@@ -1,4 +1,5 @@
 using Dapper;
+using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Categorization.Contracts;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -11,6 +12,7 @@ internal sealed class BankingExtensionsService(
     IConfiguration configuration)
 {
     private const int MaxTagNameLength = 60;
+    private const int MaxTagsPerTransaction = 50;
     private const int MaxBulkTransactionCount = 500;
     private const string CashExternalItemId = "cash:household";
     private const string CashExternalAccountId = "cash:wallet";
@@ -39,6 +41,16 @@ internal sealed class BankingExtensionsService(
         }
 
         var description = request.Description.Trim();
+        if (description.Length > 255)
+        {
+            return (400, "A descrição do lançamento em dinheiro deve ter no máximo 255 caracteres.", null);
+        }
+
+        if (request.ClientMutationId is { Length: > 128 })
+        {
+            return (400, "O identificador da mutação deve ter no máximo 128 caracteres.", null);
+        }
+
         var occurredOn = request.OccurredOn ?? DateParser.TodayInTimeZone(_instanceTimeZone);
 
         var normalizedKind = string.IsNullOrWhiteSpace(request.Kind)
@@ -157,6 +169,13 @@ internal sealed class BankingExtensionsService(
         await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
+            // Serialize concurrent cash wallet inserts so balance_snapshot stays strictly monotonic and accurate.
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT pg_advisory_xact_lock(@AccountLockKey)",
+                new { AccountLockKey = HouseholdLockKey.Compute(accountId, scope: 2) },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
             await connection.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO banking.transaction (id, household_id, account_id)
@@ -291,6 +310,40 @@ internal sealed class BankingExtensionsService(
                     cancellationToken);
             }
 
+            // Persist updated cash wallet balance snapshot so summary, analytics, and delta sync reflect cash spending (BANK-M05).
+            var updatedCashBalance = await connection.ExecuteScalarAsync<long>(new CommandDefinition(
+                """
+                SELECT
+                    a.opening_balance_cents + COALESCE(SUM(te.amount_cents), 0)::bigint
+                FROM banking.account a
+                LEFT JOIN banking.transaction_effective te ON te.account_id = a.id
+                WHERE a.id = @AccountId
+                GROUP BY a.opening_balance_cents
+                """,
+                new { AccountId = accountId },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO banking.balance_snapshot (id, account_id, balance_cents)
+                VALUES (@Id, @AccountId, @BalanceCents)
+                """,
+                new
+                {
+                    Id = Guid.CreateVersion7(),
+                    AccountId = accountId,
+                    BalanceCents = updatedCashBalance
+                },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE banking.account SET updated_at = now() WHERE id = @AccountId",
+                new { AccountId = accountId },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
             await dbTx.CommitAsync(cancellationToken);
         }
         catch (PostgresException ex) when (hasClientMutationId && ex.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -416,6 +469,21 @@ internal sealed class BankingExtensionsService(
         CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE banking.transaction t
+            SET updated_at = now()
+            FROM banking.transaction_tag tt
+            WHERE tt.transaction_id = t.id
+              AND tt.tag_id = @TagId
+              AND t.household_id = @HouseholdId
+            """,
+            new { TagId = tagId, HouseholdId = householdId },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
         var deleted = await connection.ExecuteAsync(new CommandDefinition(
             """
             DELETE FROM banking.tag
@@ -423,8 +491,10 @@ internal sealed class BankingExtensionsService(
               AND household_id = @HouseholdId
             """,
             new { TagId = tagId, HouseholdId = householdId },
+            transaction: dbTx,
             cancellationToken: cancellationToken));
 
+        await dbTx.CommitAsync(cancellationToken);
         return deleted > 0;
     }
 
@@ -475,6 +545,12 @@ internal sealed class BankingExtensionsService(
             replaceExisting: true,
             cancellationToken);
 
+        await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE banking.transaction SET updated_at = now() WHERE id = @TransactionId",
+            new { TransactionId = transactionId },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
         var assignedTags = (await connection.QueryAsync<TagCreatedRow>(new CommandDefinition(
             """
             SELECT
@@ -511,14 +587,29 @@ internal sealed class BankingExtensionsService(
             return (400, "Informe ao menos uma transação para ajustar.", null);
         }
 
-        var distinctIds = request.TransactionIds.Distinct().ToArray();
-        if (distinctIds.Length > MaxBulkTransactionCount)
+        if (request.TransactionIds.Count > MaxBulkTransactionCount)
         {
             return (400, $"É possível ajustar no máximo {MaxBulkTransactionCount} transações por vez.", null);
         }
 
+        var distinctIds = request.TransactionIds.Distinct().ToArray();
+
+        var clearCategory = request.ClearCategory == true;
+        var clearEssentiality = request.ClearEssentiality == true;
+        if (request.Category is not null && clearCategory)
+        {
+            return (400, "Não informe category e clearCategory ao mesmo tempo.", null);
+        }
+
+        if (request.Essentiality is not null && clearEssentiality)
+        {
+            return (400, "Não informe essentiality e clearEssentiality ao mesmo tempo.", null);
+        }
+
         if (request.Category is null &&
+            !clearCategory &&
             request.Essentiality is null &&
+            !clearEssentiality &&
             request.Brand is null &&
             request.PaymentMethod is null &&
             request.IsAtypical is null)
@@ -550,9 +641,9 @@ internal sealed class BankingExtensionsService(
         if (request.Brand is not null)
         {
             normalizedBrand = request.Brand.Trim();
-            if (normalizedBrand.Length == 0)
+            if (normalizedBrand.Length == 0 || normalizedBrand.Length > 80)
             {
-                return (400, "Marca não pode ser vazia.", null);
+                return (400, "Marca deve ter entre 1 e 80 caracteres.", null);
             }
         }
 
@@ -567,6 +658,10 @@ internal sealed class BankingExtensionsService(
         }
 
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        if (reason is { Length: > 500 })
+        {
+            return (400, "Motivo do ajuste deve ter no máximo 500 caracteres.", null);
+        }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
@@ -590,18 +685,27 @@ internal sealed class BankingExtensionsService(
 
         var updatedCount = 0;
         var adjustmentsInserted = 0;
+        var appliedAdjustments = new List<BulkAdjustmentItemDto>();
 
         foreach (var target in targets)
         {
-            var changes = new List<(string FieldName, string? OldValue, string NewValue)>();
+            var changes = new List<(string FieldName, string? OldValue, string? NewValue)>();
 
-            if (normalizedCategory is not null &&
+            if (clearCategory && target.EffectiveCategory is not null)
+            {
+                changes.Add(("category", target.EffectiveCategory, null));
+            }
+            else if (normalizedCategory is not null &&
                 !string.Equals(target.EffectiveCategory, normalizedCategory, StringComparison.Ordinal))
             {
                 changes.Add(("category", target.EffectiveCategory, normalizedCategory));
             }
 
-            if (normalizedEssentiality is not null &&
+            if (clearEssentiality && target.EffectiveEssentiality is not null)
+            {
+                changes.Add(("essentiality", target.EffectiveEssentiality, null));
+            }
+            else if (normalizedEssentiality is not null &&
                 !string.Equals(target.EffectiveEssentiality, normalizedEssentiality, StringComparison.Ordinal))
             {
                 changes.Add(("essentiality", target.EffectiveEssentiality, normalizedEssentiality));
@@ -634,7 +738,8 @@ internal sealed class BankingExtensionsService(
 
             foreach (var (fieldName, oldValue, newValue) in changes)
             {
-                await connection.ExecuteAsync(new CommandDefinition(
+                var adjId = Guid.CreateVersion7();
+                var createdAt = await connection.ExecuteScalarAsync<DateTimeOffset>(new CommandDefinition(
                     """
                     INSERT INTO banking.adjustment (
                         id,
@@ -654,10 +759,11 @@ internal sealed class BankingExtensionsService(
                         @Reason,
                         NULL
                     )
+                    RETURNING created_at
                     """,
                     new
                     {
-                        Id = Guid.CreateVersion7(),
+                        Id = adjId,
                         TransactionId = target.Id,
                         FieldName = fieldName,
                         OldValue = oldValue,
@@ -667,6 +773,15 @@ internal sealed class BankingExtensionsService(
                     transaction: dbTx,
                     cancellationToken: cancellationToken));
 
+                appliedAdjustments.Add(new BulkAdjustmentItemDto(
+                    adjId,
+                    target.Id,
+                    fieldName,
+                    oldValue,
+                    newValue,
+                    reason,
+                    null,
+                    createdAt));
                 adjustmentsInserted++;
             }
 
@@ -674,7 +789,7 @@ internal sealed class BankingExtensionsService(
         }
 
         await dbTx.CommitAsync(cancellationToken);
-        return (200, null, new BulkAdjustmentsResponse(updatedCount, adjustmentsInserted));
+        return (200, null, new BulkAdjustmentsResponse(updatedCount, adjustmentsInserted, appliedAdjustments));
     }
 
     private static async Task<Guid> EnsureCashAccountAsync(
@@ -827,6 +942,11 @@ internal sealed class BankingExtensionsService(
             return (true, null, result);
         }
 
+        if (rawTags.Count > MaxTagsPerTransaction)
+        {
+            return (false, $"É possível informar no máximo {MaxTagsPerTransaction} tags por transação.", []);
+        }
+
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in rawTags)
         {
@@ -904,8 +1024,21 @@ internal sealed record BulkAdjustmentsRequest(
     string? Brand = null,
     string? PaymentMethod = null,
     bool? IsAtypical = null,
-    string? Reason = null);
+    string? Reason = null,
+    bool? ClearCategory = null,
+    bool? ClearEssentiality = null);
+
+internal sealed record BulkAdjustmentItemDto(
+    Guid Id,
+    Guid TransactionId,
+    string FieldName,
+    string? OldValue,
+    string? NewValue,
+    string? Reason,
+    Guid? UndoesId,
+    DateTimeOffset CreatedAt);
 
 internal sealed record BulkAdjustmentsResponse(
     int UpdatedCount,
-    int AdjustmentsInserted);
+    int AdjustmentsInserted,
+    IReadOnlyList<BulkAdjustmentItemDto> Adjustments);

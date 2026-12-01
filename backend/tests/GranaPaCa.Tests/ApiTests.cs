@@ -29,6 +29,9 @@ public sealed class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
         "GranaPaCa.Modules.Assistant.Migrations.0002_add_free_tier_ai_providers.sql",
         "GranaPaCa.Modules.Identity.Migrations.0002_add_last_totp_step.sql",
         "GranaPaCa.Modules.Assistant.Migrations.0003_add_provider_privacy_consent.sql",
+        "GranaPaCa.Modules.Alerts.Migrations.0002_add_alert_updated_at.sql",
+        "GranaPaCa.Modules.Banking.Migrations.0004_wave3_hardening.sql",
+        "GranaPaCa.Modules.Categorization.Migrations.0003_rule_soft_delete.sql",
     ];
 
     [Fact]

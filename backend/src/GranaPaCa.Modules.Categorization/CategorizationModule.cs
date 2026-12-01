@@ -101,6 +101,24 @@ public static class CategorizationModule
             var homeTraits = NormalizeIdArray(request.HomeTraits);
             var transportModes = NormalizeIdArray(request.TransportModes);
 
+            var unknownOccupation = occupations.FirstOrDefault(id => !catalog.IsKnownOccupation(id));
+            if (unknownOccupation is not null)
+            {
+                return Results.BadRequest(new { error = $"Perfil de ocupação desconhecido: '{unknownOccupation}'." });
+            }
+
+            var unknownHomeTrait = homeTraits.FirstOrDefault(id => !catalog.IsKnownHomeTrait(id));
+            if (unknownHomeTrait is not null)
+            {
+                return Results.BadRequest(new { error = $"Perfil doméstico desconhecido: '{unknownHomeTrait}'." });
+            }
+
+            var unknownTransport = transportModes.FirstOrDefault(id => !catalog.IsKnownTransportMode(id));
+            if (unknownTransport is not null)
+            {
+                return Results.BadRequest(new { error = $"Perfil de transporte desconhecido: '{unknownTransport}'." });
+            }
+
             var candidates = catalog.PreviewRules(occupations, homeTraits, transportModes);
             var acceptedSet = new HashSet<string>(
                 request.AcceptedRuleIds ?? [],
@@ -149,9 +167,13 @@ public static class CategorizationModule
 
             await connection.ExecuteAsync(new CommandDefinition(
                 """
-                DELETE FROM categorization.rule
+                UPDATE categorization.rule
+                SET deleted_at = now(),
+                    updated_at = now(),
+                    is_active = false
                 WHERE household_id = @HouseholdId
                   AND layer = 'profile'
+                  AND deleted_at IS NULL
                 """,
                 new { HouseholdId = householdId },
                 transaction: transaction,
@@ -272,6 +294,7 @@ public static class CategorizationModule
                     created_at AS CreatedAt
                 FROM categorization.rule
                 WHERE household_id = @HouseholdId
+                  AND deleted_at IS NULL
                   AND layer IN ('user', 'profile')
                 ORDER BY
                     CASE layer WHEN 'user' THEN 1 WHEN 'profile' THEN 2 ELSE 3 END,
@@ -331,6 +354,11 @@ public static class CategorizationModule
             }
 
             var rawMerchant = request.MatchMerchantNormalized ?? request.MatchMerchant;
+            if (rawMerchant is { Length: > 255 })
+            {
+                return Results.BadRequest(new { error = "O nome do estabelecimento deve ter no máximo 255 caracteres." });
+            }
+
             var normalizedMerchant = string.IsNullOrWhiteSpace(rawMerchant)
                 ? null
                 : MerchantNormalizer.NormalizeDescription(rawMerchant);
@@ -339,7 +367,16 @@ public static class CategorizationModule
                 normalizedMerchant = null;
             }
 
-            var matchPattern = NormalizePattern(request.MatchPattern);
+            if (request.MatchPattern is { Length: > 500 })
+            {
+                return Results.BadRequest(new { error = "O padrão da regra deve ter no máximo 500 caracteres." });
+            }
+
+            var (patternOk, patternError, matchPattern) = NormalizeAndValidatePattern(request.MatchPattern);
+            if (!patternOk)
+            {
+                return Results.BadRequest(new { error = patternError });
+            }
 
             if (normalizedCnpj is null && normalizedMerchant is null && matchPattern is null)
             {
@@ -363,6 +400,11 @@ public static class CategorizationModule
             }
 
             var brand = string.IsNullOrWhiteSpace(request.Brand) ? null : request.Brand.Trim();
+            if (brand is { Length: > 80 })
+            {
+                return Results.BadRequest(new { error = "A marca deve ter no máximo 80 caracteres." });
+            }
+
             if (category is null && essentiality is null && brand is null)
             {
                 return Results.BadRequest(new
@@ -374,12 +416,24 @@ public static class CategorizationModule
             var name = string.IsNullOrWhiteSpace(request.Name)
                 ? BuildDefaultRuleName(normalizedMerchant, matchPattern, normalizedCnpj)
                 : request.Name.Trim();
+            if (name.Length > 120)
+            {
+                return Results.BadRequest(new { error = "O nome da regra deve ter no máximo 120 caracteres." });
+            }
 
             var explanation = string.IsNullOrWhiteSpace(request.Explanation)
                 ? "Regra personalizada criada por você."
                 : request.Explanation.Trim();
+            if (explanation.Length > 500)
+            {
+                return Results.BadRequest(new { error = "A explicação da regra deve ter no máximo 500 caracteres." });
+            }
 
             var priority = request.Priority ?? 100;
+            if (priority is < -1000 or > 10000)
+            {
+                return Results.BadRequest(new { error = "Prioridade inválida; informe um valor entre -1000 e 10000." });
+            }
             var id = Guid.CreateVersion7();
 
             await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -498,6 +552,7 @@ public static class CategorizationModule
                 FROM categorization.rule
                 WHERE id = @Id
                   AND household_id = @HouseholdId
+                  AND deleted_at IS NULL
                 """,
                 new { Id = id, HouseholdId = householdId },
                 cancellationToken: cancellationToken));
@@ -530,12 +585,26 @@ public static class CategorizationModule
 
             var isActive = request.IsActive ?? existing.IsActive;
             var name = string.IsNullOrWhiteSpace(request.Name) ? existing.Name : request.Name.Trim();
+            if (name.Length > 120)
+            {
+                return Results.BadRequest(new { error = "O nome da regra deve ter no máximo 120 caracteres." });
+            }
+
             var explanation = string.IsNullOrWhiteSpace(request.Explanation)
                 ? existing.Explanation
                 : request.Explanation.Trim();
+            if (explanation.Length > 500)
+            {
+                return Results.BadRequest(new { error = "A explicação da regra deve ter no máximo 500 caracteres." });
+            }
+
             var brand = request.Brand is null
                 ? existing.Brand
                 : (string.IsNullOrWhiteSpace(request.Brand) ? null : request.Brand.Trim());
+            if (brand is { Length: > 80 })
+            {
+                return Results.BadRequest(new { error = "A marca deve ter no máximo 80 caracteres." });
+            }
 
             if (category is null && essentiality is null && brand is null)
             {
@@ -546,6 +615,10 @@ public static class CategorizationModule
             }
 
             var priority = request.Priority ?? existing.Priority;
+            if (priority is < -1000 or > 10000)
+            {
+                return Results.BadRequest(new { error = "Prioridade inválida; informe um valor entre -1000 e 10000." });
+            }
 
             await connection.ExecuteAsync(new CommandDefinition(
                 """
@@ -560,6 +633,7 @@ public static class CategorizationModule
                     updated_at = now()
                 WHERE id = @Id
                   AND household_id = @HouseholdId
+                  AND deleted_at IS NULL
                 """,
                 new
                 {
@@ -620,9 +694,13 @@ public static class CategorizationModule
             await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
             var affected = await connection.ExecuteAsync(new CommandDefinition(
                 """
-                DELETE FROM categorization.rule
+                UPDATE categorization.rule
+                SET deleted_at = now(),
+                    updated_at = now(),
+                    is_active = false
                 WHERE id = @Id
                   AND household_id = @HouseholdId
+                  AND deleted_at IS NULL
                 """,
                 new { Id = id, HouseholdId = householdId },
                 cancellationToken: cancellationToken));
@@ -647,7 +725,7 @@ public static class CategorizationModule
     private static bool TryGetHouseholdId(ClaimsPrincipal user, out Guid householdId)
     {
         var raw = user.FindFirst("household_id")?.Value;
-        return Guid.TryParse(raw, out householdId);
+        return Guid.TryParse(raw, out householdId) && householdId != Guid.Empty;
     }
 
     private static string[] NormalizeIdArray(IReadOnlyCollection<string>? values)
@@ -664,14 +742,20 @@ public static class CategorizationModule
             .ToArray();
     }
 
-    private static string? NormalizePattern(string? pattern)
+    private static (bool Ok, string? Error, string? Pattern) NormalizeAndValidatePattern(string? pattern)
     {
         if (string.IsNullOrWhiteSpace(pattern))
         {
-            return null;
+            return (true, null, null);
         }
 
-        var parts = pattern.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var rawParts = pattern.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rawParts.Length > 50)
+        {
+            return (false, "O padrão da regra pode conter no máximo 50 termos separados por '|'.", null);
+        }
+
+        var parts = rawParts
             .Select(part => part.StartsWith("category:", StringComparison.OrdinalIgnoreCase)
                 ? $"category:{part["category:".Length..].Trim().ToLowerInvariant()}"
                 : MerchantNormalizer.NormalizeDescription(part))
@@ -679,7 +763,18 @@ public static class CategorizationModule
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
-        return parts.Length == 0 ? null : string.Join('|', parts);
+        if (parts.Length == 0)
+        {
+            return (true, null, null);
+        }
+
+        var normalized = string.Join('|', parts);
+        if (normalized.Length > 500)
+        {
+            return (false, "O padrão da regra deve ter no máximo 500 caracteres.", null);
+        }
+
+        return (true, null, normalized);
     }
 
     private static string BuildDefaultRuleName(
@@ -687,17 +782,21 @@ public static class CategorizationModule
         string? matchPattern,
         string? normalizedCnpj)
     {
+        string raw;
         if (!string.IsNullOrWhiteSpace(normalizedMerchant))
         {
-            return $"Regra para {normalizedMerchant}";
+            raw = $"Regra para {normalizedMerchant}";
         }
-
-        if (!string.IsNullOrWhiteSpace(matchPattern))
+        else if (!string.IsNullOrWhiteSpace(matchPattern))
         {
-            return $"Regra para {matchPattern}";
+            raw = $"Regra para {matchPattern}";
+        }
+        else
+        {
+            raw = $"Regra para CNPJ {normalizedCnpj}";
         }
 
-        return $"Regra para CNPJ {normalizedCnpj}";
+        return raw.Length <= 120 ? raw : raw[..120];
     }
 }
 

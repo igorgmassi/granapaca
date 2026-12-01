@@ -31,7 +31,8 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
             "yyyy-MM-dd",
             CultureInfo.InvariantCulture,
             DateTimeStyles.None,
-            out monthStart))
+            out monthStart) &&
+            monthStart.Year is >= 1900 and <= 2100)
         {
             monthLabel = monthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture);
         }
@@ -334,9 +335,9 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         int pageSize,
         CancellationToken cancellationToken)
     {
-        page = Math.Max(1, page);
+        page = Math.Clamp(page, 1, 100_000);
         pageSize = Math.Clamp(pageSize, 1, 200);
-        var offset = (page - 1) * pageSize;
+        var offset = (page - 1L) * pageSize;
 
         var where = new StringBuilder("WHERE te.household_id = @HouseholdId");
         var parameters = new DynamicParameters();
@@ -542,8 +543,23 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         ApplyAdjustmentsRequest request,
         CancellationToken cancellationToken)
     {
+        var clearCategory = request.ClearCategory == true;
+        var clearEssentiality = request.ClearEssentiality == true;
+
+        if (request.Category is not null && clearCategory)
+        {
+            return (400, "Não informe category e clearCategory ao mesmo tempo.", null);
+        }
+
+        if (request.Essentiality is not null && clearEssentiality)
+        {
+            return (400, "Não informe essentiality e clearEssentiality ao mesmo tempo.", null);
+        }
+
         if (request.Category is null &&
+            !clearCategory &&
             request.Essentiality is null &&
+            !clearEssentiality &&
             request.Brand is null &&
             request.Kind is null &&
             request.Description is null &&
@@ -587,9 +603,9 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         if (request.Brand is not null)
         {
             normalizedBrand = request.Brand.Trim();
-            if (normalizedBrand.Length == 0)
+            if (normalizedBrand.Length == 0 || normalizedBrand.Length > 80)
             {
-                return (400, "Marca não pode ser vazia.", null);
+                return (400, "Marca deve ter entre 1 e 80 caracteres.", null);
             }
         }
 
@@ -597,9 +613,9 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         if (request.Description is not null)
         {
             normalizedDescription = request.Description.Trim();
-            if (normalizedDescription.Length == 0)
+            if (normalizedDescription.Length == 0 || normalizedDescription.Length > 255)
             {
-                return (400, "Descrição não pode ser vazia.", null);
+                return (400, "Descrição deve ter entre 1 e 255 caracteres.", null);
             }
         }
 
@@ -614,6 +630,10 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         }
 
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        if (reason is { Length: > 500 })
+        {
+            return (400, "Motivo do ajuste deve ter no máximo 500 caracteres.", null);
+        }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var current = await LoadTransactionDetailAsync(connection, householdId, transactionId, cancellationToken);
@@ -623,14 +643,22 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         }
 
         // Independent fields (RF-24): changing category never alters essentiality and vice versa.
-        var toInsert = new List<(string FieldName, string? OldValue, string NewValue)>();
+        var toInsert = new List<(string FieldName, string? OldValue, string? NewValue)>();
 
-        if (normalizedCategory is not null && !string.Equals(current.Category, normalizedCategory, StringComparison.Ordinal))
+        if (clearCategory && current.Category is not null)
+        {
+            toInsert.Add(("category", current.Category, null));
+        }
+        else if (normalizedCategory is not null && !string.Equals(current.Category, normalizedCategory, StringComparison.Ordinal))
         {
             toInsert.Add(("category", current.Category, normalizedCategory));
         }
 
-        if (normalizedEssentiality is not null && !string.Equals(current.Essentiality, normalizedEssentiality, StringComparison.Ordinal))
+        if (clearEssentiality && current.Essentiality is not null)
+        {
+            toInsert.Add(("essentiality", current.Essentiality, null));
+        }
+        else if (normalizedEssentiality is not null && !string.Equals(current.Essentiality, normalizedEssentiality, StringComparison.Ordinal))
         {
             toInsert.Add(("essentiality", current.Essentiality, normalizedEssentiality));
         }
@@ -809,39 +837,47 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         var undoId = Guid.CreateVersion7();
         const string undoReason = "Ajuste desfeito";
 
-        var createdAt = await connection.ExecuteScalarAsync<DateTimeOffset>(new CommandDefinition(
-            """
-            INSERT INTO banking.adjustment (
-                id,
-                transaction_id,
-                field_name,
-                old_value,
-                new_value,
-                reason,
-                undoes_id
-            )
-            VALUES (
-                @Id,
-                @TransactionId,
-                @FieldName,
-                @OldValue,
-                @NewValue,
-                @Reason,
-                @UndoesId
-            )
-            RETURNING created_at
-            """,
-            new
-            {
-                Id = undoId,
-                TransactionId = transactionId,
-                target.FieldName,
-                OldValue = currentFieldValue,
-                NewValue = target.OldValue,
-                Reason = undoReason,
-                UndoesId = adjustmentId
-            },
-            cancellationToken: cancellationToken));
+        DateTimeOffset createdAt;
+        try
+        {
+            createdAt = await connection.ExecuteScalarAsync<DateTimeOffset>(new CommandDefinition(
+                """
+                INSERT INTO banking.adjustment (
+                    id,
+                    transaction_id,
+                    field_name,
+                    old_value,
+                    new_value,
+                    reason,
+                    undoes_id
+                )
+                VALUES (
+                    @Id,
+                    @TransactionId,
+                    @FieldName,
+                    @OldValue,
+                    @NewValue,
+                    @Reason,
+                    @UndoesId
+                )
+                RETURNING created_at
+                """,
+                new
+                {
+                    Id = undoId,
+                    TransactionId = transactionId,
+                    target.FieldName,
+                    OldValue = currentFieldValue,
+                    NewValue = target.OldValue,
+                    Reason = undoReason,
+                    UndoesId = adjustmentId
+                },
+                cancellationToken: cancellationToken));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return (409, "Este ajuste já foi desfeito.", null);
+        }
 
         var undoAdjustment = new AdjustmentDto(
             undoId,
@@ -998,62 +1034,105 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         }
 
         var externalItemId = request.ExternalItemId.Trim();
+        if (!BankingTaxonomy.IsValidExternalItemId(externalItemId))
+        {
+            return (false, "Identificador de item Pluggy inválido; use apenas letras, números, '-' ou '_' (máximo 128 caracteres).", null);
+        }
+
         var institutionName = string.IsNullOrWhiteSpace(request.InstitutionName)
             ? "Instituição conectada"
             : request.InstitutionName.Trim();
-        var brandColor = string.IsNullOrWhiteSpace(request.BrandColor)
-            ? "#A0521A"
-            : request.BrandColor.Trim();
+        if (institutionName.Length > 120)
+        {
+            return (false, "O nome da instituição deve ter no máximo 120 caracteres.", null);
+        }
+
+        var brandColor = "#A0521A";
+        if (!string.IsNullOrWhiteSpace(request.BrandColor))
+        {
+            if (!BankingTaxonomy.IsValidHexColor(request.BrandColor))
+            {
+                return (false, "Cor da instituição inválida; use o formato hexadecimal #RRGGBB.", null);
+            }
+
+            brandColor = request.BrandColor.Trim().ToUpperInvariant();
+        }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        var row = await connection.QuerySingleAsync<ConnectionListRow>(new CommandDefinition(
+
+        var ownedByAnotherHousehold = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             """
-            INSERT INTO banking.connection (
-                id,
-                household_id,
-                provider,
-                external_item_id,
-                institution_name,
-                brand_color,
-                status
+            SELECT EXISTS (
+                SELECT 1
+                FROM banking.connection
+                WHERE provider = 'pluggy'
+                  AND external_item_id = @ExternalItemId
+                  AND household_id <> @HouseholdId
             )
-            VALUES (
-                @Id,
-                @HouseholdId,
-                'pluggy',
-                @ExternalItemId,
-                @InstitutionName,
-                @BrandColor,
-                'up_to_date'
-            )
-            ON CONFLICT (household_id, provider, external_item_id) DO UPDATE
-            SET institution_name = CASE
-                    WHEN @HasExplicitName THEN EXCLUDED.institution_name
-                    ELSE banking.connection.institution_name
-                END,
-                updated_at = now()
-            RETURNING
-                id AS Id,
-                provider AS Provider,
-                external_item_id AS ExternalItemId,
-                institution_name AS InstitutionName,
-                brand_color AS BrandColor,
-                status AS Status,
-                last_synced_at AS LastSyncedAt,
-                consent_expires_at AS ConsentExpiresAt,
-                last_error_code AS LastErrorCode,
-                consecutive_failures AS ConsecutiveFailures
             """,
-            new
-            {
-                Id = Guid.CreateVersion7(),
-                HouseholdId = householdId,
-                ExternalItemId = externalItemId,
-                InstitutionName = institutionName,
-                BrandColor = brandColor,
-                HasExplicitName = !string.IsNullOrWhiteSpace(request.InstitutionName)
-            },
+            new { ExternalItemId = externalItemId, HouseholdId = householdId },
             cancellationToken: cancellationToken));
+
+        if (ownedByAnotherHousehold)
+        {
+            return (false, "Este item Pluggy já está vinculado a outro ambiente.", null);
+        }
+        ConnectionListRow row;
+        try
+        {
+            row = await connection.QuerySingleAsync<ConnectionListRow>(new CommandDefinition(
+                """
+                INSERT INTO banking.connection (
+                    id,
+                    household_id,
+                    provider,
+                    external_item_id,
+                    institution_name,
+                    brand_color,
+                    status
+                )
+                VALUES (
+                    @Id,
+                    @HouseholdId,
+                    'pluggy',
+                    @ExternalItemId,
+                    @InstitutionName,
+                    @BrandColor,
+                    'up_to_date'
+                )
+                ON CONFLICT (household_id, provider, external_item_id) DO UPDATE
+                SET institution_name = CASE
+                        WHEN @HasExplicitName THEN EXCLUDED.institution_name
+                        ELSE banking.connection.institution_name
+                    END,
+                    updated_at = now()
+                RETURNING
+                    id AS Id,
+                    provider AS Provider,
+                    external_item_id AS ExternalItemId,
+                    institution_name AS InstitutionName,
+                    brand_color AS BrandColor,
+                    status AS Status,
+                    last_synced_at AS LastSyncedAt,
+                    consent_expires_at AS ConsentExpiresAt,
+                    last_error_code AS LastErrorCode,
+                    consecutive_failures AS ConsecutiveFailures
+                """,
+                new
+                {
+                    Id = Guid.CreateVersion7(),
+                    HouseholdId = householdId,
+                    ExternalItemId = externalItemId,
+                    InstitutionName = institutionName,
+                    BrandColor = brandColor,
+                    HasExplicitName = !string.IsNullOrWhiteSpace(request.InstitutionName)
+                },
+                cancellationToken: cancellationToken));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return (false, "Este item Pluggy já está vinculado a outro ambiente.", null);
+        }
 
         var now = DateTimeOffset.UtcNow;
         var dto = new ConnectionDto(
@@ -1887,7 +1966,9 @@ internal sealed record ApplyAdjustmentsRequest(
     string? Description = null,
     string? Reason = null,
     string? PaymentMethod = null,
-    bool? IsAtypical = null);
+    bool? IsAtypical = null,
+    bool? ClearCategory = null,
+    bool? ClearEssentiality = null);
 
 internal sealed record ApplyAdjustmentsResponse(
     TransactionDetailDto Transaction,

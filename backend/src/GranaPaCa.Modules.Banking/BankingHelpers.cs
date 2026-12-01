@@ -21,7 +21,13 @@ internal static class MoneyConverter
             throw new InvalidOperationException("Monetary value contains fractional cents (ADR-013).");
         }
 
-        return decimal.ToInt64(truncated);
+        var cents = decimal.ToInt64(truncated);
+        if (cents == long.MinValue)
+        {
+            throw new OverflowException("Monetary value exceeds supported range.");
+        }
+
+        return cents;
     }
 
     /// <summary>
@@ -120,15 +126,47 @@ internal static class DateParser
             return pureDate;
         }
 
+        var hasExplicitUtcOffset = HasExplicitUtcOffset(trimmed);
+        var hasExplicitOffset = hasExplicitUtcOffset || HasExplicitNonUtcOffset(trimmed);
+
+        if (!hasExplicitOffset)
+        {
+            // Timestamps without offset belong to the instance timezone, never TimeZoneInfo.Local (BANK-M01).
+            var unspecified = DateTime.Parse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None);
+            return DateOnly.FromDateTime(unspecified.Date);
+        }
+
         var parsed = DateTimeOffset.Parse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
         var utc = parsed.ToUniversalTime();
-        if (utc.TimeOfDay == TimeSpan.Zero)
+        if (hasExplicitUtcOffset && utc.TimeOfDay == TimeSpan.Zero)
         {
             return DateOnly.FromDateTime(utc.Date);
         }
 
         var local = TimeZoneInfo.ConvertTime(utc, instanceTimeZone);
         return DateOnly.FromDateTime(local.Date);
+    }
+
+    private static bool HasExplicitUtcOffset(string value) =>
+        value.EndsWith("Z", StringComparison.OrdinalIgnoreCase) ||
+        value.EndsWith("+00:00", StringComparison.Ordinal) ||
+        value.EndsWith("-00:00", StringComparison.Ordinal) ||
+        value.EndsWith("+0000", StringComparison.Ordinal) ||
+        value.EndsWith("-0000", StringComparison.Ordinal) ||
+        value.EndsWith("+00", StringComparison.Ordinal) ||
+        value.EndsWith("-00", StringComparison.Ordinal);
+
+    private static bool HasExplicitNonUtcOffset(string value)
+    {
+        var tIndex = value.IndexOfAny(['T', 't', ' ']);
+        if (tIndex < 0)
+        {
+            return false;
+        }
+
+        var timePart = value.AsSpan(tIndex + 1);
+        var signIndex = timePart.LastIndexOfAny('+', '-');
+        return signIndex >= 0;
     }
 }
 
@@ -304,6 +342,30 @@ internal static class BankingTaxonomy
         for (var i = 1; i < 7; i++)
         {
             if (!Uri.IsHexDigit(trimmed[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool IsValidExternalItemId(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Length is < 1 or > 128)
+        {
+            return false;
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (!(char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
             {
                 return false;
             }
