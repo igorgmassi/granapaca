@@ -59,6 +59,7 @@ ALTER TABLE banking.transaction
 UPDATE banking.transaction t
 SET updated_at = GREATEST(
     t.created_at,
+    t.updated_at,
     COALESCE((SELECT MAX(v.ingested_at) FROM banking.transaction_version v WHERE v.transaction_id = t.id), t.created_at),
     COALESCE((SELECT MAX(a.created_at) FROM banking.adjustment a WHERE a.transaction_id = t.id), t.created_at),
     COALESCE((SELECT MAX(tt.tagged_at) FROM banking.transaction_tag tt WHERE tt.transaction_id = t.id), t.created_at),
@@ -67,6 +68,11 @@ SET updated_at = GREATEST(
 
 CREATE INDEX IF NOT EXISTS ix_transaction_household_updated
     ON banking.transaction (household_id, updated_at, id);
+
+-- Enforce global uniqueness of Pluggy external_item_id across households atomically (BANK-M10).
+CREATE UNIQUE INDEX IF NOT EXISTS ux_banking_connection_pluggy_item
+    ON banking.connection (external_item_id)
+    WHERE provider = 'pluggy';
 
 -- 4. UX-M01: Allow explicit manual clearing of category and essentiality via new_value = NULL
 -- while preserving undo semantics (undoes_id IS NOT NULL falls back to classified value if new_value IS NULL).

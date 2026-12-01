@@ -47,13 +47,14 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
         {
             if (string.Equals(acc.Kind, "credit_card", StringComparison.Ordinal))
             {
-                cardBillCents += acc.OpenBillCents > 0
+                var cardAmount = acc.OpenBillCents > 0
                     ? acc.OpenBillCents
-                    : Math.Max(0, -acc.BalanceCents);
+                    : Math.Max(0L, SafeNegate(acc.BalanceCents));
+                cardBillCents = SafeAdd(cardBillCents, cardAmount);
             }
             else
             {
-                balanceCents += acc.BalanceCents;
+                balanceCents = SafeAdd(balanceCents, acc.BalanceCents);
             }
         }
 
@@ -141,7 +142,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
         {
             if (string.Equals(tx.EffectiveKind, "income", StringComparison.Ordinal))
             {
-                receivedCents += tx.AmountCents;
+                receivedCents = SafeAdd(receivedCents, tx.AmountCents);
                 continue;
             }
 
@@ -150,25 +151,25 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 continue;
             }
 
-            var txSpent = -tx.AmountCents;
-            spentCents += txSpent;
+            var txSpent = SafeNegate(tx.AmountCents);
+            spentCents = SafeAdd(spentCents, txSpent);
 
             if (tx.EffectiveIsAtypical)
             {
-                atypicalSpentCents += txSpent;
+                atypicalSpentCents = SafeAdd(atypicalSpentCents, txSpent);
             }
 
-            dailySpending[tx.OccurredOn] = dailySpending.GetValueOrDefault(tx.OccurredOn) + txSpent;
+            dailySpending[tx.OccurredOn] = SafeAdd(dailySpending.GetValueOrDefault(tx.OccurredOn), txSpent);
 
             if (splitsByTx.TryGetValue(tx.Id, out var txSplits) && txSplits.Count > 0)
             {
                 foreach (var part in txSplits)
                 {
-                    var partSpent = -part.AmountCents;
+                    var partSpent = SafeNegate(part.AmountCents);
                     var partCategory = part.Category ?? tx.EffectiveCategory ?? "uncategorized";
                     var partEssentiality = part.Essentiality ?? tx.EffectiveEssentiality;
 
-                    spentByCategory[partCategory] = spentByCategory.GetValueOrDefault(partCategory) + partSpent;
+                    spentByCategory[partCategory] = SafeAdd(spentByCategory.GetValueOrDefault(partCategory), partSpent);
                     AccumulateEssentiality(
                         partEssentiality,
                         partSpent,
@@ -180,7 +181,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             else
             {
                 var category = tx.EffectiveCategory ?? "uncategorized";
-                spentByCategory[category] = spentByCategory.GetValueOrDefault(category) + txSpent;
+                spentByCategory[category] = SafeAdd(spentByCategory.GetValueOrDefault(category), txSpent);
                 AccumulateEssentiality(
                     tx.EffectiveEssentiality,
                     txSpent,
@@ -208,7 +209,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
             balanceCents,
             spentCents,
             receivedCents,
-            receivedCents - spentCents,
+            SafeSubtract(receivedCents, spentCents),
             cardBillCents,
             essentialSpentCents,
             importantSpentCents,
@@ -602,13 +603,13 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
         switch (essentiality)
         {
             case "essential":
-                essentialSpentCents += spentCents;
+                essentialSpentCents = SafeAdd(essentialSpentCents, spentCents);
                 break;
             case "important":
-                importantSpentCents += spentCents;
+                importantSpentCents = SafeAdd(importantSpentCents, spentCents);
                 break;
             case "flexible":
-                flexibleSpentCents += spentCents;
+                flexibleSpentCents = SafeAdd(flexibleSpentCents, spentCents);
                 break;
         }
     }
@@ -645,7 +646,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 priorSinglePerMonth[group.Key.Merchant] = amounts;
             }
 
-            amounts.Add(-items[0].AmountCents);
+            amounts.Add(SafeNegate(items[0].AmountCents));
         }
 
         var currentMerchantCounts = monthTxs
@@ -661,7 +662,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
                 continue;
             }
 
-            var spent = -tx.AmountCents;
+            var spent = SafeNegate(tx.AmountCents);
             if (spent <= 0)
             {
                 continue;
@@ -669,7 +670,7 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
 
             if (tx.InstallmentTotal is > 1)
             {
-                recurring += spent;
+                recurring = SafeAdd(recurring, spent);
                 continue;
             }
 
@@ -681,13 +682,40 @@ internal sealed class BankingAnalyticsService(NpgsqlDataSource dataSource)
 
             if (currentMerchantCounts.GetValueOrDefault(merchant) == 1 &&
                 priorSinglePerMonth.TryGetValue(merchant, out var priorAmounts) &&
-                priorAmounts.Any(prior => Math.Abs(prior - spent) * 4 <= Math.Max(prior, spent)))
+                priorAmounts.Any(prior => Math.Abs((decimal)prior - spent) * 4m <= Math.Max(prior, spent)))
             {
-                recurring += spent;
+                recurring = SafeAdd(recurring, spent);
             }
         }
 
         return recurring;
+    }
+
+    private static long SafeNegate(long value) =>
+        value == long.MinValue ? long.MaxValue : -value;
+
+    private static long SafeAdd(long a, long b)
+    {
+        try
+        {
+            return checked(a + b);
+        }
+        catch (OverflowException)
+        {
+            return b >= 0 ? long.MaxValue : long.MinValue;
+        }
+    }
+
+    private static long SafeSubtract(long a, long b)
+    {
+        try
+        {
+            return checked(a - b);
+        }
+        catch (OverflowException)
+        {
+            return b < 0 ? long.MaxValue : long.MinValue;
+        }
     }
 
     private sealed record AccountBalanceRow(

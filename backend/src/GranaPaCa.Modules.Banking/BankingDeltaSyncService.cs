@@ -23,11 +23,12 @@ internal sealed partial class BankingDeltaSyncService(
         int? limit = null)
     {
         DateTimeOffset? parsedCursor = null;
+        Guid? parsedCursorId = null;
         string? normalizedInputCursor = null;
 
         if (!string.IsNullOrWhiteSpace(rawCursor))
         {
-            if (!TryParseCursor(rawCursor, out var dto))
+            if (!TryParseCursor(rawCursor, out var dto, out var cursorId))
             {
                 return (
                     false,
@@ -37,42 +38,47 @@ internal sealed partial class BankingDeltaSyncService(
             }
 
             parsedCursor = dto;
-            normalizedInputCursor = FormatCursor(dto);
+            parsedCursorId = cursorId;
+            normalizedInputCursor = FormatCursor(dto, cursorId);
         }
 
         var effectiveLimit = Math.Clamp(limit ?? DefaultTransactionLimit, 1, MaxTransactionLimit);
         var isFullSync = !parsedCursor.HasValue;
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
-        await connection.ExecuteAsync(new CommandDefinition(
-            "SET TRANSACTION READ ONLY",
-            transaction: transaction,
-            cancellationToken: cancellationToken));
-
-        // Only inspect active write transactions (backend_xid IS NOT NULL) started within the last 5 minutes
-        // so unrelated read-only queries or abandoned idle connections never stall the sync watermark (BANK-H03).
-        var watermark = await connection.QuerySingleAsync<WatermarkRow>(new CommandDefinition(
+        // Pre-snapshot barrier (BANK-H03): capture pre-snapshot timestamp and oldest active transaction
+        // BEFORE acquiring the REPEATABLE READ snapshot. Any transaction committed before this probe is
+        // guaranteed visible in the snapshot; any transaction active during or started after this probe
+        // has xact_start >= safeWatermark + 1µs and will be returned on the next poll (zero MVCC race).
+        var preSnapshot = await connection.QuerySingleAsync<PreSnapshotWatermarkRow>(new CommandDefinition(
             """
             SELECT
-                now() AS ServerTime,
+                now() AS PreSnapshotTime,
                 (
                     SELECT min(xact_start)
                     FROM pg_stat_activity
                     WHERE datname = current_database()
                       AND backend_type = 'client backend'
-                      AND state IN ('active', 'idle in transaction')
-                      AND backend_xid IS NOT NULL
+                      AND state <> 'idle'
                       AND xact_start IS NOT NULL
                       AND xact_start >= now() - interval '5 minutes'
                       AND pid <> pg_backend_pid()
-                ) AS OldestActiveWriteXactStart
+                ) AS OldestActiveXactStart
             """,
-            transaction: transaction,
             cancellationToken: cancellationToken));
 
-        var serverTime = watermark.ServerTime.ToUniversalTime();
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+
+        // Combine SET TRANSACTION READ ONLY with the first query to avoid an extra roundtrip before freezing the snapshot.
+        var serverTime = (await connection.ExecuteScalarAsync<DateTimeOffset>(new CommandDefinition(
+            """
+            SET TRANSACTION READ ONLY;
+            SELECT now();
+            """,
+            transaction: transaction,
+            cancellationToken: cancellationToken))).ToUniversalTime();
+
         if (parsedCursor.HasValue && parsedCursor.Value > serverTime)
         {
             await transaction.CommitAsync(cancellationToken);
@@ -83,11 +89,12 @@ internal sealed partial class BankingDeltaSyncService(
                 null);
         }
 
-        var oldestActiveWriteXact = watermark.OldestActiveWriteXactStart?.ToUniversalTime();
-        var hasConcurrentWriteTx = oldestActiveWriteXact.HasValue && oldestActiveWriteXact.Value <= serverTime;
-        var safeWatermark = hasConcurrentWriteTx
-            ? oldestActiveWriteXact!.Value.AddMicroseconds(-1)
-            : serverTime;
+        var preSnapshotTime = preSnapshot.PreSnapshotTime.ToUniversalTime();
+        var oldestActiveXact = preSnapshot.OldestActiveXactStart?.ToUniversalTime();
+        var hasConcurrentActiveTx = oldestActiveXact.HasValue && oldestActiveXact.Value <= preSnapshotTime;
+        var safeWatermark = hasConcurrentActiveTx
+            ? oldestActiveXact!.Value.AddMicroseconds(-1)
+            : preSnapshotTime;
 
         var parameters = new DynamicParameters();
         parameters.Add("HouseholdId", householdId);
@@ -95,6 +102,11 @@ internal sealed partial class BankingDeltaSyncService(
         if (parsedCursor.HasValue)
         {
             parameters.Add("Cursor", parsedCursor.Value);
+        }
+
+        if (parsedCursorId.HasValue)
+        {
+            parameters.Add("CursorId", parsedCursorId.Value);
         }
 
         var connectionsSql = parsedCursor.HasValue
@@ -276,7 +288,13 @@ internal sealed partial class BankingDeltaSyncService(
             transaction: transaction,
             cancellationToken: cancellationToken))).ToList();
 
-        var transactionsWhere = parsedCursor.HasValue ? "WHERE updated_at > @Cursor" : string.Empty;
+        // Keyset pagination on (updated_at, id) guarantees strict forward progress even when > limit rows share the exact same microsecond (BANK-H03).
+        var transactionsWhere = parsedCursor.HasValue
+            ? (parsedCursorId.HasValue
+                ? "WHERE (updated_at, id) > (@Cursor, @CursorId)"
+                : "WHERE updated_at > @Cursor")
+            : string.Empty;
+
         var transactionsSql = $"""
             WITH tx_changes AS (
                 SELECT
@@ -377,33 +395,14 @@ internal sealed partial class BankingDeltaSyncService(
             cancellationToken: cancellationToken))).ToList();
 
         var hasMore = txRows.Count > effectiveLimit;
-        DateTimeOffset? pageBoundaryCursor = null;
+        DateTimeOffset? pageBoundaryTs = null;
+        Guid? pageBoundaryId = null;
         if (hasMore)
         {
-            var lastIncluded = txRows[effectiveLimit - 1];
-            var firstExcluded = txRows[effectiveLimit];
-            if (lastIncluded.UpdatedAt < firstExcluded.UpdatedAt)
-            {
-                txRows = txRows.GetRange(0, effectiveLimit);
-                pageBoundaryCursor = lastIncluded.UpdatedAt;
-            }
-            else
-            {
-                // Keep all rows strictly before the tied boundary timestamp so no same-microsecond row is skipped.
-                var strictlyEarlier = txRows.TakeWhile(r => r.UpdatedAt < firstExcluded.UpdatedAt).ToList();
-                if (strictlyEarlier.Count > 0)
-                {
-                    txRows = strictlyEarlier;
-                    pageBoundaryCursor = strictlyEarlier[^1].UpdatedAt;
-                }
-                else
-                {
-                    // All rows on this page share the exact same microsecond; return them and keep cursor one microsecond prior?
-                    // Advance by fetching all rows at that microsecond on the current page instead to guarantee progress.
-                    txRows = txRows.GetRange(0, effectiveLimit);
-                    pageBoundaryCursor = lastIncluded.UpdatedAt.AddMicroseconds(-1);
-                }
-            }
+            txRows = txRows.GetRange(0, effectiveLimit);
+            var lastIncluded = txRows[^1];
+            pageBoundaryTs = lastIncluded.UpdatedAt;
+            pageBoundaryId = lastIncluded.Id;
         }
 
         var txIds = txRows.Select(r => r.Id).ToArray();
@@ -581,19 +580,17 @@ internal sealed partial class BankingDeltaSyncService(
 
         await transaction.CommitAsync(cancellationToken);
 
-        // Hold nextCursor at or below the oldest concurrent active write transaction (and page boundary if paginated)
-        // so uncommitted writes or remaining pages are never skipped on the next delta poll.
-        DateTimeOffset nextCursorTimestamp;
-        if (hasMore && pageBoundaryCursor.HasValue)
+        string nextCursor;
+        if (hasMore && pageBoundaryTs.HasValue && pageBoundaryId.HasValue)
         {
-            nextCursorTimestamp = pageBoundaryCursor.Value < safeWatermark
-                ? pageBoundaryCursor.Value
-                : safeWatermark;
+            nextCursor = pageBoundaryTs.Value <= safeWatermark
+                ? FormatCursor(pageBoundaryTs.Value, pageBoundaryId.Value)
+                : FormatCursor(safeWatermark);
         }
         else
         {
-            nextCursorTimestamp = safeWatermark;
-            if (!hasConcurrentWriteTx)
+            var nextCursorTimestamp = safeWatermark;
+            if (!hasConcurrentActiveTx)
             {
                 foreach (var item in connections)
                 {
@@ -663,11 +660,13 @@ internal sealed partial class BankingDeltaSyncService(
             {
                 nextCursorTimestamp = parsedCursor.Value;
             }
+
+            nextCursor = FormatCursor(nextCursorTimestamp);
         }
 
         var response = new SyncChangesResponse(
             normalizedInputCursor,
-            FormatCursor(nextCursorTimestamp),
+            nextCursor,
             serverTime,
             isFullSync,
             FullResyncRequired: false,
@@ -685,17 +684,37 @@ internal sealed partial class BankingDeltaSyncService(
         return (true, null, null, response);
     }
 
-    private static bool TryParseCursor(string rawCursor, out DateTimeOffset utcCursor)
+    internal static bool TryParseCursor(string rawCursor, out DateTimeOffset utcCursor, out Guid? cursorId)
     {
         utcCursor = default;
+        cursorId = null;
+
         var trimmed = rawCursor.Trim();
-        if (!IsoUtcCursorRegex().IsMatch(trimmed))
+        var pipeIndex = trimmed.IndexOf('|');
+        string tsPart;
+        if (pipeIndex >= 0)
+        {
+            tsPart = trimmed[..pipeIndex];
+            var idPart = trimmed[(pipeIndex + 1)..];
+            if (!Guid.TryParseExact(idPart, "D", out var parsedId))
+            {
+                return false;
+            }
+
+            cursorId = parsedId;
+        }
+        else
+        {
+            tsPart = trimmed;
+        }
+
+        if (!IsoUtcCursorRegex().IsMatch(tsPart))
         {
             return false;
         }
 
         if (!DateTimeOffset.TryParse(
-                trimmed,
+                tsPart,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind,
                 out var parsed))
@@ -707,13 +726,16 @@ internal sealed partial class BankingDeltaSyncService(
         return true;
     }
 
-    private static string FormatCursor(DateTimeOffset utcTimestamp) =>
-        utcTimestamp.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+    private static string FormatCursor(DateTimeOffset utcTimestamp, Guid? cursorId = null)
+    {
+        var ts = utcTimestamp.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+        return cursorId.HasValue ? $"{ts}|{cursorId.Value:D}" : ts;
+    }
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex IsoUtcCursorRegex();
 
-    private sealed record WatermarkRow(DateTimeOffset ServerTime, DateTimeOffset? OldestActiveWriteXactStart);
+    private sealed record PreSnapshotWatermarkRow(DateTimeOffset PreSnapshotTime, DateTimeOffset? OldestActiveXactStart);
 
     private sealed record RemovedTransactionRow(Guid TransactionId, DateTimeOffset IngestedAt);
 

@@ -217,13 +217,21 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
             }
         }
 
-        // Pass 1: Non-category rules (CNPJ, exact merchant, text keywords) resolve category first deterministically.
-        EvaluatePass(userRules, "user", categorySelectorsOnly: false, candidateCategory: null);
-        EvaluatePass(profileRules, "profile", categorySelectorsOnly: false, candidateCategory: null);
+        // ADR-021 strict precedence: evaluate ALL Layer 1 (user) rules before Layer 2 (profile) rules
+        // so a user category-selector rule always beats a profile keyword rule.
+        // Pass 1a: User non-category rules (CNPJ, exact merchant, text keywords).
+        EvaluatePass(userRules, "user", categorySelectorsOnly: false, candidateCategory: systemMatch?.Category);
 
-        // Pass 2: Category-selector rules (category:...) evaluate against the resolved category (or system match).
+        // Pass 1b: User category-selector rules against category resolved by Pass 1a or SystemDictionary.
+        var userCandidateCategory = category ?? systemMatch?.Category;
+        EvaluatePass(userRules, "user", categorySelectorsOnly: true, candidateCategory: userCandidateCategory);
+
+        // Pass 2a: Profile non-category rules (with category-guard support for profiles/schema.json match.categories + match.keywords).
+        var profileCandidateCategory = category ?? systemMatch?.Category;
+        EvaluatePass(profileRules, "profile", categorySelectorsOnly: false, candidateCategory: profileCandidateCategory);
+
+        // Pass 2b: Profile category-selector rules.
         var resolvedCandidateCategory = category ?? systemMatch?.Category;
-        EvaluatePass(userRules, "user", categorySelectorsOnly: true, candidateCategory: resolvedCandidateCategory);
         EvaluatePass(profileRules, "profile", categorySelectorsOnly: true, candidateCategory: resolvedCandidateCategory);
 
         // Layer 3: deterministic system dictionary
@@ -362,8 +370,37 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
         string? candidateCategory,
         bool? categorySelectorsOnly = null)
     {
+        var effectivePattern = matchPattern;
+
+        // Support profiles/schema.json compound guard: "categories:<cat1,cat2>&<kw1|kw2>".
+        // Rejects false keyword matches when candidateCategory is already known and outside the allowed categories
+        // (e.g., "Supermercado Bom Preco" -> food must never match transporte-publico keyword "bom").
+        if (effectivePattern.StartsWith("categories:", StringComparison.OrdinalIgnoreCase))
+        {
+            var ampIndex = effectivePattern.IndexOf('&');
+            if (ampIndex > "categories:".Length)
+            {
+                if (categorySelectorsOnly == true)
+                {
+                    return false;
+                }
+
+                var allowedCatsRaw = effectivePattern["categories:".Length..ampIndex];
+                if (!string.IsNullOrEmpty(candidateCategory))
+                {
+                    var allowedCats = allowedCatsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (!allowedCats.Any(c => string.Equals(c, candidateCategory, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return false;
+                    }
+                }
+
+                effectivePattern = effectivePattern[(ampIndex + 1)..];
+            }
+        }
+
         var paddedDescription = $" {normalizedDescription} ";
-        var segments = matchPattern.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var segments = effectivePattern.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         foreach (var rawSegment in segments)
         {

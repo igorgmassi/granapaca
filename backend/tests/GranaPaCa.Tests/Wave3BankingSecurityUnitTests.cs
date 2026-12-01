@@ -34,10 +34,14 @@ public sealed class Wave3BankingSecurityUnitTests
         Assert.True(snapshot.HomeTraits.Count >= 4);
         Assert.True(snapshot.TransportModes.Count >= 4);
 
-        // Verify canonical YAML rule IDs (not hardcoded fallback IDs) were loaded from profiles/desenvolvedor.yaml.
+        // Verify canonical YAML rule IDs (not hardcoded fallback IDs) were loaded from profiles/desenvolvedor.yaml
+        // and that match.categories is preserved as a match guard rather than an output category (BANK-H04).
         var devRules = catalog.PreviewRules(["desenvolvedor"], [], []);
         Assert.Contains(devRules, r => r.TemplateId == "dev-internet-estavel" && r.Brand == "Trabalho");
-        Assert.Contains(devRules, r => r.TemplateId == "dev-ferramentas-nuvem" && r.Category == "services");
+        Assert.Contains(devRules, r =>
+            r.TemplateId == "dev-ferramentas-nuvem" &&
+            r.Category is null &&
+            r.MatchPattern.StartsWith("categories:services&", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -93,8 +97,8 @@ public sealed class Wave3BankingSecurityUnitTests
 
             var rules = catalog.PreviewRules(["perfil-teste-yaml"], [], []);
             var cloudRule = Assert.Single(rules, r => r.TemplateId == "teste-nuvem");
-            Assert.Equal("vercel|digitalocean", cloudRule.MatchPattern);
-            Assert.Equal("services", cloudRule.Category);
+            Assert.Equal("categories:services&vercel|digitalocean", cloudRule.MatchPattern);
+            Assert.Null(cloudRule.Category);
             Assert.Equal("Trabalho", cloudRule.Brand);
 
             var catOnlyRule = Assert.Single(rules, r => r.TemplateId == "teste-cat-only");
@@ -267,6 +271,47 @@ public sealed class Wave3BankingSecurityUnitTests
         // Long digit string must not trigger catastrophic backtracking.
         var longDigits = new string('9', 400) + " reais";
         Assert.False(SpendingAlertExpressionParser.TryExtractAmountCents(longDigits, out _));
+    }
+
+    [Fact]
+    public void Categorization_compound_category_guard_prevents_false_keyword_matches()
+    {
+        const string transitPattern = "categories:transport&bilhete unico|riocard|bom|top|metro|onibus";
+
+        // "Supermercado Bom Preco" already has candidateCategory = "food" -> must NOT match transport keyword "bom".
+        Assert.False(CategorizationEngine.PatternMatches("supermercado bom preco", transitPattern, candidateCategory: "food"));
+
+        // Matching category "transport" -> matches cleanly.
+        Assert.True(CategorizationEngine.PatternMatches("recarga cartao bom", transitPattern, candidateCategory: "transport"));
+
+        // Unclassified merchant (candidateCategory == null) -> keyword matches without hijacking known categories.
+        Assert.True(CategorizationEngine.PatternMatches("github copilot", "categories:services&github|aws", candidateCategory: null));
+    }
+
+    [Theory]
+    [InlineData("0001-01-01T00:00:01Z")]
+    [InlineData("9999-12-31T23:59:59-03:00")]
+    public void Csv_parser_handles_extreme_iso_timestamps_without_throwing(string extremeTimestamp)
+    {
+        var csv = $"Data;Descrição;Valor\n{extremeTimestamp};Item Extremo;-10,00\n";
+        var (ok, error, _) = CsvStatementParser.Parse(csv, SaoPauloTz);
+        Assert.False(ok);
+        Assert.Contains("Data inválida", error ?? string.Empty);
+    }
+
+    [Fact]
+    public void Delta_sync_cursor_parser_supports_plain_and_composite_cursors()
+    {
+        Assert.True(BankingDeltaSyncService.TryParseCursor("2026-03-18T12:00:00.123456Z", out var ts1, out var id1));
+        Assert.Null(id1);
+        Assert.Equal(2026, ts1.Year);
+
+        var expectedId = Guid.CreateVersion7();
+        Assert.True(BankingDeltaSyncService.TryParseCursor($"2026-03-18T12:00:00.123456Z|{expectedId:D}", out _, out var id2));
+        Assert.Equal(expectedId, id2);
+
+        Assert.False(BankingDeltaSyncService.TryParseCursor("2026-03-18T12:00:00Z|not-a-guid", out _, out _));
+        Assert.False(BankingDeltaSyncService.TryParseCursor("invalido", out _, out _));
     }
 
     [Theory]

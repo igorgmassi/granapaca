@@ -48,10 +48,35 @@ public sealed class Wave3BankingSecurityIntegrationTests : IAsyncLifetime
         Assert.Equal(JsonValueKind.Array, firstTx.GetProperty("tags").ValueKind);
         Assert.Equal(JsonValueKind.Array, firstTx.GetProperty("splits").ValueKind);
 
-        // Pagination via ?limit=10 works cleanly (BANK-H03).
-        var paged = await client.GetFromJsonAsync<JsonElement>("/api/v1/sync/changes?limit=10", Ct);
-        Assert.True(paged.GetProperty("hasMore").GetBoolean());
-        Assert.True(paged.GetProperty("transactions").GetArrayLength() <= 10);
+        // Pagination via ?limit=10 walks Page 1 -> Page 2 -> ... -> hasMore == false without looping or skipping rows
+        // even when 70+ synthetic transactions share the exact same microsecond updated_at (BANK-H03).
+        var collectedPagedIds = new HashSet<Guid>();
+        string? pageCursor = null;
+        var pageIterations = 0;
+        bool pageHasMore;
+        do
+        {
+            pageIterations++;
+            Assert.True(pageIterations <= 20, "Pagination exceeded expected page count (possible infinite loop).");
+            var pageUrl = pageCursor is null
+                ? "/api/v1/sync/changes?limit=10"
+                : $"/api/v1/sync/changes?cursor={Uri.EscapeDataString(pageCursor)}&limit=10";
+            var pageJson = await client.GetFromJsonAsync<JsonElement>(pageUrl, Ct);
+            var pageTxs = pageJson.GetProperty("transactions").EnumerateArray().ToList();
+            Assert.True(pageTxs.Count <= 10);
+            foreach (var tx in pageTxs)
+            {
+                Assert.True(collectedPagedIds.Add(tx.GetProperty("id").GetGuid()), "Duplicate transaction returned across pages.");
+            }
+
+            pageHasMore = pageJson.GetProperty("hasMore").GetBoolean();
+            pageCursor = pageJson.GetProperty("nextCursor").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(pageCursor));
+        }
+        while (pageHasMore);
+
+        Assert.True(pageIterations >= 2);
+        Assert.Equal(txs.Count, collectedPagedIds.Count);
 
         var cursorAfterFull = fullSync.GetProperty("nextCursor").GetString()!;
 
@@ -264,15 +289,50 @@ public sealed class Wave3BankingSecurityIntegrationTests : IAsyncLifetime
             category = "other",
         }, Ct)).StatusCode);
 
-        // BANK-M08: Two-pass rule evaluation (category:food rule sees category set by lower-priority merchant rule).
-        (await client.PostAsJsonAsync("/api/v1/rules", new
+        // BANK-H04 / BANK-M08: Enable transporte-publico (keyword "bom") + casa-sozinho (keyword "supermercado")
+        // AND a Layer 1 user rule (category:food -> flexible). Verify ADR-021 precedence (user > profile > system)
+        // and that "Supermercado Bom Preco" stays "food" (not hijacked to "transport" by keyword "bom").
+        var previewResp = await client.PostAsJsonAsync("/api/v1/profiles/preview", new
         {
-            name = "Food sempre essencial",
-            matchPattern = "category:food",
-            essentiality = "essential",
-            priority = 10,
+            occupations = Array.Empty<string>(),
+            homeTraits = new[] { "casa-sozinho" },
+            transportModes = new[] { "transporte-publico" },
+        }, Ct);
+        previewResp.EnsureSuccessStatusCode();
+        var profileTemplateIds = (await previewResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+            .GetProperty("rules").EnumerateArray()
+            .Select(r => r.GetProperty("templateId").GetString()!)
+            .ToArray();
+
+        (await client.PutAsJsonAsync("/api/v1/profiles", new
+        {
+            occupations = Array.Empty<string>(),
+            homeTraits = new[] { "casa-sozinho" },
+            transportModes = new[] { "transporte-publico" },
+            acceptedRuleIds = profileTemplateIds,
         }, Ct)).EnsureSuccessStatusCode();
 
+        (await client.PostAsJsonAsync("/api/v1/rules", new
+        {
+            name = "Alimentacao flexivel do usuario",
+            matchPattern = "category:food",
+            essentiality = "flexible",
+            priority = 5,
+        }, Ct)).EnsureSuccessStatusCode();
+
+        var marketCashResp = await client.PostAsJsonAsync("/api/v1/transactions/cash", new
+        {
+            occurredOn = "2026-03-21",
+            description = "Supermercado Bom Preço",
+            amountCents = -15000L,
+            kind = "expense",
+        }, Ct);
+        Assert.Equal(HttpStatusCode.Created, marketCashResp.StatusCode);
+        var marketJson = await marketCashResp.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("food", marketJson.GetProperty("category").GetString());
+        Assert.Equal("flexible", marketJson.GetProperty("essentiality").GetString());
+
+        // BANK-M08: Two-pass rule evaluation (category:food rule sees category set by lower-priority merchant rule).
         (await client.PostAsJsonAsync("/api/v1/rules", new
         {
             name = "Bodega Secreta",
@@ -291,7 +351,7 @@ public sealed class Wave3BankingSecurityIntegrationTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Created, cashResp.StatusCode);
         var cashJson = await cashResp.Content.ReadFromJsonAsync<JsonElement>(Ct);
         Assert.Equal("food", cashJson.GetProperty("category").GetString());
-        Assert.Equal("essential", cashJson.GetProperty("essentiality").GetString());
+        Assert.Equal("flexible", cashJson.GetProperty("essentiality").GetString());
 
         // BANK-M07: TRUNCATE on append-only tables is blocked even with granapaca.purge = 'on'.
         await using var conn = await _api.Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(Ct);
@@ -313,27 +373,31 @@ public sealed class Wave3BankingSecurityIntegrationTests : IAsyncLifetime
         var email = $"wave3sec-{Guid.NewGuid():N}@demo.local";
         const string password = "SenhaForte!2026#Wave3Sec";
 
-        var setupResp = await client.PostAsJsonAsync("/api/v1/auth/setup", new
+        (await client.PostAsJsonAsync("/api/v1/auth/setup", new
         {
             email,
             displayName = "Pessoa Teste Wave3",
-            householdName = "Casa Wave3",
             password,
-            deviceName = "Testes Wave3",
-        }, Ct);
-        setupResp.EnsureSuccessStatusCode();
-        var setupJson = await setupResp.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        var pendingToken = setupJson.GetProperty("pendingToken").GetString()!;
-        var manualKey = setupJson.GetProperty("manualEntryKey").GetString()!;
+        }, Ct)).EnsureSuccessStatusCode();
+
+        var loginResp = await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password }, Ct);
+        loginResp.EnsureSuccessStatusCode();
+        var pendingToken = (await loginResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+            .GetProperty("pendingToken").GetString()!;
+
+        var totpSetupResp = await client.PostAsJsonAsync("/api/v1/auth/totp/setup", new { pendingToken }, Ct);
+        totpSetupResp.EnsureSuccessStatusCode();
+        var manualKey = (await totpSetupResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+            .GetProperty("manualKey").GetString()!;
 
         var confirmResp = await client.PostAsJsonAsync("/api/v1/auth/totp/confirm", new
         {
             pendingToken,
-            code = KeyringAndIdentityTests.ComputeTotp(manualKey),
+            totpCode = KeyringAndIdentityTests.ComputeTotp(manualKey),
         }, Ct);
         confirmResp.EnsureSuccessStatusCode();
-        var confirmJson = await confirmResp.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        var accessToken = confirmJson.GetProperty("accessToken").GetString()!;
+        var accessToken = (await confirmResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+            .GetProperty("accessToken").GetString()!;
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         return client;

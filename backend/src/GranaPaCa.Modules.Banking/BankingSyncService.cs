@@ -623,6 +623,23 @@ internal sealed class BankingSyncService(
     {
         await using var dbConn = await dataSource.OpenConnectionAsync(cancellationToken);
 
+        // Open transaction, acquire shared household advisory lock, and verify household existence BEFORE
+        // creating accounts, balance snapshots, DEKs, or card bills so concurrent purge never leaves orphans (BANK-M07).
+        await using var dbTx = await dbConn.BeginTransactionAsync(cancellationToken);
+
+        await dbConn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock_shared(@HouseholdLockKey)",
+            new { HouseholdLockKey = HouseholdLockKey.Compute(householdId) },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
+        if (householdExistenceGuard is not null &&
+            !await householdExistenceGuard.HouseholdExistsAsync(householdId, cancellationToken))
+        {
+            await dbTx.RollbackAsync(cancellationToken);
+            return new AccountIngestCounts(Guid.Empty, 0, 0, 0, 0, []);
+        }
+
         // 1. Upsert account
         var accountId = await dbConn.ExecuteScalarAsync<Guid>(new CommandDefinition(
             """
@@ -675,6 +692,14 @@ internal sealed class BankingSyncService(
                 account.Currency,
                 account.OpeningBalanceCents
             },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
+        // Serialize concurrent ingestion for this account (BANK-H01).
+        await dbConn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(@AccountLockKey)",
+            new { AccountLockKey = HouseholdLockKey.Compute(accountId, scope: 2) },
+            transaction: dbTx,
             cancellationToken: cancellationToken));
 
         // 2. Append balance snapshot when provided by the feed
@@ -691,6 +716,7 @@ internal sealed class BankingSyncService(
                     AccountId = accountId,
                     BalanceCents = account.CurrentBalanceCents
                 },
+                transaction: dbTx,
                 cancellationToken: cancellationToken));
         }
 
@@ -702,6 +728,7 @@ internal sealed class BankingSyncService(
             WHERE account_id = @AccountId
             """,
             new { AccountId = accountId },
+            transaction: dbTx,
             cancellationToken: cancellationToken)))
             .ToDictionary(b => b.ExternalBillId, b => b.Id, StringComparer.Ordinal);
 
@@ -769,34 +796,13 @@ internal sealed class BankingSyncService(
                     bill.IsOpen,
                     RawPayloadEnc = encryptedBill
                 },
+                transaction: dbTx,
                 cancellationToken: cancellationToken));
 
             billIdMap[bill.ExternalBillId] = billId;
         }
 
-        // 4. Serialize account ingestion + household purge coordination inside one transaction (BANK-H01, BANK-M07).
-        await using var dbTx = await dbConn.BeginTransactionAsync(cancellationToken);
-
-        await dbConn.ExecuteAsync(new CommandDefinition(
-            "SELECT pg_advisory_xact_lock_shared(@HouseholdLockKey)",
-            new { HouseholdLockKey = HouseholdLockKey.Compute(householdId) },
-            transaction: dbTx,
-            cancellationToken: cancellationToken));
-
-        await dbConn.ExecuteAsync(new CommandDefinition(
-            "SELECT pg_advisory_xact_lock(@AccountLockKey)",
-            new { AccountLockKey = HouseholdLockKey.Compute(accountId, scope: 2) },
-            transaction: dbTx,
-            cancellationToken: cancellationToken));
-
-        if (householdExistenceGuard is not null &&
-            !await householdExistenceGuard.HouseholdExistsAsync(householdId, cancellationToken))
-        {
-            await dbTx.RollbackAsync(cancellationToken);
-            return new AccountIngestCounts(accountId, 0, 0, 0, 0, []);
-        }
-
-        // Load existing transaction sources and latest versions inside the locked transaction (ADR-012, BANK-H01).
+        // 4. Load existing transaction sources and latest versions inside the locked transaction (ADR-012, BANK-H01).
         var existingSources = (await dbConn.QueryAsync<ExistingSourceRow>(new CommandDefinition(
             """
             SELECT

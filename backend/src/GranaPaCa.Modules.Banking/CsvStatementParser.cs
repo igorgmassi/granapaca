@@ -454,7 +454,7 @@ internal static partial class CsvStatementParser
                 DateTimeStyles.None,
                 out date))
         {
-            return true;
+            return date.Year is >= 1900 and <= 2100;
         }
 
         if (trimmed.Contains('T', StringComparison.OrdinalIgnoreCase))
@@ -462,9 +462,9 @@ internal static partial class CsvStatementParser
             try
             {
                 date = DateParser.ParseProviderDate(trimmed, instanceTimeZone);
-                return true;
+                return date.Year is >= 1900 and <= 2100;
             }
-            catch (FormatException)
+            catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException)
             {
                 return false;
             }

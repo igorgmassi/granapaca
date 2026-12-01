@@ -298,10 +298,16 @@ internal sealed class ProfileCatalog
 
         if (normalizedKeywords.Count > 0)
         {
-            matchPattern = string.Join('|', normalizedKeywords);
-            if (category is null && normalizedCategories.Count == 1)
+            var keywordsPattern = string.Join('|', normalizedKeywords);
+            if (normalizedCategories.Count > 0)
             {
-                category = normalizedCategories[0];
+                // Preserve match.categories as a match predicate without overwriting the rule's output category (BANK-H04 / profiles/schema.json).
+                var categoriesGuard = string.Join(',', normalizedCategories);
+                matchPattern = $"categories:{categoriesGuard}&{keywordsPattern}";
+            }
+            else
+            {
+                matchPattern = keywordsPattern;
             }
 
             return true;

@@ -1077,54 +1077,62 @@ internal sealed class BankingQueries(NpgsqlDataSource dataSource, IConfiguration
         {
             return (false, "Este item Pluggy já está vinculado a outro ambiente.", null);
         }
-        var row = await connection.QuerySingleAsync<ConnectionListRow>(new CommandDefinition(
-            """
-            INSERT INTO banking.connection (
-                id,
-                household_id,
-                provider,
-                external_item_id,
-                institution_name,
-                brand_color,
-                status
-            )
-            VALUES (
-                @Id,
-                @HouseholdId,
-                'pluggy',
-                @ExternalItemId,
-                @InstitutionName,
-                @BrandColor,
-                'up_to_date'
-            )
-            ON CONFLICT (household_id, provider, external_item_id) DO UPDATE
-            SET institution_name = CASE
-                    WHEN @HasExplicitName THEN EXCLUDED.institution_name
-                    ELSE banking.connection.institution_name
-                END,
-                updated_at = now()
-            RETURNING
-                id AS Id,
-                provider AS Provider,
-                external_item_id AS ExternalItemId,
-                institution_name AS InstitutionName,
-                brand_color AS BrandColor,
-                status AS Status,
-                last_synced_at AS LastSyncedAt,
-                consent_expires_at AS ConsentExpiresAt,
-                last_error_code AS LastErrorCode,
-                consecutive_failures AS ConsecutiveFailures
-            """,
-            new
-            {
-                Id = Guid.CreateVersion7(),
-                HouseholdId = householdId,
-                ExternalItemId = externalItemId,
-                InstitutionName = institutionName,
-                BrandColor = brandColor,
-                HasExplicitName = !string.IsNullOrWhiteSpace(request.InstitutionName)
-            },
-            cancellationToken: cancellationToken));
+        ConnectionListRow row;
+        try
+        {
+            row = await connection.QuerySingleAsync<ConnectionListRow>(new CommandDefinition(
+                """
+                INSERT INTO banking.connection (
+                    id,
+                    household_id,
+                    provider,
+                    external_item_id,
+                    institution_name,
+                    brand_color,
+                    status
+                )
+                VALUES (
+                    @Id,
+                    @HouseholdId,
+                    'pluggy',
+                    @ExternalItemId,
+                    @InstitutionName,
+                    @BrandColor,
+                    'up_to_date'
+                )
+                ON CONFLICT (household_id, provider, external_item_id) DO UPDATE
+                SET institution_name = CASE
+                        WHEN @HasExplicitName THEN EXCLUDED.institution_name
+                        ELSE banking.connection.institution_name
+                    END,
+                    updated_at = now()
+                RETURNING
+                    id AS Id,
+                    provider AS Provider,
+                    external_item_id AS ExternalItemId,
+                    institution_name AS InstitutionName,
+                    brand_color AS BrandColor,
+                    status AS Status,
+                    last_synced_at AS LastSyncedAt,
+                    consent_expires_at AS ConsentExpiresAt,
+                    last_error_code AS LastErrorCode,
+                    consecutive_failures AS ConsecutiveFailures
+                """,
+                new
+                {
+                    Id = Guid.CreateVersion7(),
+                    HouseholdId = householdId,
+                    ExternalItemId = externalItemId,
+                    InstitutionName = institutionName,
+                    BrandColor = brandColor,
+                    HasExplicitName = !string.IsNullOrWhiteSpace(request.InstitutionName)
+                },
+                cancellationToken: cancellationToken));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return (false, "Este item Pluggy já está vinculado a outro ambiente.", null);
+        }
 
         var now = DateTimeOffset.UtcNow;
         var dto = new ConnectionDto(

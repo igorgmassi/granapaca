@@ -1,4 +1,5 @@
 using Dapper;
+using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Categorization.Contracts;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -168,6 +169,13 @@ internal sealed class BankingExtensionsService(
         await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
+            // Serialize concurrent cash wallet inserts so balance_snapshot stays strictly monotonic and accurate.
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT pg_advisory_xact_lock(@AccountLockKey)",
+                new { AccountLockKey = HouseholdLockKey.Compute(accountId, scope: 2) },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
             await connection.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO banking.transaction (id, household_id, account_id)
