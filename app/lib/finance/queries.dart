@@ -87,7 +87,7 @@ typedef Summary = ({
 /// `R$ -120,00`, `R$ 49.90`, `500 reais`) with `R$ •••` when [hideValues] is
 /// enabled (RF-05). Percentages remain untouched.
 final RegExp _currencyMaskPattern = RegExp(
-  r'[-−+]?\s*R\$\s*[-−+]?\s*\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?'
+  r'(?:[-−+]\s*)?R\$\s*[-−+]?\s*\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?'
   r'|\b\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?\s*reais\b',
   caseSensitive: false,
 );

@@ -168,6 +168,8 @@ void main() {
           -300,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(siriemaChip);
+        await tester.pumpAndSettle();
         await tester.tap(siriemaChip);
         await tester.pumpAndSettle();
         expect(find.text('Final •••• 4821'), findsNothing);
@@ -185,6 +187,8 @@ void main() {
           -300,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(allChip);
+        await tester.pumpAndSettle();
         await tester.tap(allChip);
         await tester.pumpAndSettle();
         expect(find.text('Todos os bancos'), findsOneWidget);

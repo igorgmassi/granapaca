@@ -2596,7 +2596,7 @@ class AppState extends ChangeNotifier {
       'home-kids-education',
       'home-kids-health',
     ],
-    'profile-pets-shop': [
+    'profile-pets-care': [
       'pets-racao-petshop',
       'pets-veterinario',
       'pets-banho-tosa',
@@ -2621,6 +2621,13 @@ class AppState extends ChangeNotifier {
       'transport-app-rides',
     ],
     'profile-bike-rideshare': [
+      'active-manutencao-bike',
+      'active-calcados-equipamentos',
+      'active-transporte-alternativo',
+      'transport-bike',
+      'transport-bike-apps',
+    ],
+    'profile-bike-gym': [
       'active-manutencao-bike',
       'active-calcados-equipamentos',
       'active-transporte-alternativo',

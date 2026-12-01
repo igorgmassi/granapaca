@@ -188,7 +188,7 @@ class DemoBanner extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.sm,
+            vertical: GranaSpacing.xs,
           ),
           child: Row(
             children: [
@@ -274,7 +274,7 @@ class OfflineBanner extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.sm,
+            vertical: GranaSpacing.xs,
           ),
           child: Row(
             children: [

@@ -798,6 +798,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Semantics(
+                            container: true,
                             label:
                                 'Ativar alerta ${labelSemantics ?? maskedLabel}',
                             child: Switch(

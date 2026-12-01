@@ -903,6 +903,53 @@ void main() {
       expect(state.goals.single.currentCents, 25000);
     });
 
+    test('maps HomeTrait.hasPets and TransportMode.bikeOrWalk + rideshare to real YAML template IDs', () async {
+      List<String>? capturedAccepted;
+      final transport = _MockTransport((req) async {
+        if (req.method == 'PUT' && req.uri.path == '/api/v1/profiles') {
+          final body = jsonDecode(req.body!) as Map<String, dynamic>;
+          capturedAccepted =
+              (body['acceptedRuleIds'] as List<dynamic>? ?? const [])
+                  .cast<String>();
+          return HttpTransportResponse(
+            statusCode: 200,
+            body: jsonEncode({
+              'savedRules': const [],
+              'savedRuleCount': 0,
+              'reclassifiedCount': 0,
+            }),
+          );
+        }
+        return const HttpTransportResponse(statusCode: 404, body: '{}');
+      });
+
+      final state = _serverState(transport);
+      addTearDown(state.dispose);
+
+      // Even when rideshare deduplicates profile-bike-rideshare by merchantKey,
+      // profile-pets-care and profile-bike-gym still map every YAML template ID!
+      const answers = ProfileAnswers(
+        homeTraits: {HomeTrait.hasPets},
+        transportModes: {TransportMode.bikeOrWalk, TransportMode.rideshare},
+      );
+      state.applyProfileRules(answers, buildRulesFromProfile(answers));
+      await state.flushPendingMutations();
+
+      expect(
+        capturedAccepted,
+        containsAll([
+          'pets-racao-petshop',
+          'pets-veterinario',
+          'pets-banho-tosa',
+          'active-manutencao-bike',
+          'active-calcados-equipamentos',
+          'active-transporte-alternativo',
+          'ridehail-corridas-rotina',
+          'ridehail-assinatura-desconto',
+        ]),
+      );
+    });
+
     test('validateAiProviderBaseUrl allows Docker single-label service hostnames (UX-M01)', () {
       final uri = GranaPaCaApiClient.validateAiProviderBaseUrl(
         provider: AiProviderKind.ollama,
@@ -1047,17 +1094,24 @@ OFXHEADER:100
       await state.addCashTransaction(
         description: 'Delivery Burger',
         amountCents: 45000,
-        date: state.spendingMonth,
+        date: DateTime(state.spendingMonth.year, state.spendingMonth.month, 10),
       );
-      state.addSpendingAlertRuleFromText('delivery > R\$ 300');
+      state.addSpendingAlertRuleFromText(
+        'me avise quando delivery passar de R\$ 300',
+      );
       await tester.pumpAndSettle();
 
+      expect(state.alerts, hasLength(1));
       expect(find.textContaining(r'R$ •••'), findsWidgets);
       expect(find.textContaining('300'), findsNothing);
       expect(find.textContaining('450'), findsNothing);
     });
 
     testWidgets('SpendingPlanningTab hides R\$ and bare thresholds while keeping % visible and accessible', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       final semanticsHandle = tester.ensureSemantics();
       addTearDown(semanticsHandle.dispose);
 
@@ -1065,11 +1119,14 @@ OFXHEADER:100
       addTearDown(state.dispose);
       await state.addCashTransaction(
         description: 'Delivery Pizza',
-        amountCents: 15000,
-        date: state.spendingMonth,
+        amountCents: 23750,
+        date: DateTime(state.spendingMonth.year, state.spendingMonth.month, 10),
       );
-      // Rule written WITHOUT "R$" or "reais" must still be masked cleanly!
-      state.addSpendingAlertRuleFromText('me avise quando delivery passar de 300');
+      // Rule written WITHOUT "R$" or "reais" (and distinct from static hint "300")
+      // must still be masked cleanly!
+      state.addSpendingAlertRuleFromText(
+        'me avise quando delivery passar de 475',
+      );
       state.setHideValues(true);
 
       await tester.pumpWidget(
@@ -1084,21 +1141,17 @@ OFXHEADER:100
       await tester.pumpAndSettle();
 
       final alertCard = find.byKey(const Key('planning_alert_rules_card'));
-      await tester.scrollUntilVisible(
-        alertCard,
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(alertCard);
       await tester.pumpAndSettle();
 
       expect(find.textContaining('50% do limite'), findsOneWidget);
-      expect(find.textContaining('300'), findsNothing);
+      expect(find.textContaining('475'), findsNothing);
       expect(
-        maskAlertExpression('me avise quando delivery passar de 300', true),
+        maskAlertExpression('me avise quando delivery passar de 475', true),
         r'me avise quando delivery passar de R$ •••',
       );
       expect(
-        maskedAlertSemanticsLabel('me avise quando delivery passar de 300', true),
+        maskedAlertSemanticsLabel('me avise quando delivery passar de 475', true),
         'me avise quando delivery passar de valor oculto',
       );
       expect(
@@ -1109,6 +1162,10 @@ OFXHEADER:100
     });
 
     testWidgets('ReceiptsExportScreen hides export preview when hideValues=true, resets reveal on CSV, and supports >20th target tx', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       final txs = [
         for (var i = 1; i <= 25; i++)
           Transaction(
@@ -1152,11 +1209,8 @@ OFXHEADER:100
       await tester.pumpAndSettle();
 
       final jsonBtn = find.byKey(const Key('export_json_button'));
-      await tester.scrollUntilVisible(
-        jsonBtn,
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(jsonBtn);
+      await tester.pumpAndSettle();
       await tester.tap(jsonBtn);
       await tester.pumpAndSettle();
 
@@ -1166,21 +1220,15 @@ OFXHEADER:100
 
       // Reveal temporarily, then generate CSV -> reveal flag must reset to false!
       final revealBtn = find.byKey(const Key('export_preview_reveal_button'));
-      await tester.scrollUntilVisible(
-        revealBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(revealBtn);
+      await tester.pumpAndSettle();
       await tester.tap(revealBtn);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('export_preview_text')), findsOneWidget);
 
       final csvBtn = find.byKey(const Key('export_csv_button'));
-      await tester.scrollUntilVisible(
-        csvBtn,
-        -200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(csvBtn);
+      await tester.pumpAndSettle();
       await tester.tap(csvBtn);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('export_preview_hidden_notice')), findsOneWidget);
@@ -1188,6 +1236,10 @@ OFXHEADER:100
     });
 
     testWidgets('CashEntrySheet surfaces ApiException error without crashing', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       final transport = _MockTransport((req) async {
         return HttpTransportResponse(
           statusCode: 400,
@@ -1214,11 +1266,8 @@ OFXHEADER:100
         'Café',
       );
       final saveBtn = find.byKey(const Key('cash_save_button'));
-      await tester.scrollUntilVisible(
-        saveBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(saveBtn);
+      await tester.pumpAndSettle();
       await tester.tap(saveBtn);
       await tester.pumpAndSettle();
 
