@@ -36,14 +36,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
     super.dispose();
   }
 
-  String _maskIfHidden(String text, bool hideValues) {
-    if (!hideValues) return text;
-    return text.replaceAll(
-      RegExp(r'[-−+]?R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?'),
-      r'R$ •••',
-    );
-  }
-
   Future<void> _send(AppState state, String rawQuestion) async {
     final question = rawQuestion.trim();
     if (question.isEmpty || state.isAssistantLoading) return;
@@ -51,13 +43,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     await state.askAssistant(question, month: state.selectedMonth);
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: GranaMotion.duration(context),
-          curve: Curves.easeOut,
-        );
-      }
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: GranaMotion.duration(context),
+        curve: Curves.easeOut,
+      );
     });
   }
 
@@ -367,7 +358,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                               const SizedBox(height: GranaSpacing.xs),
                             ],
                             Text(
-                              _maskIfHidden(msg.text, state.hideValues),
+                              maskCurrencyText(msg.text, state.hideValues),
+                              semanticsLabel: maskedSemanticsLabel(
+                                msg.text,
+                                state.hideValues,
+                              ),
                               style: TextStyle(
                                 color: msg.isUser
                                     ? scheme.onPrimaryContainer
@@ -396,7 +391,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                         ),
                                       ),
                                       child: Text(
-                                        _maskIfHidden(fig, state.hideValues),
+                                        maskCurrencyText(fig, state.hideValues),
+                                        semanticsLabel: maskedSemanticsLabel(
+                                          fig,
+                                          state.hideValues,
+                                        ),
                                         style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w600,
@@ -443,12 +442,19 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                 ),
                 const SizedBox(width: GranaSpacing.sm),
-                FilledButton(
-                  key: const Key('assistant_send_button'),
-                  onPressed: state.isAssistantLoading
-                      ? null
-                      : () => _send(state, _inputController.text),
-                  child: const Icon(Icons.send_rounded),
+                Tooltip(
+                  message: 'Enviar pergunta',
+                  child: Semantics(
+                    button: true,
+                    label: 'Enviar pergunta',
+                    child: FilledButton(
+                      key: const Key('assistant_send_button'),
+                      onPressed: state.isAssistantLoading
+                          ? null
+                          : () => _send(state, _inputController.text),
+                      child: const Icon(Icons.send_rounded),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -474,11 +480,14 @@ class _AiProviderConfigSheetState extends State<_AiProviderConfigSheet> {
   late TextEditingController _modelController;
   late TextEditingController _endpointController;
   late TextEditingController _apiKeyController;
+  late bool _privacyConsentAccepted;
 
   @override
   void initState() {
     super.initState();
     _selectedProvider = widget.state.aiProviderConfig.provider;
+    _privacyConsentAccepted =
+        widget.state.aiProviderConfig.privacyConsentAccepted;
     _modelController = TextEditingController(
       text: widget.state.aiProviderConfig.model.isEmpty
           ? _selectedProvider.defaultModel
@@ -796,52 +805,84 @@ class _AiProviderConfigSheetState extends State<_AiProviderConfigSheet> {
                     ),
                   ),
                 ],
+                const SizedBox(height: GranaSpacing.sm),
+                CheckboxListTile(
+                  key: const Key('ai_provider_privacy_consent_checkbox'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _privacyConsentAccepted,
+                  onChanged: (v) =>
+                      setState(() => _privacyConsentAccepted = v ?? false),
+                  title: const Text(
+                    'Li e autorizo o envio de resumos minimizados e '
+                    'pseudonimizados para o provedor escolhido.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
               ],
               const SizedBox(height: GranaSpacing.lg),
               FilledButton.icon(
                 key: const Key('ai_provider_save_button'),
-                onPressed: () async {
-                  final sameProvider =
-                      _selectedProvider == state.aiProviderConfig.provider;
-                  final endpointText = _selectedProvider.supportsCustomEndpoint
-                      ? _endpointController.text.trim()
-                      : '';
-                  final endpointChanged =
-                      endpointText != state.aiProviderConfig.endpointUrl.trim();
-                  final enteredKey = _apiKeyController.text.trim();
-                  final shouldClearKey =
-                      _selectedProvider == AiProviderKind.none ||
-                      ((!sameProvider || endpointChanged) &&
-                          enteredKey.isEmpty);
-                  try {
-                    await state.updateAiProviderConfig(
-                      AiProviderConfig(
-                        provider: _selectedProvider,
-                        model: _selectedProvider == AiProviderKind.none
-                            ? ''
-                            : _modelController.text.trim(),
-                        endpointUrl: endpointText,
-                        hasApiKey: sameProvider &&
-                            !endpointChanged &&
-                            state.aiProviderConfig.hasApiKey &&
-                            !shouldClearKey,
-                      ),
-                      apiKey: enteredKey.isEmpty ? null : enteredKey,
-                      clearApiKey: shouldClearKey,
-                    );
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop();
-                    widget.messenger.showSnackBar(
-                      const SnackBar(
-                        content: Text('Configuração da Paçoca atualizada.'),
-                      ),
-                    );
-                  } on ApiException catch (error) {
-                    widget.messenger.showSnackBar(
-                      SnackBar(content: Text(error.message)),
-                    );
-                  }
-                },
+                onPressed:
+                    _selectedProvider != AiProviderKind.none &&
+                        !_privacyConsentAccepted
+                    ? null
+                    : () async {
+                        final sameProvider =
+                            _selectedProvider ==
+                            state.aiProviderConfig.provider;
+                        final endpointText =
+                            _selectedProvider.supportsCustomEndpoint
+                            ? _endpointController.text.trim()
+                            : '';
+                        final endpointChanged =
+                            endpointText !=
+                            state.aiProviderConfig.endpointUrl.trim();
+                        final enteredKey = _apiKeyController.text.trim();
+                        final shouldClearKey =
+                            _selectedProvider == AiProviderKind.none ||
+                            ((!sameProvider || endpointChanged) &&
+                                enteredKey.isEmpty);
+                        try {
+                          await state.updateAiProviderConfig(
+                            AiProviderConfig(
+                              provider: _selectedProvider,
+                              model: _selectedProvider == AiProviderKind.none
+                                  ? ''
+                                  : _modelController.text.trim(),
+                              endpointUrl: endpointText,
+                              hasApiKey:
+                                  sameProvider &&
+                                  !endpointChanged &&
+                                  state.aiProviderConfig.hasApiKey &&
+                                  !shouldClearKey,
+                              privacyConsentAccepted:
+                                  _selectedProvider == AiProviderKind.none
+                                  ? false
+                                  : _privacyConsentAccepted,
+                            ),
+                            apiKey: enteredKey.isEmpty ? null : enteredKey,
+                            clearApiKey: shouldClearKey,
+                            privacyConsentAccepted:
+                                _selectedProvider == AiProviderKind.none
+                                ? false
+                                : _privacyConsentAccepted,
+                          );
+                          if (!context.mounted) return;
+                          Navigator.of(context).pop();
+                          widget.messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Configuração da Paçoca atualizada.',
+                              ),
+                            ),
+                          );
+                        } on ApiException catch (error) {
+                          widget.messenger.showSnackBar(
+                            SnackBar(content: Text(error.message)),
+                          );
+                        }
+                      },
                 icon: const Icon(Icons.check_rounded),
                 label: const Text('Salvar configuração'),
               ),

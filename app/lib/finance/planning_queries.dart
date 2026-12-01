@@ -540,6 +540,9 @@ SpendingAlertRule? parseSpendingAlertRule(String rawInput, {String? id}) {
   );
 }
 
+const int _maxNfceXmlLength = 2 * 1024 * 1024;
+const int _maxNfceDetCount = 1000;
+
 String _unescapeXml(String value) => value
     .replaceAll('&amp;', '&')
     .replaceAll('&lt;', '<')
@@ -548,12 +551,81 @@ String _unescapeXml(String value) => value
     .replaceAll('&apos;', "'")
     .trim();
 
+bool _isXmlTagNameBoundary(String source, int index) {
+  if (index >= source.length) return true;
+  final ch = source.codeUnitAt(index);
+  // '>', '/', ' ', '\t', '\r', '\n'
+  return ch == 0x3E ||
+      ch == 0x2F ||
+      ch == 0x20 ||
+      ch == 0x09 ||
+      ch == 0x0D ||
+      ch == 0x0A;
+}
+
+/// Linear-time XML element extractor without catastrophic regex backtracking.
 String? _xmlTag(String xml, String tagName) {
-  final match = RegExp(
-    '<$tagName(?:\\s[^>]*)?>([\\s\\S]*?)</$tagName>',
-    caseSensitive: false,
-  ).firstMatch(xml);
-  return match == null ? null : _unescapeXml(match.group(1)!);
+  final lowerXml = xml.toLowerCase();
+  final lowerTag = tagName.toLowerCase();
+  final openPrefix = '<$lowerTag';
+  final closeTag = '</$lowerTag>';
+
+  var searchFrom = 0;
+  while (searchFrom < lowerXml.length) {
+    final openIdx = lowerXml.indexOf(openPrefix, searchFrom);
+    if (openIdx == -1) return null;
+    final afterName = openIdx + openPrefix.length;
+    if (!_isXmlTagNameBoundary(lowerXml, afterName)) {
+      searchFrom = afterName;
+      continue;
+    }
+    final openEnd = lowerXml.indexOf('>', afterName);
+    if (openEnd == -1) return null;
+    // Skip self-closing tags such as `<tag/>`.
+    if (openEnd > afterName && lowerXml.codeUnitAt(openEnd - 1) == 0x2F) {
+      searchFrom = openEnd + 1;
+      continue;
+    }
+    final closeIdx = lowerXml.indexOf(closeTag, openEnd + 1);
+    if (closeIdx == -1) return null;
+    return _unescapeXml(xml.substring(openEnd + 1, closeIdx));
+  }
+  return null;
+}
+
+/// Extracts `<det>...</det>` element bodies in linear time up to [maxCount].
+List<String> _extractXmlDetBlocks(String xml, {int maxCount = _maxNfceDetCount}) {
+  final lowerXml = xml.toLowerCase();
+  const openPrefix = '<det';
+  const closeTag = '</det>';
+  final blocks = <String>[];
+
+  var pos = 0;
+  while (pos < lowerXml.length) {
+    final openIdx = lowerXml.indexOf(openPrefix, pos);
+    if (openIdx == -1) break;
+    final afterName = openIdx + openPrefix.length;
+    if (!_isXmlTagNameBoundary(lowerXml, afterName)) {
+      pos = afterName;
+      continue;
+    }
+    final openEnd = lowerXml.indexOf('>', afterName);
+    if (openEnd == -1) break;
+    if (openEnd > afterName && lowerXml.codeUnitAt(openEnd - 1) == 0x2F) {
+      pos = openEnd + 1;
+      continue;
+    }
+    final closeIdx = lowerXml.indexOf(closeTag, openEnd + 1);
+    if (closeIdx == -1) break;
+    if (blocks.length >= maxCount) {
+      throw const FormatException(
+        'O XML da NFC-e excede o limite de 1.000 itens suportados.',
+      );
+    }
+    blocks.add(xml.substring(openEnd + 1, closeIdx));
+    pos = closeIdx + closeTag.length;
+  }
+  return blocks;
 }
 
 (SpendingCategory, Essentiality) _suggestReceiptItemClassification(
@@ -631,6 +703,11 @@ ReceiptParseResult parseNfceInput(String raw) {
       (trimmed.contains('<prod') ||
           trimmed.contains('<NFe') ||
           trimmed.contains('<infNFe'))) {
+    if (trimmed.length > _maxNfceXmlLength) {
+      throw const FormatException(
+        'O arquivo XML da NFC-e excede o tamanho máximo suportado (2 MB).',
+      );
+    }
     final emitBlock = _xmlTag(trimmed, 'emit');
     final issuerName =
         (emitBlock != null ? _xmlTag(emitBlock, 'xNome') : null) ??
@@ -643,16 +720,12 @@ ReceiptParseResult parseNfceInput(String raw) {
     final rawDate = _xmlTag(trimmed, 'dhEmi') ?? _xmlTag(trimmed, 'dEmi');
     final issuedAt = rawDate == null ? null : DateTime.tryParse(rawDate);
 
-    final detMatches = RegExp(
-      r'<det\b[^>]*>([\s\S]*?)</det>',
-      caseSensitive: false,
-    ).allMatches(trimmed);
+    final detBlocks = _extractXmlDetBlocks(trimmed);
 
     final items = <ReceiptItem>[];
     var itemsSumCents = 0;
 
-    for (final m in detMatches) {
-      final detXml = m.group(1) ?? '';
+    for (final detXml in detBlocks) {
       final prodXml = _xmlTag(detXml, 'prod') ?? detXml;
       final name = _xmlTag(prodXml, 'xProd');
       final rawVProd = _xmlTag(prodXml, 'vProd');
@@ -964,6 +1037,8 @@ class BackupPayload {
     required this.budgets,
     required this.goals,
     required this.alertRules,
+    this.splitsByTxId = const {},
+    this.profileAnswersJson = const {},
     this.receiptConsentAccepted = false,
     this.exportedAt,
   });
@@ -976,13 +1051,15 @@ class BackupPayload {
   final List<Budget> budgets;
   final List<Goal> goals;
   final List<SpendingAlertRule> alertRules;
+  final Map<int, List<TxSplit>> splitsByTxId;
+  final Map<String, dynamic> profileAnswersJson;
   final bool receiptConsentAccepted;
   final DateTime? exportedAt;
 }
 
 /// Builds a complete JSON backup payload covering banks, accounts,
-/// transactions, rules, adjustments, budgets, goals, alert rules, and receipt
-/// consent.
+/// transactions, rules, adjustments, budgets, goals, alert rules, splits,
+/// profile answers, and receipt consent.
 String buildBackupJson({
   required Dataset dataset,
   required List<UserRule> rules,
@@ -991,6 +1068,8 @@ String buildBackupJson({
   required List<Goal> goals,
   required List<SpendingAlertRule> alertRules,
   required String modeLabel,
+  Map<int, List<TxSplit>> splitsByTxId = const {},
+  Map<String, dynamic> profileAnswersJson = const {},
   bool receiptConsentAccepted = false,
   DateTime? exportedAt,
 }) {
@@ -1000,6 +1079,7 @@ String buildBackupJson({
     'mode': modeLabel,
     'exportedAt': (exportedAt ?? DateTime.now()).toIso8601String(),
     'receiptConsentAccepted': receiptConsentAccepted,
+    if (profileAnswersJson.isNotEmpty) 'profileAnswers': profileAnswersJson,
     'banks': [for (final b in dataset.banks) bankToJson(b)],
     'accounts': [for (final a in dataset.accounts) accountToJson(a)],
     'transactions': [
@@ -1010,7 +1090,9 @@ String buildBackupJson({
           'tags': t.tags,
           'isAtypical': t.isAtypical,
           'isCashEntry': t.isCashEntry,
-          'splits': [for (final s in t.splits) txSplitToJson(s)],
+          'splits': [
+            for (final s in (splitsByTxId[t.id] ?? t.splits)) txSplitToJson(s),
+          ],
         },
     ],
     'rules': [for (final r in rules) userRuleToJson(r)],
@@ -1043,9 +1125,80 @@ List<Map<String, dynamic>> _requireBackupObjectList(
   return out;
 }
 
-/// Parses and validates a JSON backup produced by [buildBackupJson].
-/// Enforces strict JSON types, supported version, and RN-24 split invariants,
-/// always throwing [FormatException] with a friendly pt-BR error if invalid.
+Transaction _parseServerBackupTransaction(
+  Map<String, dynamic> raw,
+  Map<int, List<TxSplit>> splitsAccumulator,
+) {
+  final original = raw['original'];
+  if (original is! Map<String, dynamic>) {
+    return transactionFromJson(raw);
+  }
+  final effective = raw['effective'] is Map<String, dynamic>
+      ? raw['effective'] as Map<String, dynamic>
+      : const <String, dynamic>{};
+  final classification = raw['classification'] is Map<String, dynamic>
+      ? raw['classification'] as Map<String, dynamic>
+      : const <String, dynamic>{};
+  final rawTags = (raw['tags'] as List<dynamic>?) ?? const [];
+  final rawSplits = (raw['splits'] as List<dynamic>?) ?? const [];
+  final splits = rawSplits
+      .whereType<Map<String, dynamic>>()
+      .map(txSplitFromJson)
+      .toList(growable: false);
+
+  final txId = stableTransactionId(raw['id']);
+  if (splits.isNotEmpty) {
+    splitsAccumulator[txId] = List.unmodifiable(splits);
+  }
+
+  final rawDate =
+      (original['occurredOn'] ?? original['date'] ?? raw['occurredOn'] ?? '')
+          .toString();
+  final parsedDate = DateTime.tryParse(rawDate) ?? DateTime.now();
+  final rawPaymentMethod =
+      (original['paymentMethod'] ?? effective['paymentMethod']) as String?;
+  final rawKind = (effective['kind'] ?? original['kind']) as String?;
+  final rawCategory =
+      (classification['category'] ?? effective['category']) as String?;
+  final rawEssentiality =
+      (classification['essentiality'] ?? effective['essentiality']) as String?;
+
+  return Transaction(
+    id: txId,
+    accountId: (raw['accountId'] ?? original['accountId'] ?? '').toString(),
+    date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
+    description:
+        (original['description'] ?? effective['description'] ?? '').toString(),
+    amountCents:
+        (original['amountCents'] as num?)?.toInt() ??
+        (raw['amountCents'] as num?)?.toInt() ??
+        0,
+    kind: parseTxKind(rawKind),
+    category: parseSpendingCategory(rawCategory),
+    essentiality: parseEssentiality(rawEssentiality),
+    installment:
+        (original['installmentNumber'] as num?)?.toInt() ??
+        (raw['installment'] as num?)?.toInt(),
+    installmentCount:
+        (original['installmentTotal'] as num?)?.toInt() ??
+        (raw['installmentCount'] as num?)?.toInt(),
+    paymentMethod: parsePaymentMethod(rawPaymentMethod),
+    tags: rawTags.map((e) => e.toString()).toList(growable: false),
+    isAtypical: (effective['isAtypical'] as bool?) ?? false,
+    splits: splits,
+    isCashEntry:
+        (raw['isCashEntry'] as bool?) ??
+        (parsePaymentMethod(rawPaymentMethod) == PaymentMethod.cash),
+    externalFitId: (original['externalTransactionId'] as String?),
+  );
+}
+
+/// Parses and validates a JSON backup produced either locally by
+/// [buildBackupJson] (`version: 1`) or by the self-hosted server
+/// `GET /api/v1/export/backup.json` (`schemaVersion: "1.0"`).
+/// Enforces strict JSON types, supported version, numeric safety bounds,
+/// and RN-24 split invariants, always throwing [FormatException] with a
+/// friendly pt-BR error if invalid.
 BackupPayload parseBackupJson(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) {
@@ -1066,15 +1219,26 @@ BackupPayload parseBackupJson(String raw) {
       'Formato de backup inválido. Esperava um objeto JSON do GranaPaCá.',
     );
   }
+
   final rawVersion = decoded['version'];
-  if (rawVersion != null && rawVersion != 1) {
+  final rawSchemaVersion = decoded['schemaVersion'];
+  final isServerSchema = rawSchemaVersion != null;
+  if (isServerSchema) {
+    if (rawSchemaVersion is! String || rawSchemaVersion.trim() != '1.0') {
+      throw const FormatException(
+        'Versão do backup do servidor não suportada por esta versão do GranaPaCá.',
+      );
+    }
+  } else if (rawVersion != null && rawVersion != 1) {
     throw const FormatException(
       'Versão do backup JSON não suportada por esta versão do GranaPaCá.',
     );
   }
+
   final appName = decoded['app'];
   final hasCoreKeys =
       decoded.containsKey('banks') ||
+      decoded.containsKey('connections') ||
       decoded.containsKey('accounts') ||
       decoded.containsKey('transactions');
   if ((appName != null && appName != 'GranaPaCa') || !hasCoreKeys) {
@@ -1082,12 +1246,43 @@ BackupPayload parseBackupJson(String raw) {
       'Este arquivo não parece ser um backup gerado pelo GranaPaCá.',
     );
   }
+
+  bool receiptConsentAccepted = false;
   final rawConsent = decoded['receiptConsentAccepted'];
-  if (rawConsent != null && rawConsent is! bool) {
-    throw const FormatException(
-      'Campo "receiptConsentAccepted" inválido no backup JSON.',
-    );
+  final rawServerConsent = decoded['receiptsConsent'];
+  if (rawConsent != null) {
+    if (rawConsent is! bool) {
+      throw const FormatException(
+        'Campo "receiptConsentAccepted" inválido no backup JSON.',
+      );
+    }
+    receiptConsentAccepted = rawConsent;
+  } else if (rawServerConsent != null) {
+    if (rawServerConsent is! Map<String, dynamic>) {
+      throw const FormatException(
+        'Campo "receiptsConsent" inválido no backup JSON.',
+      );
+    }
+    final accepted = rawServerConsent['itemAnalysisAccepted'];
+    if (accepted != null && accepted is! bool) {
+      throw const FormatException(
+        'Campo "receiptsConsent.itemAnalysisAccepted" inválido no backup JSON.',
+      );
+    }
+    receiptConsentAccepted = (accepted as bool?) ?? false;
   }
+
+  Map<String, dynamic> profileAnswersJson = const {};
+  final rawProfileAnswers = decoded['profileAnswers'];
+  if (rawProfileAnswers != null) {
+    if (rawProfileAnswers is! Map<String, dynamic>) {
+      throw const FormatException(
+        'Campo "profileAnswers" inválido no backup JSON.',
+      );
+    }
+    profileAnswersJson = Map<String, dynamic>.unmodifiable(rawProfileAnswers);
+  }
+
   DateTime? exportedAt;
   final rawExportedAt = decoded['exportedAt'];
   if (rawExportedAt != null) {
@@ -1105,48 +1300,201 @@ BackupPayload parseBackupJson(String raw) {
   }
 
   final rawBanks = _requireBackupObjectList(decoded, 'banks');
+  final rawConnections = _requireBackupObjectList(decoded, 'connections');
   final rawAccounts = _requireBackupObjectList(decoded, 'accounts');
   final rawTransactions = _requireBackupObjectList(decoded, 'transactions');
   final rawRules = _requireBackupObjectList(decoded, 'rules');
   final rawAdjustments = _requireBackupObjectList(decoded, 'adjustments');
+  final rawTopSplits = _requireBackupObjectList(decoded, 'splits');
   final rawBudgets = _requireBackupObjectList(decoded, 'budgets');
   final rawGoals = _requireBackupObjectList(decoded, 'goals');
   final rawAlertRules = _requireBackupObjectList(decoded, 'alertRules');
 
   try {
-    final banks = rawBanks.map(bankFromJson).toList(growable: false);
+    final banks = rawBanks.isNotEmpty
+        ? rawBanks.map(bankFromJson).toList(growable: false)
+        : [
+            for (final conn in rawConnections)
+              bankFromConnection(BankConnectionInfo.fromJson(conn), exportedAt),
+          ];
     final accounts = rawAccounts.map(accountFromJson).toList(growable: false);
-    final transactions = rawTransactions
-        .map(transactionFromJson)
-        .toList(growable: false);
+
+    final splitsByTxId = <int, List<TxSplit>>{};
+    final seenTxIds = <int>{};
+    final transactions = <Transaction>[];
+    final nestedAdjustments = <TxAdjustment>[];
+
+    for (final rawTx in rawTransactions) {
+      final rawId = rawTx['id'];
+      if (rawId == null || rawId.toString().trim().isEmpty) {
+        throw const FormatException(
+          'Transação sem identificador válido encontrada no backup JSON.',
+        );
+      }
+      final tx = rawTx['original'] is Map<String, dynamic>
+          ? _parseServerBackupTransaction(rawTx, splitsByTxId)
+          : transactionFromJson(rawTx);
+      if (!seenTxIds.add(tx.id)) {
+        throw FormatException(
+          'Identificador duplicado encontrado no backup para "${tx.description}".',
+        );
+      }
+      if (tx.amountCents < -maxSafeCents || tx.amountCents > maxSafeCents) {
+        throw FormatException(
+          'Valor fora do limite seguro no backup para "${tx.description}".',
+        );
+      }
+      if (tx.splits.isNotEmpty) {
+        splitsByTxId[tx.id] = List.unmodifiable(tx.splits);
+      }
+      final txNestedAdj = rawTx['adjustments'];
+      if (txNestedAdj is List) {
+        for (final item in txNestedAdj) {
+          if (item is Map<String, dynamic>) {
+            nestedAdjustments.add(
+              adjustmentFromJson(item, fallbackTxId: tx.id),
+            );
+          }
+        }
+      }
+      transactions.add(tx);
+    }
+
+    // Merge optional top-level splits exported by the server schema.
+    if (rawTopSplits.isNotEmpty) {
+      final groupedTopSplits = <int, List<TxSplit>>{};
+      for (final item in rawTopSplits) {
+        final rawTxId = item['transactionId'] ?? item['txId'];
+        if (rawTxId == null || rawTxId.toString().trim().isEmpty) continue;
+        final txId = stableTransactionId(rawTxId);
+        groupedTopSplits
+            .putIfAbsent(txId, () => <TxSplit>[])
+            .add(txSplitFromJson(item));
+      }
+      for (final entry in groupedTopSplits.entries) {
+        splitsByTxId.putIfAbsent(
+          entry.key,
+          () => List.unmodifiable(entry.value),
+        );
+      }
+    }
+
+    // Attach splits and validate RN-24 + numeric safety bounds.
+    final validatedTransactions = <Transaction>[];
     for (final tx in transactions) {
-      if (tx.splits.isNotEmpty && !validateSplitTotal(tx.amountCents, tx.splits)) {
+      final resolvedSplits = splitsByTxId[tx.id] ?? tx.splits;
+      for (final s in resolvedSplits) {
+        if (s.amountCents < -maxSafeCents || s.amountCents > maxSafeCents) {
+          throw FormatException(
+            'Valor de divisão fora do limite seguro no backup para "${tx.description}".',
+          );
+        }
+      }
+      if (resolvedSplits.isNotEmpty &&
+          !validateSplitTotal(tx.amountCents, resolvedSplits)) {
         throw FormatException(
           'Divisão (splits) inválida no backup para "${tx.description}": a '
           'soma das partes não fecha o valor exato da transação.',
         );
       }
+      if (resolvedSplits.isNotEmpty && tx.splits.isEmpty) {
+        validatedTransactions.add(
+          Transaction(
+            id: tx.id,
+            accountId: tx.accountId,
+            date: tx.date,
+            description: tx.description,
+            amountCents: tx.amountCents,
+            kind: tx.kind,
+            category: tx.category,
+            essentiality: tx.essentiality,
+            installment: tx.installment,
+            installmentCount: tx.installmentCount,
+            paymentMethod: tx.paymentMethod,
+            tags: tx.tags,
+            isAtypical: tx.isAtypical,
+            splits: resolvedSplits,
+            isCashEntry: tx.isCashEntry,
+            pendingSync: tx.pendingSync,
+            externalFitId: tx.externalFitId,
+          ),
+        );
+      } else {
+        validatedTransactions.add(tx);
+      }
     }
+
     final rules = rawRules.map(userRuleFromJson).toList(growable: false);
-    final adjustments = rawAdjustments
-        .map(adjustmentFromJson)
-        .toList(growable: false);
-    final budgets = rawBudgets.map(budgetFromJson).toList(growable: false);
-    final goals = rawGoals.map(goalFromJson).toList(growable: false);
-    final alertRules = rawAlertRules
-        .map(spendingAlertRuleFromJson)
-        .toList(growable: false);
+
+    final adjustmentsById = <String, TxAdjustment>{};
+    for (final rawAdj in rawAdjustments) {
+      final adj = adjustmentFromJson(rawAdj);
+      adjustmentsById[adj.id] = adj;
+    }
+    for (final adj in nestedAdjustments) {
+      adjustmentsById.putIfAbsent(adj.id, () => adj);
+    }
+    final adjustments = adjustmentsById.values.toList(growable: false);
+
+    final budgets = [
+      for (final item in rawBudgets)
+        item.containsKey('monthLimitCents') ||
+                item.containsKey('alertThresholdPercent')
+            ? budgetFromApiJson(item)
+            : budgetFromJson(item),
+    ];
+    for (final b in budgets) {
+      if (b.limitCents <= 0 ||
+          b.limitCents > maxSafeCents ||
+          b.alertThreshold <= 0 ||
+          b.alertThreshold > 1.0) {
+        throw const FormatException(
+          'Orçamento com limite ou percentual de alerta inválido no backup JSON.',
+        );
+      }
+    }
+
+    final goals = [
+      for (final item in rawGoals)
+        isServerSchema ? goalFromApiJson(item) : goalFromJson(item),
+    ];
+    for (final g in goals) {
+      if (g.targetCents <= 0 ||
+          g.targetCents > maxSafeCents ||
+          g.currentCents < 0 ||
+          g.currentCents > maxSafeCents) {
+        throw const FormatException(
+          'Meta financeira com valores inválidos no backup JSON.',
+        );
+      }
+    }
+
+    final alertRules = [
+      for (final item in rawAlertRules)
+        item.containsKey('limitCents') || item.containsKey('expression')
+            ? spendingAlertRuleFromApiJson(item)
+            : spendingAlertRuleFromJson(item),
+    ];
+    for (final r in alertRules) {
+      if (r.thresholdCents <= 0 || r.thresholdCents > maxSafeCents) {
+        throw const FormatException(
+          'Regra de alerta com limite inválido no backup JSON.',
+        );
+      }
+    }
 
     return BackupPayload(
       banks: banks,
       accounts: accounts,
-      transactions: transactions,
+      transactions: List.unmodifiable(validatedTransactions),
       rules: rules,
       adjustments: adjustments,
-      budgets: budgets,
-      goals: goals,
-      alertRules: alertRules,
-      receiptConsentAccepted: (rawConsent as bool?) ?? false,
+      budgets: List.unmodifiable(budgets),
+      goals: List.unmodifiable(goals),
+      alertRules: List.unmodifiable(alertRules),
+      splitsByTxId: Map.unmodifiable(splitsByTxId),
+      profileAnswersJson: profileAnswersJson,
+      receiptConsentAccepted: receiptConsentAccepted,
       exportedAt: exportedAt,
     );
   } on FormatException {
@@ -1156,6 +1504,118 @@ BackupPayload parseBackupJson(String raw) {
       'Algum registro do backup JSON possui campos com formato incompatível.',
     );
   }
+}
+
+/// Parses an OFX `<TRNAMT>` value into exact integer cents.
+/// Unlike [parseBrlToCents], a single dot `.` is ALWAYS treated as a decimal
+/// separator (per OFX spec) so `-1.500` parses as `-150` cents (R$ -1,50)
+/// rather than `-150000` cents.
+int? _parseOfxAmountToCents(String raw) {
+  var cleaned = raw.trim().replaceAll(RegExp(r'\s+'), '');
+  if (cleaned.isEmpty) return null;
+
+  final negative = cleaned.startsWith('-') || cleaned.startsWith('−');
+  if (negative || cleaned.startsWith('+')) {
+    cleaned = cleaned.substring(1);
+  }
+  if (cleaned.isEmpty) return null;
+
+  final hasDot = cleaned.contains('.');
+  final hasComma = cleaned.contains(',');
+  if (hasDot && hasComma) {
+    return parseBrlToCents(raw);
+  }
+
+  String intPart;
+  String fracPart = '';
+  if (hasDot) {
+    final firstDot = cleaned.indexOf('.');
+    if (firstDot != cleaned.lastIndexOf('.')) return null;
+    intPart = cleaned.substring(0, firstDot);
+    fracPart = cleaned.substring(firstDot + 1);
+  } else if (hasComma) {
+    final firstComma = cleaned.indexOf(',');
+    if (firstComma != cleaned.lastIndexOf(',')) return null;
+    intPart = cleaned.substring(0, firstComma);
+    fracPart = cleaned.substring(firstComma + 1);
+  } else {
+    intPart = cleaned;
+  }
+
+  if (intPart.isEmpty) intPart = '0';
+  if (!RegExp(r'^\d+$').hasMatch(intPart)) return null;
+  if (fracPart.isNotEmpty && !RegExp(r'^\d+$').hasMatch(fracPart)) return null;
+
+  final bigReais = BigInt.tryParse(intPart);
+  if (bigReais == null) return null;
+
+  final paddedFrac = fracPart.padRight(2, '0');
+  var cents = int.parse(paddedFrac.substring(0, 2));
+  if (paddedFrac.length > 2 && int.parse(paddedFrac[2]) >= 5) {
+    cents += 1;
+  }
+
+  final bigTotal = bigReais * BigInt.from(100) + BigInt.from(cents);
+  if (bigTotal > BigInt.from(maxSafeCents)) return null;
+
+  final total = bigTotal.toInt();
+  return negative ? -total : total;
+}
+
+/// Returns true when [raw] is a genuine OFX bank statement (header/tag
+/// structure or unquoted `<STMTTRN>`), avoiding false positives on CSV files
+/// whose quoted description text contains `<STMTTRN>`.
+bool looksLikeOfx(String raw) {
+  final upper = raw.trim().toUpperCase();
+  if (upper.isEmpty) return false;
+  if (upper.startsWith('OFXHEADER') ||
+      upper.startsWith('<OFX') ||
+      upper.startsWith('<?XML') ||
+      upper.contains('<BANKTRANLIST>')) {
+    return true;
+  }
+  // Only treat bare `<STMTTRN>` as OFX when it appears outside CSV quotes.
+  var inQuotes = false;
+  for (var i = 0; i < upper.length; i++) {
+    final ch = upper.codeUnitAt(i);
+    if (ch == 0x22) {
+      inQuotes = !inQuotes;
+    } else if (!inQuotes &&
+        ch == 0x3C &&
+        upper.startsWith('<STMTTRN>', i)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+int _countUnquotedDelimiter(String line, String delimiter) {
+  var inQuotes = false;
+  var count = 0;
+  for (var i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (ch == '"') {
+      if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && ch == delimiter) {
+      count++;
+    }
+  }
+  return count;
+}
+
+String _detectCsvSeparator(List<String> lines) {
+  var semiScore = 0;
+  var commaScore = 0;
+  final sampleCount = math.min(lines.length, 5);
+  for (var i = 0; i < sampleCount; i++) {
+    semiScore += _countUnquotedDelimiter(lines[i], ';');
+    commaScore += _countUnquotedDelimiter(lines[i], ',');
+  }
+  return semiScore > commaScore ? ';' : ',';
 }
 
 /// Parses OFX (`<STMTTRN>`) or simple CSV (`data,descricao,valor`) bank
@@ -1172,7 +1632,7 @@ List<Transaction> parseStatementImport(
   final result = <Transaction>[];
 
   // Path 1: OFX
-  if (trimmed.toUpperCase().contains('<STMTTRN>')) {
+  if (looksLikeOfx(trimmed)) {
     final blocks = RegExp(
       r'<STMTTRN>([\s\S]*?)(?:</STMTTRN>|(?=<STMTTRN>)|$)',
       caseSensitive: false,
@@ -1191,22 +1651,24 @@ List<Transaction> parseStatementImport(
       final memoMatch =
           RegExp(r'<MEMO>([^\r\n<]+)', caseSensitive: false).firstMatch(body) ??
           RegExp(r'<NAME>([^\r\n<]+)', caseSensitive: false).firstMatch(body);
+      final fitIdMatch = RegExp(
+        r'<FITID>([^\r\n<]+)',
+        caseSensitive: false,
+      ).firstMatch(body);
 
-      if (amtMatch == null) continue;
-      final cents = parseBrlToCents(amtMatch.group(1)!.trim());
+      if (amtMatch == null || dateMatch == null) continue;
+      final cents = _parseOfxAmountToCents(amtMatch.group(1)!.trim());
       if (cents == null || cents == 0) continue;
 
-      DateTime date = DateTime.now();
-      if (dateMatch != null) {
-        final d = dateMatch.group(1)!;
-        final y = int.parse(d.substring(0, 4));
-        final m = int.parse(d.substring(4, 6));
-        final day = int.parse(d.substring(6, 8));
-        final parsed = _strictCalendarDate(y, m, day);
-        if (parsed == null) continue;
-        date = parsed;
-      }
+      final d = dateMatch.group(1)!;
+      final y = int.parse(d.substring(0, 4));
+      final m = int.parse(d.substring(4, 6));
+      final day = int.parse(d.substring(6, 8));
+      final date = _strictCalendarDate(y, m, day);
+      if (date == null) continue;
+
       final description = memoMatch?.group(1)?.trim() ?? 'Lançamento OFX';
+      final rawFitId = fitIdMatch?.group(1)?.trim();
       result.add(
         Transaction(
           id: nextId++,
@@ -1216,6 +1678,8 @@ List<Transaction> parseStatementImport(
           amountCents: cents,
           kind: cents < 0 ? TxKind.expense : TxKind.income,
           paymentMethod: PaymentMethod.other,
+          externalFitId:
+              (rawFitId != null && rawFitId.isNotEmpty) ? rawFitId : null,
         ),
       );
     }
@@ -1228,10 +1692,11 @@ List<Transaction> parseStatementImport(
       .map((l) => l.trim())
       .where((l) => l.isNotEmpty)
       .toList(growable: false);
+  if (lines.isEmpty) return const [];
 
+  final sep = _detectCsvSeparator(lines);
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
-    final sep = line.contains(';') ? ';' : ',';
     final cols = _splitCsvLine(line, sep);
     if (cols.length < 3) continue;
 
@@ -1527,13 +1992,14 @@ AssistantMessage answerFinancialQuestion(
     if (subs.isEmpty) {
       if (servicesShare != null && servicesShare.cents > 0) {
         text =
-            'Em $periodLabel, seus gastos na categoria Serviços e assinaturas '
+            'Em $periodLabel, seus gastos na categoria '
+            '${SpendingCategory.services.label} '
             'somaram ${formatBrl(servicesShare.cents)} '
             '(${formatPercent(servicesShare.share)} dos gastos). Ainda preciso '
             'de pelo menos 2 meses para detectar cobranças recorrentes '
             'automaticamente.';
         figures = [
-          'Serviços e assinaturas: ${formatBrl(servicesShare.cents)}',
+          '${SpendingCategory.services.label}: ${formatBrl(servicesShare.cents)}',
           'Participação: ${formatPercent(servicesShare.share)}',
         ];
       } else {
@@ -1549,7 +2015,7 @@ AssistantMessage answerFinancialQuestion(
           .map((x) => '${x.displayName} (${formatBrl(x.averageCents)})')
           .join(', ');
       final servicesNote = servicesShare != null
-          ? ' Em $periodLabel, a categoria Serviços e assinaturas somou '
+          ? ' Em $periodLabel, a categoria ${SpendingCategory.services.label} somou '
                 '${formatBrl(servicesShare.cents)}.'
           : '';
       text =

@@ -67,7 +67,11 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
       _alertInputController.clear();
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Alerta criado: ${created.label}')),
+      SnackBar(
+        content: Text(
+          'Alerta criado: ${maskCurrencyText(created.label, state.hideValues)}',
+        ),
+      ),
     );
   }
 
@@ -725,6 +729,22 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                       data.transactions,
                       month,
                     );
+                    final maskedLabel = maskAlertExpression(
+                      rule.label,
+                      state.hideValues,
+                    );
+                    final maskedExpr = maskAlertExpression(
+                      rule.rawExpression,
+                      state.hideValues,
+                    );
+                    final labelSemantics = maskedAlertSemanticsLabel(
+                      rule.label,
+                      state.hideValues,
+                    );
+                    final exprSemantics = maskedAlertSemanticsLabel(
+                      rule.rawExpression,
+                      state.hideValues,
+                    );
                     return ListTile(
                       key: Key('spending_alert_tile_${rule.id}'),
                       contentPadding: EdgeInsets.zero,
@@ -732,7 +752,8 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         children: [
                           Expanded(
                             child: Text(
-                              rule.label,
+                              maskedLabel,
+                              semanticsLabel: labelSemantics,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -762,8 +783,12 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         ],
                       ),
                       subtitle: Text(
-                        '"${rule.rawExpression}" · '
-                        '${state.hideValues ? r'R$ •••' : formatPercent(eval.ratio, decimals: 0)} do limite',
+                        '"$maskedExpr" · '
+                        '${formatPercent(eval.ratio, decimals: 0)} do limite',
+                        semanticsLabel: state.hideValues
+                            ? '${exprSemantics ?? maskedExpr} · '
+                                  '${formatPercent(eval.ratio, decimals: 0)} do limite'
+                            : null,
                         style: TextStyle(
                           fontSize: 12,
                           color: scheme.onSurfaceVariant,
@@ -772,10 +797,15 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Switch(
-                            value: rule.isActive,
-                            onChanged: (v) =>
-                                state.toggleSpendingAlertRule(rule.id, v),
+                          Semantics(
+                            container: true,
+                            label:
+                                'Ativar alerta ${labelSemantics ?? maskedLabel}',
+                            child: Switch(
+                              value: rule.isActive,
+                              onChanged: (v) =>
+                                  state.toggleSpendingAlertRule(rule.id, v),
+                            ),
                           ),
                           IconButton(
                             tooltip: 'Excluir alerta',

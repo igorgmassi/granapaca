@@ -188,7 +188,7 @@ class DemoBanner extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.sm,
+            vertical: GranaSpacing.xs,
           ),
           child: Row(
             children: [
@@ -214,12 +214,15 @@ class DemoBanner extends StatelessWidget {
                   onPressed: onExploreGuide,
                   style: TextButton.styleFrom(
                     foregroundColor: scheme.onTertiaryContainer,
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(
+                      GranaSpacing.alvoDeToque,
+                      GranaSpacing.alvoDeToque,
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 6,
+                      vertical: 8,
                     ),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    tapTargetSize: MaterialTapTargetSize.padded,
                   ),
                   child: const Text('Primeiro acesso'),
                 ),
@@ -271,7 +274,7 @@ class OfflineBanner extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: GranaSpacing.lg,
-            vertical: GranaSpacing.sm,
+            vertical: GranaSpacing.xs,
           ),
           child: Row(
             children: [
@@ -298,12 +301,15 @@ class OfflineBanner extends StatelessWidget {
                   onPressed: onRetry,
                   style: TextButton.styleFrom(
                     foregroundColor: tokens.sobreMilho,
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(
+                      GranaSpacing.alvoDeToque,
+                      GranaSpacing.alvoDeToque,
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 6,
+                      vertical: 8,
                     ),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    tapTargetSize: MaterialTapTargetSize.padded,
                   ),
                   child: const Text('Reconectar'),
                 ),

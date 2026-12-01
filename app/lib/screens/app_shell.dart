@@ -350,6 +350,47 @@ class AppShell extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (state.lastMutationError != null)
+                Material(
+                  key: const Key('shell_mutation_error_banner'),
+                  color: scheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GranaSpacing.lg,
+                      vertical: GranaSpacing.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: scheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: GranaSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            state.lastMutationError!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('shell_mutation_error_dismiss'),
+                          tooltip: 'Fechar erro',
+                          onPressed: state.clearLastMutationError,
+                          icon: Icon(
+                            Icons.close,
+                            size: 18,
+                            color: scheme.onErrorContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               Expanded(
                 child: isCompact
                     ? bodyContent
@@ -366,7 +407,7 @@ class AppShell extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(
                                 vertical: GranaSpacing.sm,
                               ),
-                              child: FloatingActionButton.small(
+                              child: FloatingActionButton(
                                 heroTag: 'rail_quick_actions',
                                 tooltip: 'Ações rápidas',
                                 onPressed: () =>

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../api/api_models.dart';
 import '../demo/demo_data.dart';
 import '../finance/model.dart';
 import '../finance/planning_queries.dart';
@@ -137,12 +138,13 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
         );
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
+        final displayAmount = state.hideValues ? r'R$ •••' : formatBrl(cents);
         Navigator.of(context).pop();
         messenger.showSnackBar(
           SnackBar(
             content: Text(
               '${_kind == TxKind.income ? 'Receita' : 'Gasto'} de '
-              '${formatBrl(cents)} (${_paymentMethod.label}) salvo cifrado '
+              '$displayAmount (${_paymentMethod.label}) salvo cifrado '
               'neste aparelho.',
             ),
           ),
@@ -158,17 +160,22 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
         );
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
+        final displayAmount = state.hideValues ? r'R$ •••' : formatBrl(cents);
         Navigator.of(context).pop();
         messenger.showSnackBar(
           SnackBar(
             content: Text(
               created.pendingSync
-                  ? 'Gasto de ${formatBrl(cents)} salvo na fila offline e '
+                  ? 'Gasto de $displayAmount salvo na fila offline e '
                         'será enviado ao servidor quando a conexão voltar.'
-                  : 'Gasto em dinheiro de ${formatBrl(cents)} registrado.',
+                  : 'Gasto em dinheiro de $displayAmount registrado.',
             ),
           ),
         );
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        setState(() => _errorMessage = error.message);
       }
     } finally {
       if (mounted) {

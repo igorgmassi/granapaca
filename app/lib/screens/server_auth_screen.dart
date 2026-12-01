@@ -578,7 +578,7 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: compact ? 44 : null,
+        toolbarHeight: compact ? GranaSpacing.alvoDeToque : null,
         title: Text(_title),
         actions: compact
             ? [

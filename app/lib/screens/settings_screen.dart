@@ -60,11 +60,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _logout(AppState state) async {
     await state.logout();
     if (!mounted) return;
-    Navigator.of(context).push(
+    Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         builder: (_) => ServerAuthScreen(initialServerUrl: state.serverUrl),
       ),
+      (_) => false,
     );
+  }
+
+  Future<void> _showPurgeAccountDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final purged = await showDialog<bool>(
+      context: context,
+      builder: (_) => _PurgeAccountDialog(state: state),
+    );
+    if (purged == true && context.mounted) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) => ServerAuthScreen(initialServerUrl: state.serverUrl),
+        ),
+        (_) => false,
+      );
+    }
   }
 
   @override
@@ -403,11 +422,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const Divider(height: 1),
                 Padding(
                   padding: const EdgeInsets.all(GranaSpacing.md),
-                  child: OutlinedButton.icon(
-                    key: const Key('settings_logout_button'),
-                    onPressed: () => _logout(state),
-                    icon: const Icon(Icons.logout_rounded),
-                    label: const Text('Sair'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const Key('settings_logout_button'),
+                        onPressed: () => _logout(state),
+                        icon: const Icon(Icons.logout_rounded),
+                        label: const Text('Sair'),
+                      ),
+                      const SizedBox(height: GranaSpacing.sm),
+                      TextButton.icon(
+                        key: const Key('settings_purge_account_button'),
+                        onPressed: () =>
+                            _showPurgeAccountDialog(context, state),
+                        style: TextButton.styleFrom(
+                          foregroundColor: scheme.error,
+                        ),
+                        icon: const Icon(Icons.delete_forever_outlined),
+                        label: const Text('Apagar conta permanentemente'),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -460,17 +495,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ),
-              const Divider(height: 1),
-              SwitchListTile(
-                key: const Key('settings_simulate_empty_connections'),
-                secondary: const Icon(Icons.link_off_outlined),
-                title: const Text('Simular sem bancos conectados'),
-                subtitle: const Text(
-                  'Mostra o convite inicial da tela Início em vez dos bancos fictícios.',
+              if (state.isDemoMode) ...[
+                const Divider(height: 1),
+                SwitchListTile(
+                  key: const Key('settings_simulate_empty_connections'),
+                  secondary: const Icon(Icons.link_off_outlined),
+                  title: const Text('Simular sem bancos conectados'),
+                  subtitle: const Text(
+                    'Mostra o convite inicial da tela Início em vez dos bancos fictícios.',
+                  ),
+                  value: state.simulateNoConnections,
+                  onChanged: state.setSimulateNoConnections,
                 ),
-                value: state.simulateNoConnections,
-                onChanged: state.setSimulateNoConnections,
-              ),
+              ],
             ],
           ),
         ),
@@ -598,6 +635,147 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PurgeAccountDialog extends StatefulWidget {
+  const _PurgeAccountDialog({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_PurgeAccountDialog> createState() => _PurgeAccountDialogState();
+}
+
+class _PurgeAccountDialogState extends State<_PurgeAccountDialog> {
+  final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _totpController = TextEditingController();
+  final TextEditingController _confirmController = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    _totpController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final confirmText = _confirmController.text.trim();
+    if (_passwordController.text.isEmpty || _totpController.text.trim().isEmpty) {
+      setState(() {
+        _error = 'Informe sua senha e o código do autenticador (2FA).';
+      });
+      return;
+    }
+    if (confirmText != 'APAGAR TUDO') {
+      setState(() {
+        _error = 'Digite exatamente APAGAR TUDO para confirmar.';
+      });
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      await widget.state.purgeAccount(
+        password: _passwordController.text,
+        totpCode: _totpController.text.trim(),
+        confirmationText: confirmText,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      icon: Icon(Icons.warning_amber_rounded, color: scheme.error),
+      title: const Text('Apagar conta permanentemente'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Esta ação remove permanentemente sua conta proprietária, '
+                'conexões, transações, regras, orçamentos, metas e histórico '
+                'do servidor e deste aparelho. Não é possível desfazer.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: GranaSpacing.md),
+              TextField(
+                key: const Key('purge_password_field'),
+                controller: _passwordController,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Senha atual'),
+              ),
+              const SizedBox(height: GranaSpacing.sm),
+              TextField(
+                key: const Key('purge_totp_field'),
+                controller: _totpController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Código do autenticador (6 dígitos)',
+                ),
+              ),
+              const SizedBox(height: GranaSpacing.sm),
+              TextField(
+                key: const Key('purge_confirmation_field'),
+                controller: _confirmController,
+                decoration: const InputDecoration(
+                  labelText: 'Digite APAGAR TUDO para confirmar',
+                  hintText: 'APAGAR TUDO',
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: GranaSpacing.sm),
+                Text(
+                  _error!,
+                  key: const Key('purge_error_text'),
+                  style: TextStyle(
+                    color: scheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const Key('purge_confirm_button'),
+          style: FilledButton.styleFrom(
+            backgroundColor: scheme.error,
+            foregroundColor: scheme.onError,
+          ),
+          onPressed: _submitting ? null : _submit,
+          child: Text(_submitting ? 'Apagando...' : 'Apagar tudo'),
+        ),
+      ],
     );
   }
 }

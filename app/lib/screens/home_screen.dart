@@ -96,7 +96,8 @@ class HomeScreen extends StatelessWidget {
     final data = state.effectiveDataset;
     final month = state.selectedMonth;
     final (from, to) = monthRange(month);
-    final s = summary(data, month);
+    final serverBills = state.syncedCardBillsAsCardBills;
+    final s = summary(data, month, syncedCardBills: serverBills);
     final monthHistory = effectiveHistory(
       data,
       state.effectiveTransactions,
@@ -166,6 +167,7 @@ class HomeScreen extends StatelessWidget {
         final banksSection = _BanksSection(
           data: data,
           month: month,
+          syncedCardBills: serverBills,
           hideValues: state.hideValues,
           onSelectBank: (bankId) => _openBank(context, bankId),
           onAddLocalAccount: state.isLocalDeviceMode
@@ -436,24 +438,29 @@ class _HeroSummaryCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: GranaSpacing.sm),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(GranaRadius.pill),
-                child: SizedBox(
-                  height: 10,
-                  child: Row(
-                    children: [
-                      for (final (i, item) in essentialityShares.indexed) ...[
-                        if (i > 0) const SizedBox(width: 2),
-                        Expanded(
-                          flex: (item.share * 1000).round().clamp(1, 1000),
-                          child: Container(
-                            color: tokens.colorForEssentiality(
-                              item.essentiality,
+              Semantics(
+                label:
+                    'Distribuição por essencialidade: '
+                    '${essentialityShares.map((e) => '${e.essentiality.label} ${formatPercent(e.share, decimals: 0)}').join(', ')}',
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(GranaRadius.pill),
+                  child: SizedBox(
+                    height: 10,
+                    child: Row(
+                      children: [
+                        for (final (i, item) in essentialityShares.indexed) ...[
+                          if (i > 0) const SizedBox(width: 2),
+                          Expanded(
+                            flex: (item.share * 1000).round().clamp(1, 1000),
+                            child: Container(
+                              color: tokens.colorForEssentiality(
+                                item.essentiality,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -680,6 +687,7 @@ class _BanksSection extends StatelessWidget {
   const _BanksSection({
     required this.data,
     required this.month,
+    required this.syncedCardBills,
     required this.hideValues,
     required this.onSelectBank,
     this.onAddLocalAccount,
@@ -687,6 +695,7 @@ class _BanksSection extends StatelessWidget {
 
   final Dataset data;
   final DateTime month;
+  final List<CardBill> syncedCardBills;
   final bool hideValues;
   final ValueChanged<String> onSelectBank;
   final VoidCallback? onAddLocalAccount;
@@ -721,10 +730,29 @@ class _BanksSection extends StatelessWidget {
         const SizedBox(height: GranaSpacing.sm),
         for (final bank in data.banks) ...[
           () {
-            final bankSummary = summary(data, month, bankId: bank.id);
+            final bankSummary = summary(
+              data,
+              month,
+              bankId: bank.id,
+              syncedCardBills: syncedCardBills,
+            );
             final acctCount = data.accounts
                 .where((a) => a.bankId == bank.id)
                 .length;
+            final (statusBg, statusFg) = switch (bank.connectionStatus) {
+              ConnectionStatus.needsReconnect => (
+                scheme.errorContainer,
+                scheme.onErrorContainer,
+              ),
+              ConnectionStatus.expiringSoon => (
+                tokens.milho.withValues(alpha: 0.25),
+                tokens.sobreMilho,
+              ),
+              ConnectionStatus.connected => (
+                tokens.mata.withValues(alpha: 0.14),
+                tokens.mata,
+              ),
+            };
             return Card(
               child: InkWell(
                 key: Key('bank_card_${bank.id}'),
@@ -763,11 +791,7 @@ class _BanksSection extends StatelessWidget {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color:
-                                        bank.connectionStatus ==
-                                            ConnectionStatus.expiringSoon
-                                        ? tokens.milho.withValues(alpha: 0.25)
-                                        : tokens.mata.withValues(alpha: 0.14),
+                                    color: statusBg,
                                     borderRadius: BorderRadius.circular(
                                       GranaRadius.chip,
                                     ),
@@ -777,11 +801,7 @@ class _BanksSection extends StatelessWidget {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
-                                      color:
-                                          bank.connectionStatus ==
-                                              ConnectionStatus.expiringSoon
-                                          ? scheme.onSurface
-                                          : tokens.mata,
+                                      color: statusFg,
                                     ),
                                   ),
                                 ),

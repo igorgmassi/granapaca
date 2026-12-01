@@ -326,7 +326,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                       ),
                       _InfoLine(
                         label: 'Meio de pagamento',
-                        value: tx.paymentMethod.label,
+                        value: inferPaymentMethod(tx.original, account).label,
                       ),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -649,6 +649,10 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                               : '${tx.splits.length} parte(s) registrada(s) com '
                                     'soma exata de '
                                     '${state.hideValues ? r'R$ •••' : formatBrl(tx.amountCents.abs())}.',
+                          semanticsLabel: tx.splits.isNotEmpty && state.hideValues
+                              ? '${tx.splits.length} parte(s) registrada(s) com '
+                                    'soma exata de valor oculto.'
+                              : null,
                           style: TextStyle(
                             fontSize: 12,
                             color: scheme.onSurfaceVariant,
@@ -937,6 +941,7 @@ class _SplitEditorDialog extends StatefulWidget {
 
 class _SplitEditorDialogState extends State<_SplitEditorDialog> {
   late final List<_SplitDraftRow> _rows;
+  bool _revealAmounts = false;
 
   @override
   void initState() {
@@ -1014,6 +1019,16 @@ class _SplitEditorDialogState extends State<_SplitEditorDialog> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
 
+    final hideAmounts = state.hideValues && !_revealAmounts;
+    final remainingLabel = remaining == 0
+        ? 'Soma exata fechada'
+        : (remaining > 0
+              ? 'Faltam ${hideAmounts ? r'R$ •••' : formatBrl(remaining)}'
+              : 'Excede ${hideAmounts ? r'R$ •••' : formatBrl(remaining.abs())}');
+    final remainingSemantics = remaining == 0 || !hideAmounts
+        ? null
+        : (remaining > 0 ? 'Faltam valor oculto' : 'Excede valor oculto');
+
     return AlertDialog(
       title: const Text('Dividir transação (RN-24)'),
       content: SizedBox(
@@ -1031,16 +1046,16 @@ class _SplitEditorDialogState extends State<_SplitEditorDialog> {
                 children: [
                   Text(
                     'Total da transação: '
-                    '${state.hideValues ? r'R$ •••' : formatBrl(totalAbs)}',
+                    '${hideAmounts ? r'R$ •••' : formatBrl(totalAbs)}',
+                    semanticsLabel: hideAmounts
+                        ? 'Total da transação: valor oculto'
+                        : null,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    remaining == 0
-                        ? 'Soma exata fechada'
-                        : (remaining > 0
-                              ? 'Faltam ${formatBrl(remaining)}'
-                              : 'Excede ${formatBrl(remaining.abs())}'),
+                    remainingLabel,
                     key: const Key('splits_remaining_label'),
+                    semanticsLabel: remainingSemantics,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -1049,6 +1064,28 @@ class _SplitEditorDialogState extends State<_SplitEditorDialog> {
                   ),
                 ],
               ),
+              if (state.hideValues) ...[
+                const SizedBox(height: GranaSpacing.xs),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('splits_toggle_reveal_amounts'),
+                    onPressed: () =>
+                        setState(() => _revealAmounts = !_revealAmounts),
+                    icon: Icon(
+                      _revealAmounts
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _revealAmounts
+                          ? 'Ocultar valores'
+                          : 'Mostrar valores para editar',
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: GranaSpacing.md),
               for (var i = 0; i < _rows.length; i++) ...[
                 Card(
@@ -1095,6 +1132,7 @@ class _SplitEditorDialogState extends State<_SplitEditorDialog> {
                         TextField(
                           key: Key('split_amount_$i'),
                           controller: _rows[i].amountController,
+                          obscureText: hideAmounts,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),

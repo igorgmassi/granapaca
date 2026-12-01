@@ -22,11 +22,35 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
+  AppState? _attachedState;
   bool _bulkMode = false;
   final Set<int> _selectedIds = {};
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppScope.of(context);
+    if (!identical(_attachedState, state)) {
+      _attachedState?.removeListener(_syncSearchFromState);
+      _attachedState = state;
+      state.addListener(_syncSearchFromState);
+      _syncSearchFromState();
+    }
+  }
+
+  void _syncSearchFromState() {
+    final desiredSearch = _attachedState?.historyFilter.search ?? '';
+    if (_searchController.text != desiredSearch) {
+      _searchController.value = TextEditingValue(
+        text: desiredSearch,
+        selection: TextSelection.collapsed(offset: desiredSearch.length),
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    _attachedState?.removeListener(_syncSearchFromState);
     _searchController.dispose();
     super.dispose();
   }
@@ -225,15 +249,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final filter = state.historyFilter;
     final data = state.effectiveDataset;
 
-    // Keep text controller synced when filters are cleared externally.
     final desiredSearch = filter.search ?? '';
-    if (_searchController.text != desiredSearch) {
-      _searchController.value = TextEditingValue(
-        text: desiredSearch,
-        selection: TextSelection.collapsed(offset: desiredSearch.length),
-      );
-    }
-
     final result = effectiveHistory(
       data,
       state.effectiveTransactions,
@@ -607,45 +623,50 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   builder: (_) => const ReviewQueueScreen(),
                 ),
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GranaSpacing.lg,
-                  vertical: GranaSpacing.sm,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: GranaSpacing.alvoDeToque,
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.pending_actions_outlined,
-                      size: 18,
-                      color: scheme.onSecondaryContainer,
-                    ),
-                    const SizedBox(width: GranaSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        'A revisar: ${uncategorizedGroups.length} '
-                        'estabelecimento(s) sem categoria.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSecondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GranaSpacing.lg,
+                    vertical: GranaSpacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.pending_actions_outlined,
+                        size: 18,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: GranaSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'A revisar: ${uncategorizedGroups.length} '
+                          'estabelecimento(s) sem categoria.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSecondaryContainer,
+                          ),
                         ),
                       ),
-                    ),
-                    Text(
-                      'Revisar',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                      Text(
+                        'Revisar',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
                         color: scheme.primary,
                       ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
-                      color: scheme.primary,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

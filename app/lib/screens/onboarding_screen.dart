@@ -529,7 +529,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           const SizedBox(height: 4),
                           Text(
                             'Corresponde a ${state.ruleMatchCount(rule)} '
-                            'transação(ões) na demo',
+                            '${state.isDemoMode ? 'transação(ões) na demo' : 'transação(ões) nos seus dados'}',
                             style: TextStyle(
                               fontSize: 12,
                               color: scheme.onSurfaceVariant,

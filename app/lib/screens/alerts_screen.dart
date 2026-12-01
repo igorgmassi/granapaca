@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
@@ -32,109 +33,140 @@ class AlertsScreen extends StatelessWidget {
                 constraints: const BoxConstraints(
                   maxWidth: GranaSpacing.maxContentWidth,
                 ),
-                child: ListView.separated(
-                  padding: const EdgeInsets.all(GranaSpacing.lg),
-                  itemCount: state.alerts.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: GranaSpacing.sm),
-                  itemBuilder: (context, index) {
-                    final alert = state.alerts[index];
-                    return Card(
-                      color: alert.isRead
-                          ? scheme.surfaceContainerLow
-                          : scheme.primaryContainer.withValues(alpha: 0.3),
-                      child: ListTile(
-                        key: Key('alert_tile_${alert.id}'),
-                        contentPadding: const EdgeInsets.all(GranaSpacing.lg),
-                        leading: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
+                child: state.alerts.isEmpty
+                    ? const EmptyStateView(
+                        icon: Icons.notifications_none_rounded,
+                        title: 'Nenhum alerta por enquanto',
+                        subtitle:
+                            'Quando alguma autorização estiver perto de vencer '
+                            'ou um limite configurado for atingido, avisamos aqui.',
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(GranaSpacing.lg),
+                        itemCount: state.alerts.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: GranaSpacing.sm),
+                        itemBuilder: (context, index) {
+                          final alert = state.alerts[index];
+                          final displayTitle = maskCurrencyText(
+                            alert.title,
+                            state.hideValues,
+                          );
+                          final displayBody = maskCurrencyText(
+                            alert.body,
+                            state.hideValues,
+                          );
+                          return Card(
                             color: alert.isRead
-                                ? scheme.surfaceContainerHighest
-                                : scheme.primaryContainer,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            alert.isRead
-                                ? Icons.notifications_none_rounded
-                                : Icons.notifications_active_outlined,
-                            color: alert.isRead
-                                ? scheme.onSurfaceVariant
-                                : scheme.onPrimaryContainer,
-                          ),
-                        ),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                alert.title,
-                                style: TextStyle(
-                                  fontWeight: alert.isRead
-                                      ? FontWeight.w500
-                                      : FontWeight.w700,
-                                ),
+                                ? scheme.surfaceContainerLow
+                                : scheme.primaryContainer.withValues(
+                                    alpha: 0.3,
+                                  ),
+                            child: ListTile(
+                              key: Key('alert_tile_${alert.id}'),
+                              contentPadding: const EdgeInsets.all(
+                                GranaSpacing.lg,
                               ),
-                            ),
-                            if (!alert.isRead)
-                              Container(
-                                width: 8,
-                                height: 8,
+                              leading: Container(
+                                width: 40,
+                                height: 40,
                                 decoration: BoxDecoration(
-                                  color: scheme.primary,
+                                  color: alert.isRead
+                                      ? scheme.surfaceContainerHighest
+                                      : scheme.primaryContainer,
                                   shape: BoxShape.circle,
                                 ),
-                              ),
-                          ],
-                        ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(alert.body),
-                              const SizedBox(height: 6),
-                              Text(
-                                '${alert.dateLabel} · '
-                                '${alert.isRead ? 'Lido' : 'Não lido'}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onSurfaceVariant,
+                                child: Icon(
+                                  alert.isRead
+                                      ? Icons.notifications_none_rounded
+                                      : Icons.notifications_active_outlined,
+                                  color: alert.isRead
+                                      ? scheme.onSurfaceVariant
+                                      : scheme.onPrimaryContainer,
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () {
-                          state.markAlertRead(alert.id);
-                          switch (alert.target) {
-                            case AlertTarget.bankAurora:
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => BankDetailScreen(
-                                    initialBankId: alert.targetBankId,
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      displayTitle,
+                                      semanticsLabel: maskedSemanticsLabel(
+                                        alert.title,
+                                        state.hideValues,
+                                      ),
+                                      style: TextStyle(
+                                        fontWeight: alert.isRead
+                                            ? FontWeight.w500
+                                            : FontWeight.w700,
+                                      ),
+                                    ),
                                   ),
+                                  if (!alert.isRead)
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: scheme.primary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              subtitle: Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      displayBody,
+                                      semanticsLabel: maskedSemanticsLabel(
+                                        alert.body,
+                                        state.hideValues,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '${alert.dateLabel} · '
+                                      '${alert.isRead ? 'Lido' : 'Não lido'}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              );
-                            case AlertTarget.connections:
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const ConnectionsScreen(),
-                                ),
-                              );
-                            case AlertTarget.spending:
-                              state.selectTab(2);
-                              Navigator.of(context).pop();
-                            case AlertTarget.settings:
-                              state.selectTab(4);
-                              Navigator.of(context).pop();
-                          }
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () {
+                                state.markAlertRead(alert.id);
+                                switch (alert.target) {
+                                  case AlertTarget.bankAurora:
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => BankDetailScreen(
+                                          initialBankId: alert.targetBankId,
+                                        ),
+                                      ),
+                                    );
+                                  case AlertTarget.connections:
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const ConnectionsScreen(),
+                                      ),
+                                    );
+                                  case AlertTarget.spending:
+                                    state.selectTab(2);
+                                    Navigator.of(context).pop();
+                                  case AlertTarget.settings:
+                                    state.selectTab(4);
+                                    Navigator.of(context).pop();
+                                }
+                              },
+                            ),
+                          );
                         },
                       ),
-                    );
-                  },
-                ),
               ),
             ),
           ),
