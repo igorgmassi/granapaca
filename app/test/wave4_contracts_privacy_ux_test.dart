@@ -1113,52 +1113,57 @@ OFXHEADER:100
       addTearDown(tester.view.reset);
 
       final semanticsHandle = tester.ensureSemantics();
-      addTearDown(semanticsHandle.dispose);
+      try {
+        final state = _localState();
+        addTearDown(state.dispose);
+        await state.addCashTransaction(
+          description: 'Delivery Pizza',
+          amountCents: 23750,
+          date: DateTime(state.spendingMonth.year, state.spendingMonth.month, 10),
+        );
+        // Rule written WITHOUT "R$" or "reais" (and distinct from static hint "300")
+        // must still be masked cleanly!
+        state.addSpendingAlertRuleFromText(
+          'me avise quando delivery passar de 475',
+        );
+        state.setHideValues(true);
 
-      final state = _localState();
-      addTearDown(state.dispose);
-      await state.addCashTransaction(
-        description: 'Delivery Pizza',
-        amountCents: 23750,
-        date: DateTime(state.spendingMonth.year, state.spendingMonth.month, 10),
-      );
-      // Rule written WITHOUT "R$" or "reais" (and distinct from static hint "300")
-      // must still be masked cleanly!
-      state.addSpendingAlertRuleFromText(
-        'me avise quando delivery passar de 475',
-      );
-      state.setHideValues(true);
-
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            theme: granaLightTheme(),
-            home: const Scaffold(body: SpendingPlanningTab()),
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              theme: granaLightTheme(),
+              home: const Scaffold(body: SpendingPlanningTab()),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      final alertCard = find.byKey(const Key('planning_alert_rules_card'));
-      await tester.ensureVisible(alertCard);
-      await tester.pumpAndSettle();
+        final alertCard = find.byKey(const Key('planning_alert_rules_card'));
+        await tester.ensureVisible(alertCard);
+        await tester.pumpAndSettle();
 
-      expect(find.textContaining('50% do limite'), findsOneWidget);
-      expect(find.textContaining('475'), findsNothing);
-      expect(
-        maskAlertExpression('me avise quando delivery passar de 475', true),
-        r'me avise quando delivery passar de R$ •••',
-      );
-      expect(
-        maskedAlertSemanticsLabel('me avise quando delivery passar de 475', true),
-        'me avise quando delivery passar de valor oculto',
-      );
-      expect(
-        find.bySemanticsLabel(RegExp(r'Ativar alerta .*valor oculto')),
-        findsOneWidget,
-      );
-      expect(find.bySemanticsLabel(RegExp(r'\bnull\b')), findsNothing);
+        expect(find.textContaining('50% do limite'), findsOneWidget);
+        expect(find.textContaining('475'), findsNothing);
+        expect(
+          maskAlertExpression('me avise quando delivery passar de 475', true),
+          r'me avise quando delivery passar de R$ •••',
+        );
+        expect(
+          maskedAlertSemanticsLabel(
+            'me avise quando delivery passar de 475',
+            true,
+          ),
+          'me avise quando delivery passar de valor oculto',
+        );
+        expect(
+          find.bySemanticsLabel(RegExp(r'Ativar alerta .*valor oculto')),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel(RegExp(r'\bnull\b')), findsNothing);
+      } finally {
+        semanticsHandle.dispose();
+      }
     });
 
     testWidgets('ReceiptsExportScreen hides export preview when hideValues=true, resets reveal on CSV, and supports >20th target tx', (tester) async {
