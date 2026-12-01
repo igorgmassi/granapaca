@@ -437,13 +437,18 @@ class GranaPaCaApiClient {
   }
 
   /// RF-21: incremental delta synchronization using an opaque server cursor.
-  Future<SyncChangesResponse> fetchSyncChanges({String? cursor}) async {
+  Future<SyncChangesResponse> fetchSyncChanges({
+    String? cursor,
+    int? limit,
+  }) async {
+    final query = <String, String>{
+      if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+      if (limit != null && limit > 0) 'limit': '$limit',
+    };
     final response = await _sendAuthorized(
       method: 'GET',
       path: '/api/v1/sync/changes',
-      queryParameters: (cursor != null && cursor.isNotEmpty)
-          ? {'cursor': cursor}
-          : null,
+      queryParameters: query.isNotEmpty ? query : null,
     );
     _throwIfError(
       response,
@@ -457,7 +462,9 @@ class GranaPaCaApiClient {
   Future<List<TxAdjustment>> applyTransactionAdjustments({
     required String transactionId,
     SpendingCategory? category,
+    bool clearCategory = false,
     Essentiality? essentiality,
+    bool clearEssentiality = false,
     TxKind? kind,
     String? description,
     PaymentMethod? paymentMethod,
@@ -466,7 +473,9 @@ class GranaPaCaApiClient {
   }) async {
     final body = <String, dynamic>{
       if (category != null) 'category': category.name,
+      if (clearCategory) 'clearCategory': true,
       if (essentiality != null) 'essentiality': essentiality.name,
+      if (clearEssentiality) 'clearEssentiality': true,
       if (kind != null) 'kind': txKindToApiString(kind),
       if (description != null && description.trim().isNotEmpty)
         'description': description.trim(),
@@ -671,12 +680,14 @@ class GranaPaCaApiClient {
     );
   }
 
-  /// Applies bulk adjustments across multiple transaction UUIDs
-  /// (`POST /api/v1/transactions/bulk-adjustments`).
-  Future<void> applyBulkAdjustments({
+  /// Applies bulk adjustments across multiple transaction UUIDs and returns
+  /// the persisted server adjustment records (`POST /api/v1/transactions/bulk-adjustments`).
+  Future<List<TxAdjustment>> applyBulkAdjustments({
     required List<String> transactionIds,
     SpendingCategory? category,
+    bool clearCategory = false,
     Essentiality? essentiality,
+    bool clearEssentiality = false,
     PaymentMethod? paymentMethod,
     bool? isAtypical,
     String? reason,
@@ -687,7 +698,9 @@ class GranaPaCaApiClient {
       body: {
         'transactionIds': transactionIds,
         if (category != null) 'category': category.name,
+        if (clearCategory) 'clearCategory': true,
         if (essentiality != null) 'essentiality': essentiality.name,
+        if (clearEssentiality) 'clearEssentiality': true,
         if (paymentMethod != null) 'paymentMethod': paymentMethod.name,
         'isAtypical': ?isAtypical,
         if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
@@ -697,6 +710,34 @@ class GranaPaCaApiClient {
       response,
       defaultMessage: 'Não foi possível aplicar a correção em lote.',
     );
+    if (response.body.trim().isEmpty) return const [];
+    final map = _decodeJsonMap(response.body);
+    final raw = (map['adjustments'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(adjustmentFromJson)
+        .toList(growable: false);
+  }
+
+  /// Fetches planning overview (budgets, goals, spending alert rules) for
+  /// [month] (`GET /api/v1/planning/overview`).
+  Future<PlanningOverviewData> fetchPlanningOverview({DateTime? month}) async {
+    final query = month == null
+        ? null
+        : {
+            'month':
+                '${month.year}-${month.month.toString().padLeft(2, '0')}',
+          };
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/planning/overview',
+      queryParameters: query,
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar o planejamento no servidor.',
+    );
+    return PlanningOverviewData.fromJson(_decodeJsonMap(response.body));
   }
 
   /// Creates or updates a monthly category budget on the server
@@ -816,6 +857,25 @@ class GranaPaCaApiClient {
     );
   }
 
+  /// Activates or deactivates a custom spending alert rule on the server
+  /// (`PATCH /api/v1/planning/alert-rules/{id}`).
+  Future<SpendingAlertRule> toggleSpendingAlertRule(
+    String ruleId,
+    bool isActive,
+  ) async {
+    final encodedId = _encodePathSegment(ruleId);
+    final response = await _sendAuthorized(
+      method: 'PATCH',
+      path: '/api/v1/planning/alert-rules/$encodedId',
+      body: {'isActive': isActive},
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível atualizar a regra de alerta.',
+    );
+    return spendingAlertRuleFromApiJson(_decodeJsonMap(response.body));
+  }
+
   /// Removes a custom spending alert rule on the server
   /// (`DELETE /api/v1/planning/alert-rules/{id}`).
   Future<void> deleteSpendingAlertRule(String ruleId) async {
@@ -831,6 +891,21 @@ class GranaPaCaApiClient {
       response,
       defaultMessage: 'Não foi possível remover a regra de alerta.',
     );
+  }
+
+  /// Reads receipt item-analysis consent from the server
+  /// (`GET /api/v1/receipts/consent`).
+  Future<ReceiptConsentData> fetchReceiptConsent() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/receipts/consent',
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar o consentimento de leitura de notas.',
+    );
+    return ReceiptConsentData.fromJson(_decodeJsonMap(response.body));
   }
 
   /// Saves receipt item-analysis consent on the server
@@ -959,44 +1034,116 @@ class GranaPaCaApiClient {
       defaultMessage: 'Não foi possível consultar a Paçoca no servidor agora.',
     );
     final map = _decodeJsonMap(response.body);
-    final rawCited =
-        (map['numbersCited'] as List<dynamic>?) ??
-        (map['citedFigures'] as List<dynamic>?) ??
-        const [];
-    final citedFigures = <String>[];
-    for (final entry in rawCited) {
-      if (entry is Map<String, dynamic>) {
-        final label = (entry['label'] as String?)?.trim() ?? '';
-        final formatted = (entry['formatted'] as String?)?.trim() ?? '';
-        if (label.isNotEmpty && formatted.isNotEmpty) {
-          citedFigures.add('$label: $formatted');
-        } else if (formatted.isNotEmpty) {
-          citedFigures.add(formatted);
-        } else if (label.isNotEmpty) {
-          citedFigures.add(label);
-        }
-      } else {
-        final text = entry.toString().trim();
-        if (text.isNotEmpty) citedFigures.add(text);
-      }
+    return assistantMessageFromApiJson(map);
+  }
+
+  /// Fetches recent Paçoca chat history from the server
+  /// (`GET /api/v1/assistant/history`).
+  Future<List<AssistantMessage>> fetchAssistantHistory() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/assistant/history',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar o histórico da Paçoca.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final items = (map['items'] as List<dynamic>?) ?? const [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(assistantMessageFromApiJson)
+        .toList(growable: false);
+  }
+
+  /// Fetches low-confidence categorization suggestions from the server
+  /// (`GET /api/v1/assistant/suggestions`).
+  Future<List<AssistantSuggestion>> fetchAssistantSuggestions() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/assistant/suggestions',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar as sugestões da Paçoca.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final items = (map['items'] as List<dynamic>?) ?? const [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(assistantSuggestionFromApiJson)
+        .toList(growable: false);
+  }
+
+  /// Persists the guided profile selection and returns saved profile rules
+  /// (`PUT /api/v1/profiles`).
+  Future<List<UserRule>> saveProfileSelection({
+    required List<String> occupations,
+    required List<String> homeTraits,
+    required List<String> transportModes,
+    List<String>? acceptedRuleIds,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'PUT',
+      path: '/api/v1/profiles',
+      body: {
+        'occupations': occupations,
+        'homeTraits': homeTraits,
+        'transportModes': transportModes,
+        'acceptedRuleIds': ?acceptedRuleIds,
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível salvar as regras do perfil no servidor.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final rawRules = (map['savedRules'] as List<dynamic>?) ?? const [];
+    return rawRules
+        .whereType<Map<String, dynamic>>()
+        .map(userRuleFromJson)
+        .toList(growable: false);
+  }
+
+  /// Marks an alert as read on the server (`POST /api/v1/alerts/{id}/read`).
+  Future<void> markAlertRead(String alertId) async {
+    final encodedId = _encodePathSegment(alertId);
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/alerts/$encodedId/read',
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) {
+      return;
     }
-    return AssistantMessage(
-      id: (map['messageId'] ??
-              map['id'] ??
-              'pacoca-${DateTime.now().microsecondsSinceEpoch}')
-          .toString(),
-      isUser: false,
-      text: (map['content'] ?? map['answer'] ?? map['text'] ?? '').toString(),
-      timestamp:
-          DateTime.tryParse(
-            (map['createdAt'] as String?) ??
-                (map['timestamp'] as String?) ??
-                '',
-          ) ??
-          DateTime.now(),
-      periodLabel:
-          (map['periodUsed'] as String?) ?? (map['periodLabel'] as String?),
-      citedFigures: List.unmodifiable(citedFigures),
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível marcar o alerta como lido.',
+    );
+  }
+
+  /// Permanently purges the owner account and all household data on the
+  /// self-hosted server (`POST /api/v1/account/purge`).
+  Future<void> purgeAccount({
+    required String password,
+    required String totpCode,
+    required String confirmationText,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/account/purge',
+      body: {
+        'password': password,
+        'totpCode': totpCode.trim(),
+        'confirmationText': confirmationText.trim(),
+      },
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) {
+      setTokens(null);
+      return;
+    }
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível apagar a conta no servidor.',
     );
   }
 
@@ -1210,6 +1357,13 @@ class GranaPaCaApiClient {
         normalized.endsWith('.localhost')) {
       return true;
     }
+    // Single-label Docker/Compose service names (e.g. `llm`, `vllm`, `lmstudio`),
+    // matching backend AssistantService.IsLoopbackOrPrivateHost.
+    if (!normalized.contains('.') &&
+        !normalized.contains(':') &&
+        RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(normalized)) {
+      return true;
+    }
     final ipv6 = _parseIpv6Bytes(normalized);
     if (ipv6 != null) {
       // Loopback ::1
@@ -1264,6 +1418,7 @@ class GranaPaCaApiClient {
     AiProviderConfig config, {
     String? apiKey,
     bool clearApiKey = false,
+    bool? privacyConsentAccepted,
   }) async {
     final supportsEndpoint = config.provider.supportsCustomEndpoint;
     final trimmedBaseUrl = supportsEndpoint ? config.endpointUrl.trim() : '';
@@ -1274,6 +1429,9 @@ class GranaPaCaApiClient {
       );
     }
     final trimmedApiKey = apiKey?.trim() ?? '';
+    final effectiveConsent =
+        privacyConsentAccepted ??
+        (config.privacyConsentAccepted ? true : null);
     final response = await _sendAuthorized(
       method: 'PUT',
       path: '/api/v1/assistant/provider',
@@ -1285,6 +1443,7 @@ class GranaPaCaApiClient {
         if (trimmedBaseUrl.isNotEmpty) 'baseUrl': trimmedBaseUrl,
         if (trimmedApiKey.isNotEmpty) 'apiKey': trimmedApiKey,
         if (clearApiKey) 'clearApiKey': true,
+        'privacyConsentAccepted': ?effectiveConsent,
       },
     );
     _throwIfError(

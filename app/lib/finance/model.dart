@@ -63,6 +63,7 @@ class Account {
     required this.name,
     required this.kind,
     this.openingBalanceCents = 0,
+    this.currentBalanceCents,
     this.lastFourDigits,
     this.closingDay,
     this.dueDay,
@@ -75,6 +76,11 @@ class Account {
 
   /// Balance before the first transaction of the dataset.
   final int openingBalanceCents;
+
+  /// Latest server-reported balance snapshot (e.g. Pluggy Open Finance).
+  /// When present, [accountBalanceCents] prefers this authoritative snapshot
+  /// over recomputing from [openingBalanceCents] + transactions.
+  final int? currentBalanceCents;
 
   /// Only the last four digits of a credit card, never a full card number.
   final String? lastFourDigits;
@@ -177,6 +183,7 @@ class Transaction {
     this.splits = const [],
     this.isCashEntry = false,
     this.pendingSync = false,
+    this.externalFitId,
   });
 
   /// Unique; breaks ties so the order is the same on every platform.
@@ -210,6 +217,10 @@ class Transaction {
 
   /// True when a local offline mutation has not yet flushed to the server.
   final bool pendingSync;
+
+  /// Optional provider/statement unique ID (such as OFX `<FITID>`) used to
+  /// deduplicate repeated statement imports.
+  final String? externalFitId;
 }
 
 /// Fields that can be manually corrected without altering the immutable
@@ -425,6 +436,7 @@ class EffectiveTransaction {
     splits: splits,
     isCashEntry: original.isCashEntry,
     pendingSync: original.pendingSync,
+    externalFitId: original.externalFitId,
   );
 }
 
@@ -898,23 +910,28 @@ class AiProviderConfig {
     this.model = '',
     this.endpointUrl = '',
     this.hasApiKey = false,
+    this.privacyConsentAccepted = false,
   });
 
   final AiProviderKind provider;
   final String model;
   final String endpointUrl;
   final bool hasApiKey;
+  final bool privacyConsentAccepted;
 
   AiProviderConfig copyWith({
     AiProviderKind? provider,
     String? model,
     String? endpointUrl,
     bool? hasApiKey,
+    bool? privacyConsentAccepted,
   }) => AiProviderConfig(
     provider: provider ?? this.provider,
     model: model ?? this.model,
     endpointUrl: endpointUrl ?? this.endpointUrl,
     hasApiKey: hasApiKey ?? this.hasApiKey,
+    privacyConsentAccepted:
+        privacyConsentAccepted ?? this.privacyConsentAccepted,
   );
 }
 

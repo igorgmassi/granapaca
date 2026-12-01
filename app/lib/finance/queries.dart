@@ -83,27 +83,77 @@ typedef Summary = ({
   int cardBillCents,
 });
 
+/// Masks BRL currency expressions (such as `R$ 1.234,56`, `R$ 1500`,
+/// `R$ -120,00`, `R$ 49.90`, `500 reais`) with `R$ •••` when [hideValues] is
+/// enabled (RF-05). Percentages remain untouched.
+final RegExp _currencyMaskPattern = RegExp(
+  r'[-−+]?\s*R\$\s*[-−+]?\s*\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?'
+  r'|\b\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?\s*reais\b',
+  caseSensitive: false,
+);
+
+String maskCurrencyText(String text, bool hideValues) {
+  if (!hideValues || text.isEmpty) return text;
+  return text.replaceAll(_currencyMaskPattern, r'R$ •••');
+}
+
+/// Produces an accessible screen-reader label replacing visual `R$ •••`
+/// placeholders with `"valor oculto"` when [hideValues] is enabled.
+String? maskedSemanticsLabel(String text, bool hideValues) {
+  if (!hideValues) return null;
+  final masked = maskCurrencyText(text, true);
+  if (!masked.contains(r'R$ •••')) return null;
+  return masked.replaceAll(r'R$ •••', 'valor oculto');
+}
+
 /// Current balance (or negative open bill for a credit card) of one account.
-int accountBalanceCents(Dataset data, Account account) => data.transactions
-    .where((t) => t.accountId == account.id)
-    .fold(account.openingBalanceCents, (sum, t) => sum + t.amountCents);
+/// Prefers the server-provided [Account.currentBalanceCents] snapshot when
+/// present (e.g. Pluggy Open Finance balances).
+int accountBalanceCents(Dataset data, Account account) {
+  if (account.currentBalanceCents != null) {
+    return account.currentBalanceCents!;
+  }
+  return data.transactions
+      .where((t) => t.accountId == account.id)
+      .fold(account.openingBalanceCents, (sum, t) => sum + t.amountCents);
+}
 
 /// RF-16 and RF-17: all accounts, or one bank with [bankId].
-/// The balance adds checking and savings accounts; the open card bill comes
-/// apart. Physical cash accounts contribute to monthly spending without
-/// distorting bank checking/savings balances.
+/// The balance sums checking, savings, and physical cash accounts (aligned
+/// with backend `BankingQueries.cs`); open card bills are reported separately,
+/// using [syncedCardBills] when available from the server.
 /// Spent and received only count [isSpending] and [isIncome] in [month].
-Summary summary(Dataset data, DateTime month, {String? bankId}) {
+Summary summary(
+  Dataset data,
+  DateTime month, {
+  String? bankId,
+  List<CardBill>? syncedCardBills,
+}) {
   bool ofBank(String accountId) =>
       bankId == null || data.account(accountId).bankId == bankId;
 
+  final billsByAccount = <String, List<CardBill>>{};
+  if (syncedCardBills != null) {
+    for (final b in syncedCardBills) {
+      billsByAccount.putIfAbsent(b.accountId, () => []).add(b);
+    }
+  }
+
   var balance = 0, cardBill = 0, spent = 0, received = 0;
   for (final a in data.accounts.where((a) => ofBank(a.id))) {
-    final cents = accountBalanceCents(data, a);
     if (a.kind == AccountKind.creditCard) {
-      cardBill -= cents;
-    } else if (a.kind != AccountKind.cash) {
-      balance += cents;
+      final serverBills = billsByAccount[a.id];
+      if (serverBills != null && serverBills.isNotEmpty) {
+        for (final bill in serverBills) {
+          if (bill.isOpen) {
+            cardBill += bill.totalCents;
+          }
+        }
+      } else {
+        cardBill -= accountBalanceCents(data, a);
+      }
+    } else {
+      balance += accountBalanceCents(data, a);
     }
   }
   final (from, to) = monthRange(month);
@@ -571,12 +621,15 @@ List<EssentialityShare> essentialityBreakdown(
 
 /// RF-20: derives open and closed bills for a credit card account, newest
 /// month first, keeping purchases and installment labels intact.
-List<CardBill> cardBills(Dataset data, String accountId) {
+/// When [syncedCardBills] contains server bills for [accountId], uses their
+/// authoritative closing/due dates, open status, and totals.
+List<CardBill> cardBills(
+  Dataset data,
+  String accountId, {
+  List<CardBill>? syncedCardBills,
+}) {
   final account = data.account(accountId);
   if (account.kind != AccountKind.creditCard) return const [];
-
-  final closingDay = account.closingDay ?? 28;
-  final dueDay = account.dueDay ?? 10;
 
   final byMonth = <(int, int), List<Transaction>>{};
   final paidMonths = <(int, int)>{};
@@ -591,6 +644,34 @@ List<CardBill> cardBills(Dataset data, String accountId) {
       paidMonths.add((settled.year, settled.month));
     }
   }
+
+  final serverBills = syncedCardBills
+      ?.where((b) => b.accountId == accountId)
+      .toList(growable: false);
+  if (serverBills != null && serverBills.isNotEmpty) {
+    final sorted = [...serverBills]
+      ..sort(
+        (a, b) => a.year != b.year
+            ? b.year.compareTo(a.year)
+            : b.month.compareTo(a.month),
+      );
+    return [
+      for (final b in sorted)
+        CardBill(
+          accountId: accountId,
+          year: b.year,
+          month: b.month,
+          closingDate: b.closingDate,
+          dueDate: b.dueDate,
+          totalCents: b.totalCents,
+          isOpen: b.isOpen,
+          purchases: List.unmodifiable(byMonth[(b.year, b.month)] ?? const []),
+        ),
+    ];
+  }
+
+  final closingDay = account.closingDay ?? 28;
+  final dueDay = account.dueDay ?? 10;
 
   final keys = byMonth.keys.toList()
     ..sort((a, b) => a.$1 != b.$1 ? b.$1.compareTo(a.$1) : b.$2.compareTo(a.$2));

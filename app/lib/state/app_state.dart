@@ -11,6 +11,7 @@ import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 import '../security/app_lock.dart';
 import '../storage/encrypted_cache.dart';
+import '../theme/grana_theme.dart';
 import 'demo_profiles.dart';
 import 'preferences_store.dart';
 
@@ -195,15 +196,6 @@ class AppState extends ChangeNotifier {
   /// any self-hosted server URL.
   static const String localDeviceNamespace = 'local://device';
 
-  static const List<int> _localBankPalette = [
-    0xFF8B3E05,
-    0xFF2A7550,
-    0xFF22649C,
-    0xFF6E4AA3,
-    0xFF9C4E1A,
-    0xFF3E6B5C,
-  ];
-
   /// Clear pt-BR warning when attempting to edit bank transactions while
   /// offline (RF-21).
   static const String offlineEditBlockedMessage =
@@ -221,7 +213,7 @@ class AppState extends ChangeNotifier {
         Bank(
           cashBankId,
           'Carteira',
-          colorValue: 0xFF7A5A43,
+          colorValue: GranaTokens.cashBankColor,
           lastSyncedLabel: 'Salvo cifrado neste aparelho',
         ),
       ],
@@ -265,6 +257,11 @@ class AppState extends ChangeNotifier {
   bool _disposed = false;
   Future<int>? _ongoingOutboxFlush;
   final Map<int, String> _txIdToUuid = {};
+  final Map<String, String> _ruleLocalToServerId = {};
+  final Map<String, String> _budgetLocalToServerId = {};
+  final Map<String, String> _goalLocalToServerId = {};
+  final Map<String, String> _alertRuleLocalToServerId = {};
+  final Map<String, String> _adjustmentLocalToServerId = {};
   List<SyncCardBillItem> _syncedCardBills = const [];
   Future<void> _mutationChain = Future<void>.value();
   Future<void> _localPersistChain = Future<void>.value();
@@ -296,6 +293,7 @@ class AppState extends ChangeNotifier {
   // Assistant ("Paçoca") state
   final List<AssistantMessage> _assistantMessages = [];
   AiProviderConfig _aiProviderConfig = const AiProviderConfig();
+  List<AiProviderPreset> _aiProviderPresets = const [];
   final List<AssistantSuggestion> _assistantSuggestions = [];
   bool _isAssistantLoading = false;
 
@@ -359,6 +357,11 @@ class AppState extends ChangeNotifier {
   String? get lastPersistenceError => _lastPersistenceError;
   List<SyncCardBillItem> get syncedCardBills =>
       List.unmodifiable(_syncedCardBills);
+  List<CardBill> get syncedCardBillsAsCardBills => List.unmodifiable([
+    for (final b in _syncedCardBills) b.toCardBill(),
+  ]);
+  List<AiProviderPreset> get aiProviderPresets =>
+      List.unmodifiable(_aiProviderPresets);
 
   void clearLastMutationError() {
     if (_lastMutationError == null) return;
@@ -654,6 +657,11 @@ class AppState extends ChangeNotifier {
     _rules.clear();
     _adjustments.clear();
     _txIdToUuid.clear();
+    _ruleLocalToServerId.clear();
+    _budgetLocalToServerId.clear();
+    _goalLocalToServerId.clear();
+    _alertRuleLocalToServerId.clear();
+    _adjustmentLocalToServerId.clear();
     _splitsByTxId.clear();
     _outbox.clear();
     _budgets.clear();
@@ -662,6 +670,7 @@ class AppState extends ChangeNotifier {
     _assistantSuggestions.clear();
     _assistantMessages.clear();
     _aiProviderConfig = const AiProviderConfig();
+    _aiProviderPresets = const [];
     _profileAnswers = const ProfileAnswers();
     _receiptConsentAccepted = false;
     _alerts = const [];
@@ -686,6 +695,11 @@ class AppState extends ChangeNotifier {
     _rules.clear();
     _adjustments.clear();
     _txIdToUuid.clear();
+    _ruleLocalToServerId.clear();
+    _budgetLocalToServerId.clear();
+    _goalLocalToServerId.clear();
+    _alertRuleLocalToServerId.clear();
+    _adjustmentLocalToServerId.clear();
     _splitsByTxId.clear();
     _outbox.clear();
     _budgets.clear();
@@ -694,6 +708,7 @@ class AppState extends ChangeNotifier {
     _assistantSuggestions.clear();
     _assistantMessages.clear();
     _aiProviderConfig = const AiProviderConfig();
+    _aiProviderPresets = const [];
     _profileAnswers = const ProfileAnswers();
     _receiptConsentAccepted = false;
     _alerts = const [];
@@ -960,7 +975,7 @@ class AppState extends ChangeNotifier {
           : initialAccountName.trim();
       final bankId = 'local-bank-${_localBankSeq++}';
       final acctId = 'local-acct-${_localAccountSeq++}';
-      final color = _localBankPalette[0];
+      final color = GranaTokens.bankPalette[0];
       _dataset = Dataset(
         banks: [
           ..._dataset.banks,
@@ -1095,8 +1110,8 @@ class AppState extends ChangeNotifier {
               cleanedBank,
               colorValue:
                   colorValue ??
-                  _localBankPalette[_dataset.banks.length %
-                      _localBankPalette.length],
+                  GranaTokens.bankPalette[_dataset.banks.length %
+                      GranaTokens.bankPalette.length],
               lastSyncedLabel: 'Conta local · neste aparelho',
             ),
           ];
@@ -1157,7 +1172,7 @@ class AppState extends ChangeNotifier {
         banksById[acct.bankId] = Bank(
           acct.bankId,
           acct.bankId == cashBankId ? 'Carteira' : 'Banco restaurado',
-          colorValue: _localBankPalette[0],
+          colorValue: GranaTokens.bankPalette[0],
           lastSyncedLabel: 'Restaurado do backup',
         );
       }
@@ -1169,7 +1184,7 @@ class AppState extends ChangeNotifier {
           () => const Bank(
             cashBankId,
             'Carteira',
-            colorValue: 0xFF7A5A43,
+            colorValue: GranaTokens.cashBankColor,
             lastSyncedLabel: 'Restaurado do backup',
           ),
         );
@@ -1265,11 +1280,16 @@ class AppState extends ChangeNotifier {
     _adjustments
       ..clear()
       ..addAll(payload.adjustments);
-    _splitsByTxId.clear();
+    _splitsByTxId
+      ..clear()
+      ..addAll(payload.splitsByTxId);
     for (final tx in payload.transactions) {
-      if (tx.splits.isNotEmpty) {
+      if (tx.splits.isNotEmpty && !_splitsByTxId.containsKey(tx.id)) {
         _splitsByTxId[tx.id] = tx.splits;
       }
+    }
+    if (payload.profileAnswersJson.isNotEmpty) {
+      _profileAnswers = _profileAnswersFromJson(payload.profileAnswersJson);
     }
     _budgets
       ..clear()
@@ -1619,6 +1639,27 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Permanently purges the owner account and all household data on the
+  /// self-hosted server (`POST /api/v1/account/purge`), then clears all local
+  /// state, App Lock, and encrypted caches.
+  Future<void> purgeAccount({
+    required String password,
+    required String totpCode,
+    required String confirmationText,
+  }) async {
+    await _apiClient.purgeAccount(
+      password: password,
+      totpCode: totpCode,
+      confirmationText: confirmationText,
+    );
+    _clearServerSessionData();
+    await _appLock.resetAndDisable();
+    await _encryptedCache.wipeAll();
+    _hasLocalVault = false;
+    await _preferences.writeHasActiveServerProfile(false);
+    notifyListeners();
+  }
+
   /// RF-12: registers a Pluggy item ID and triggers an immediate sync.
   Future<SyncConnectionsResult> connectPluggyAndSync({
     String? externalItemId,
@@ -1791,22 +1832,32 @@ class AppState extends ChangeNotifier {
       if (triggerBankSync) {
         await _apiClient.syncConnections();
       }
-      SyncChangesResponse delta;
-      try {
-        delta = await _apiClient.fetchSyncChanges(cursor: _syncCursor);
-      } on ApiException catch (error) {
-        if (error.fullResyncRequired && _syncCursor != null) {
+      const maxSyncPages = 50;
+      var pagesFetched = 0;
+      while (pagesFetched < maxSyncPages) {
+        final previousCursor = _syncCursor;
+        SyncChangesResponse delta;
+        try {
+          delta = await _apiClient.fetchSyncChanges(cursor: _syncCursor);
+        } on ApiException catch (error) {
+          if (error.fullResyncRequired && _syncCursor != null) {
+            _syncCursor = null;
+            delta = await _apiClient.fetchSyncChanges(cursor: null);
+          } else {
+            rethrow;
+          }
+        }
+        if (delta.fullResyncRequired && _syncCursor != null) {
           _syncCursor = null;
           delta = await _apiClient.fetchSyncChanges(cursor: null);
-        } else {
-          rethrow;
         }
+        _applySyncDelta(delta);
+        pagesFetched++;
+        if (!delta.hasMore) break;
+        final next = delta.nextCursor;
+        if (next == null || next.isEmpty || next == previousCursor) break;
       }
-      if (delta.fullResyncRequired && _syncCursor != null) {
-        _syncCursor = null;
-        delta = await _apiClient.fetchSyncChanges(cursor: null);
-      }
-      _applySyncDelta(delta);
+      await _hydrateServerModulesBestEffort();
       _isOffline = false;
       await _preferences.writeHasActiveServerProfile(true);
       await _persistEncryptedCache();
@@ -1839,6 +1890,21 @@ class AppState extends ChangeNotifier {
       _lastSyncedAt = snapshot.lastSyncedAt;
       _syncCursor = snapshot.syncCursor;
       _serverConnections = List<BankConnectionInfo>.from(snapshot.connections);
+      _syncedCardBills = [
+        for (var i = 0; i < snapshot.bills.length; i++)
+          SyncCardBillItem(
+            id:
+                'cached-bill-$i-${snapshot.bills[i].accountId}-'
+                '${snapshot.bills[i].year}-${snapshot.bills[i].month}',
+            accountId: snapshot.bills[i].accountId,
+            year: snapshot.bills[i].year,
+            month: snapshot.bills[i].month,
+            closingDate: snapshot.bills[i].closingDate,
+            dueDate: snapshot.bills[i].dueDate,
+            totalCents: snapshot.bills[i].totalCents,
+            isOpen: snapshot.bills[i].isOpen,
+          ),
+      ];
       _txIdToUuid
         ..clear()
         ..addAll(snapshot.transactionUuidById);
@@ -1952,12 +2018,21 @@ class AppState extends ChangeNotifier {
     }
     if (delta.isFullSync) {
       _txIdToUuid.clear();
+      _splitsByTxId.clear();
     }
     _txIdToUuid.addAll(delta.transactionUuidById);
+    for (final tx in delta.transactions) {
+      if (tx.splits.isNotEmpty) {
+        _splitsByTxId[tx.id] = List.unmodifiable(tx.splits);
+      } else {
+        _splitsByTxId.remove(tx.id);
+      }
+    }
     for (final removedId in delta.removedTransactionIds) {
       if (pendingOutboxTxIds.contains(removedId)) continue;
       mergedTxs.remove(removedId);
       _txIdToUuid.remove(removedId);
+      _splitsByTxId.remove(removedId);
     }
 
     if (delta.isFullSync) {
@@ -1992,6 +2067,10 @@ class AppState extends ChangeNotifier {
       _rules
         ..clear()
         ..addAll(mergedRules.values);
+    }
+    if (delta.removedRuleIds.isNotEmpty) {
+      final removedSet = delta.removedRuleIds.toSet();
+      _rules.removeWhere((r) => removedSet.contains(r.id));
     }
 
     if (delta.isFullSync) {
@@ -2032,6 +2111,42 @@ class AppState extends ChangeNotifier {
       _syncCursor = delta.nextCursor;
     }
 
+    // Guarantee referential integrity so partial deltas never leave orphaned
+    // accountId / bankId references that could crash Dataset lookups.
+    for (final acct in mergedAccounts.values) {
+      if (!mergedBanks.containsKey(acct.bankId)) {
+        mergedBanks[acct.bankId] = Bank(
+          acct.bankId,
+          acct.bankId == cashBankId ? 'Carteira' : 'Banco',
+          colorValue: acct.bankId == cashBankId
+              ? GranaTokens.cashBankColor
+              : GranaTokens.bankPalette[0],
+          lastSyncedLabel: 'Sincronizado recentemente',
+        );
+      }
+    }
+    for (final tx in mergedTxs.values) {
+      if (!mergedAccounts.containsKey(tx.accountId)) {
+        mergedBanks.putIfAbsent(
+          cashBankId,
+          () => const Bank(
+            cashBankId,
+            'Carteira',
+            colorValue: GranaTokens.cashBankColor,
+            lastSyncedLabel: 'Sincronizado recentemente',
+          ),
+        );
+        mergedAccounts[tx.accountId] = Account(
+          id: tx.accountId,
+          bankId: cashBankId,
+          name: tx.accountId == cashAccountId ? 'Carteira' : 'Conta',
+          kind: tx.accountId == cashAccountId || tx.isCashEntry
+              ? AccountKind.cash
+              : AccountKind.checking,
+        );
+      }
+    }
+
     final today = DateTime(
       delta.syncedAt.year,
       delta.syncedAt.month,
@@ -2054,14 +2169,104 @@ class AppState extends ChangeNotifier {
     _recompute();
   }
 
+  /// Best-effort hydration of server modules outside `/api/v1/sync/changes`
+  /// (planning overview, receipts consent, AI provider config/presets,
+  /// Paçoca suggestions, and chat history). Individual failures are absorbed
+  /// so partial/older servers or offline endpoints never break core sync.
+  Future<void> _hydrateServerModulesBestEffort() async {
+    try {
+      final overview = await _apiClient.fetchPlanningOverview(
+        month: _spendingMonth,
+      );
+      if (overview.hasBudgets) {
+        _budgets
+          ..clear()
+          ..addAll(overview.budgets);
+      }
+      if (overview.hasGoals) {
+        _goals
+          ..clear()
+          ..addAll(overview.goals);
+      }
+      if (overview.hasAlertRules) {
+        _spendingAlertRules
+          ..clear()
+          ..addAll(overview.alertRules);
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final consent = await _apiClient.fetchReceiptConsent();
+      if (consent.hasDecided || consent.itemAnalysisAccepted) {
+        _receiptConsentAccepted = consent.itemAnalysisAccepted;
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final config = await _apiClient.fetchAiProviderConfig();
+      if (config.provider != AiProviderKind.none ||
+          config.model.isNotEmpty ||
+          config.endpointUrl.isNotEmpty ||
+          config.privacyConsentAccepted) {
+        _aiProviderConfig = config;
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final presets = await _apiClient.fetchAiProviderPresets();
+      if (presets.isNotEmpty) {
+        _aiProviderPresets = List.unmodifiable(presets);
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final suggestions = await _apiClient.fetchAssistantSuggestions();
+      if (suggestions.isNotEmpty) {
+        _assistantSuggestions
+          ..clear()
+          ..addAll(suggestions);
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final history = await _apiClient.fetchAssistantHistory();
+      if (history.isNotEmpty) {
+        _assistantMessages
+          ..clear()
+          ..addAll(history);
+      } else if (_assistantMessages.isEmpty) {
+        _seedAssistantWelcome();
+      }
+    } on ApiException {
+      if (_assistantMessages.isEmpty) {
+        _seedAssistantWelcome();
+      }
+    }
+  }
+
   Future<void> _persistEncryptedCache({String? namespaceOverride}) async {
     final namespace = namespaceOverride ?? _serverUrl;
     if (namespace == null || namespace.isEmpty) return;
 
+    final serverBills = syncedCardBillsAsCardBills;
     final derivedBills = <CachedCardBill>[];
     for (final acct in _dataset.accounts) {
       if (acct.kind == AccountKind.creditCard) {
-        for (final bill in cardBills(_dataset, acct.id)) {
+        for (final bill in cardBills(
+          _dataset,
+          acct.id,
+          syncedCardBills: serverBills,
+        )) {
           derivedBills.add(
             CachedCardBill(
               accountId: bill.accountId,
@@ -2258,6 +2463,86 @@ class AppState extends ChangeNotifier {
   bool get _shouldPersistToServer =>
       isServerMode && isAuthenticated && !_isOffline;
 
+  static bool _isLocalSyntheticId(String id) {
+    final trimmed = id.trim();
+    return trimmed.isEmpty ||
+        RegExp(r'^(user-rule|budget|goal|alert-rule|adj)-\d+$').hasMatch(trimmed) ||
+        trimmed.startsWith('profile-') ||
+        trimmed.startsWith('custom-');
+  }
+
+  String _requireServerTxId(int txId) {
+    final mapped = _txIdToUuid[txId];
+    if (mapped == null || mapped.trim().isEmpty) {
+      throw const ApiException(
+        code: 'unsynced_transaction',
+        message:
+            'Esta transação ainda não foi sincronizada com o servidor. '
+            'Sincronize antes de editar.',
+      );
+    }
+    return mapped;
+  }
+
+  String _resolveServerEntityId(
+    String id,
+    Map<String, String> localToServer,
+  ) {
+    final resolved = localToServer[id] ?? id;
+    if (_isLocalSyntheticId(resolved)) {
+      throw const ApiException(
+        code: 'unsynced_entity',
+        message:
+            'Aguarde a sincronização com o servidor concluir antes de alterar '
+            'este item.',
+      );
+    }
+    return resolved;
+  }
+
+  static String _occupationApiId(ProfileOccupation occ) => switch (occ) {
+    ProfileOccupation.developer => 'desenvolvedor',
+    ProfileOccupation.rideshareDriver => 'motorista-de-app',
+    ProfileOccupation.designer => 'designer',
+    ProfileOccupation.student => 'estudante',
+    ProfileOccupation.teacher => 'professor',
+  };
+
+  static String _homeTraitApiId(HomeTrait trait) => switch (trait) {
+    HomeTrait.livesAlone => 'casa-sozinho',
+    HomeTrait.withFamily => 'casa-familia',
+    HomeTrait.hasChildren => 'casa-filhos',
+    HomeTrait.hasPets => 'casa-pets',
+  };
+
+  static String _transportModeApiId(TransportMode mode) => switch (mode) {
+    TransportMode.carOrMotorcycle => 'transporte-carro-moto',
+    TransportMode.publicTransit => 'transporte-publico',
+    TransportMode.rideshare => 'transporte-aplicativo',
+    TransportMode.bikeOrWalk => 'transporte-bicicleta-ape',
+  };
+
+  static const Map<String, List<String>> _localProfileRuleToServerTemplates = {
+    'profile-dev-internet': ['dev-internet'],
+    'profile-dev-notebook': ['dev-hardware', 'dev-cloud-tools', 'dev-education'],
+    'profile-driver-fuel': ['driver-fuel', 'driver-maintenance', 'driver-mobile'],
+    'profile-designer-notebook': ['designer-software', 'designer-internet', 'designer-hardware'],
+    'profile-designer-books': ['designer-hardware'],
+    'profile-student-books': ['student-education', 'student-internet'],
+    'profile-student-rideshare': ['student-transport'],
+    'profile-teacher-books': ['teacher-materials', 'teacher-health'],
+    'profile-teacher-internet': ['teacher-internet'],
+    'profile-alone-bakery': ['home-solo-market', 'home-solo-delivery'],
+    'profile-family-market': ['home-family-market'],
+    'profile-family-home': ['home-family-housing'],
+    'profile-children-pharmacy': ['home-kids-education', 'home-kids-health'],
+    'profile-pets-shop': ['home-pets-care'],
+    'profile-car-fuel': ['transport-own-vehicle'],
+    'profile-transit-fuel': ['transport-public', 'transport-public-apps'],
+    'profile-rideshare-app': ['transport-app-rides'],
+    'profile-bike-rideshare': ['transport-bike', 'transport-bike-apps'],
+  };
+
   void _enqueueServerMutation(Future<void> Function() task) {
     _mutationChain = _mutationChain.then((_) async {
       try {
@@ -2285,7 +2570,7 @@ class AppState extends ChangeNotifier {
         const Bank(
           cashBankId,
           'Dinheiro físico',
-          colorValue: 0xFF7A5A43,
+          colorValue: GranaTokens.cashBankColor,
           lastSyncedLabel: 'Lançamentos manuais locais',
         ),
     ];
@@ -2349,11 +2634,31 @@ class AppState extends ChangeNotifier {
         if (created.serverUuid != null) {
           _txIdToUuid[serverTx.id] = created.serverUuid!;
         }
-        final resolvedAccountId =
-            serverTx.accountId.isNotEmpty &&
-                _dataset.accounts.any((a) => a.id == serverTx.accountId)
-            ? serverTx.accountId
-            : cashAccountId;
+        var resolvedAccountId = cashAccountId;
+        if (serverTx.accountId.isNotEmpty) {
+          resolvedAccountId = serverTx.accountId;
+          if (!_dataset.accounts.any((a) => a.id == resolvedAccountId)) {
+            final hasOtherSyntheticCashTxs = _dataset.transactions.any(
+              (t) => t.accountId == cashAccountId,
+            );
+            final nextAccounts = <Account>[
+              for (final a in _dataset.accounts)
+                if (a.id != cashAccountId || hasOtherSyntheticCashTxs) a,
+              Account(
+                id: resolvedAccountId,
+                bankId: cashBankId,
+                name: 'Carteira (Dinheiro)',
+                kind: AccountKind.cash,
+              ),
+            ];
+            _dataset = Dataset(
+              banks: _dataset.banks,
+              accounts: nextAccounts,
+              transactions: _dataset.transactions,
+              today: _dataset.today,
+            );
+          }
+        }
         serverCreatedTx = Transaction(
           id: serverTx.id,
           accountId: resolvedAccountId,
@@ -2603,7 +2908,6 @@ class AppState extends ChangeNotifier {
       _persistLocalDeviceIfNeeded();
       notifyListeners();
       if (_shouldPersistToServer) {
-        final serverTxId = _txIdToUuid[txId] ?? '$txId';
         final nonTagAdjustments = created
             .where((a) => a.field != AdjustmentField.tags)
             .toList(growable: false);
@@ -2616,11 +2920,14 @@ class AppState extends ChangeNotifier {
 
         _enqueueServerMutation(() async {
           try {
+            final serverTxId = _requireServerTxId(txId);
             if (nonTagAdjustments.isNotEmpty) {
               final persisted = await _apiClient.applyTransactionAdjustments(
                 transactionId: serverTxId,
                 category: changeCategory ? category : null,
+                clearCategory: changeCategory && category == null,
                 essentiality: changeEssentiality ? essentiality : null,
+                clearEssentiality: changeEssentiality && essentiality == null,
                 kind: changeKind ? kind : null,
                 description: cleanedDesc,
                 paymentMethod: changePaymentMethod ? paymentMethod : null,
@@ -2628,6 +2935,16 @@ class AppState extends ChangeNotifier {
                 reason: trimmedReason,
               );
               if (persisted.isNotEmpty) {
+                for (final localAdj in nonTagAdjustments) {
+                  final match = persisted
+                      .where(
+                        (p) => p.txId == localAdj.txId && p.field == localAdj.field,
+                      )
+                      .firstOrNull;
+                  if (match != null && match.id.isNotEmpty) {
+                    _adjustmentLocalToServerId[localAdj.id] = match.id;
+                  }
+                }
                 _adjustments.removeWhere((a) => nonTagIds.contains(a.id));
                 _adjustments.addAll(persisted);
                 _recompute();
@@ -2661,9 +2978,9 @@ class AppState extends ChangeNotifier {
       _persistLocalDeviceIfNeeded();
       notifyListeners();
       if (_shouldPersistToServer) {
-        final serverTxId = _txIdToUuid[txId] ?? '$txId';
         _enqueueServerMutation(() async {
           try {
+            final serverTxId = _requireServerTxId(txId);
             await _apiClient.replaceTransactionSplits(
               transactionId: serverTxId,
               transactionAmountCents: current.amountCents,
@@ -2699,9 +3016,9 @@ class AppState extends ChangeNotifier {
     _persistLocalDeviceIfNeeded();
     notifyListeners();
     if (_shouldPersistToServer) {
-      final serverTxId = _txIdToUuid[txId] ?? '$txId';
       _enqueueServerMutation(() async {
         try {
+          final serverTxId = _requireServerTxId(txId);
           await _apiClient.replaceTransactionSplits(
             transactionId: serverTxId,
             transactionAmountCents: current.amountCents,
@@ -2807,20 +3124,43 @@ class AppState extends ChangeNotifier {
       _persistLocalDeviceIfNeeded();
       notifyListeners();
       if (_shouldPersistToServer) {
-        final serverTxUuids = [
-          for (final id in affectedTxIds) _txIdToUuid[id] ?? '$id',
+        final createdLocalAdjs = [
+          for (final a in _adjustments)
+            if (createdIds.contains(a.id)) a,
         ];
         _enqueueServerMutation(() async {
           try {
-            await _apiClient.applyBulkAdjustments(
+            final serverTxUuids = [
+              for (final id in affectedTxIds) _requireServerTxId(id),
+            ];
+            final persisted = await _apiClient.applyBulkAdjustments(
               transactionIds: serverTxUuids,
               category: changeCategory ? category : null,
+              clearCategory: changeCategory && category == null,
               essentiality: changeEssentiality ? essentiality : null,
+              clearEssentiality: changeEssentiality && essentiality == null,
               paymentMethod: changePaymentMethod ? paymentMethod : null,
               isAtypical: changeAtypical ? isAtypical : null,
               reason: trimmedReason,
             );
+            if (persisted.isNotEmpty) {
+              for (final localAdj in createdLocalAdjs) {
+                final match = persisted
+                    .where(
+                      (p) =>
+                          p.txId == localAdj.txId && p.field == localAdj.field,
+                    )
+                    .firstOrNull;
+                if (match != null && match.id.isNotEmpty) {
+                  _adjustmentLocalToServerId[localAdj.id] = match.id;
+                }
+              }
+              _adjustments.removeWhere((a) => createdIds.contains(a.id));
+              _adjustments.addAll(persisted);
+              _recompute();
+            }
             await _persistEncryptedCache();
+            notifyListeners();
           } on ApiException {
             _adjustments.removeWhere((a) => createdIds.contains(a.id));
             _recompute();
@@ -2858,17 +3198,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     if (_shouldPersistToServer) {
-      final serverTxId = _txIdToUuid[target.txId] ?? '${target.txId}';
       _enqueueServerMutation(() async {
         try {
-          final persisted = await _apiClient.undoTransactionAdjustment(
-            transactionId: serverTxId,
-            adjustmentId: adjustmentId,
-          );
-          if (persisted != null) {
-            _adjustments.removeWhere((a) => a.id == optimistic.id);
-            _adjustments.add(persisted);
-            _recompute();
+          final serverTxId = _requireServerTxId(target.txId);
+          if (target.field == AdjustmentField.tags) {
+            // Tags live on transaction_tag, not banking.adjustment; undo by
+            // restoring the previous tag set via PUT /transactions/{id}/tags.
+            await _apiClient.updateTransactionTags(
+              serverTxId,
+              decodeTags(target.oldValue),
+            );
+          } else {
+            final resolvedAdjId = _resolveServerEntityId(
+              adjustmentId,
+              _adjustmentLocalToServerId,
+            );
+            final persisted = await _apiClient.undoTransactionAdjustment(
+              transactionId: serverTxId,
+              adjustmentId: resolvedAdjId,
+            );
+            if (persisted != null) {
+              _adjustments.removeWhere((a) => a.id == optimistic.id);
+              _adjustments.add(persisted);
+              _recompute();
+            }
           }
           await _persistEncryptedCache();
           notifyListeners();
@@ -2926,6 +3279,9 @@ class AppState extends ChangeNotifier {
             category: category,
             essentiality: essentiality,
           );
+          if (persisted.id.isNotEmpty) {
+            _ruleLocalToServerId[rule.id] = persisted.id;
+          }
           final idx = _rules.indexWhere((r) => r.id == rule.id);
           if (idx != -1) {
             _rules[idx] = persisted;
@@ -2958,11 +3314,17 @@ class AppState extends ChangeNotifier {
     if (_shouldPersistToServer) {
       _enqueueServerMutation(() async {
         try {
+          final resolvedRuleId = _resolveServerEntityId(
+            ruleId,
+            _ruleLocalToServerId,
+          );
           final updated = await _apiClient.updateRuleActive(
-            ruleId: ruleId,
+            ruleId: resolvedRuleId,
             isActive: active,
           );
-          final idx = _rules.indexWhere((r) => r.id == ruleId);
+          final idx = _rules.indexWhere(
+            (r) => r.id == ruleId || r.id == resolvedRuleId,
+          );
           if (idx != -1) {
             _rules[idx] = updated;
           }
@@ -2970,7 +3332,10 @@ class AppState extends ChangeNotifier {
           await _persistEncryptedCache();
           notifyListeners();
         } on ApiException {
-          final idx = _rules.indexWhere((r) => r.id == ruleId);
+          final resolved = _ruleLocalToServerId[ruleId] ?? ruleId;
+          final idx = _rules.indexWhere(
+            (r) => r.id == ruleId || r.id == resolved,
+          );
           if (idx != -1) {
             _rules[idx] = previous;
           }
@@ -2993,7 +3358,11 @@ class AppState extends ChangeNotifier {
     if (_shouldPersistToServer) {
       _enqueueServerMutation(() async {
         try {
-          await _apiClient.deleteRule(ruleId);
+          final resolvedRuleId = _resolveServerEntityId(
+            ruleId,
+            _ruleLocalToServerId,
+          );
+          await _apiClient.deleteRule(resolvedRuleId);
           await _persistEncryptedCache();
         } on ApiException {
           _rules.insert(index.clamp(0, _rules.length), removed);
@@ -3011,6 +3380,11 @@ class AppState extends ChangeNotifier {
     List<UserRule> selectedProfileRules,
   ) {
     if (!canEditTransactions) return;
+    final previousAnswers = _profileAnswers;
+    final previousProfileRules = _rules
+        .where((r) => r.layer == RuleLayer.profile)
+        .toList(growable: false);
+
     _profileAnswers = answers;
     _rules.removeWhere((r) => r.layer == RuleLayer.profile);
     _rules.addAll(
@@ -3021,6 +3395,50 @@ class AppState extends ChangeNotifier {
     _recompute();
     _persistLocalDeviceIfNeeded();
     notifyListeners();
+
+    if (_shouldPersistToServer) {
+      final occupations = [
+        for (final o in answers.occupations) _occupationApiId(o),
+      ];
+      final homeTraits = [
+        for (final h in answers.homeTraits) _homeTraitApiId(h),
+      ];
+      final transportModes = [
+        for (final t in answers.transportModes) _transportModeApiId(t),
+      ];
+      final acceptedTemplates = <String>{};
+      for (final r in selectedProfileRules) {
+        final mapped = _localProfileRuleToServerTemplates[r.id];
+        if (mapped != null) {
+          acceptedTemplates.addAll(mapped);
+        } else if (r.id.isNotEmpty) {
+          acceptedTemplates.add(r.id);
+        }
+      }
+      _enqueueServerMutation(() async {
+        try {
+          final saved = await _apiClient.saveProfileSelection(
+            occupations: occupations,
+            homeTraits: homeTraits,
+            transportModes: transportModes,
+            acceptedRuleIds: acceptedTemplates.toList(growable: false),
+          );
+          if (saved.isNotEmpty) {
+            _rules.removeWhere((r) => r.layer == RuleLayer.profile);
+            _rules.addAll(saved);
+            _recompute();
+          }
+          await _persistEncryptedCache();
+          notifyListeners();
+        } on ApiException {
+          _profileAnswers = previousAnswers;
+          _rules.removeWhere((r) => r.layer == RuleLayer.profile);
+          _rules.addAll(previousProfileRules);
+          _recompute();
+          rethrow;
+        }
+      });
+    }
   }
 
   // ---- Planning: Budgets, Goals & Custom Spending Alerts ----
@@ -3056,10 +3474,14 @@ class AppState extends ChangeNotifier {
       _enqueueServerMutation(() async {
         try {
           final persisted = await _apiClient.upsertBudget(optimistic);
+          if (persisted.id.isNotEmpty) {
+            _budgetLocalToServerId[optimistic.id] = persisted.id;
+          }
           final idx = _budgets.indexWhere((b) => b.id == optimistic.id);
           if (idx != -1) {
             _budgets[idx] = persisted;
           }
+          await _persistEncryptedCache();
           notifyListeners();
         } on ApiException {
           final idx = _budgets.indexWhere((b) => b.id == optimistic.id);
@@ -3089,7 +3511,12 @@ class AppState extends ChangeNotifier {
     if (_shouldPersistToServer) {
       _enqueueServerMutation(() async {
         try {
-          await _apiClient.deleteBudget(budgetId);
+          final resolvedId = _resolveServerEntityId(
+            budgetId,
+            _budgetLocalToServerId,
+          );
+          await _apiClient.deleteBudget(resolvedId);
+          await _persistEncryptedCache();
         } on ApiException {
           _budgets.insert(index.clamp(0, _budgets.length), removed);
           rethrow;
@@ -3120,10 +3547,14 @@ class AppState extends ChangeNotifier {
       _enqueueServerMutation(() async {
         try {
           final persisted = await _apiClient.createGoal(goal);
+          if (persisted.id.isNotEmpty) {
+            _goalLocalToServerId[goal.id] = persisted.id;
+          }
           final idx = _goals.indexWhere((g) => g.id == goal.id);
           if (idx != -1) {
             _goals[idx] = persisted;
           }
+          await _persistEncryptedCache();
           notifyListeners();
         } on ApiException {
           _goals.removeWhere((g) => g.id == goal.id);
@@ -3148,17 +3579,27 @@ class AppState extends ChangeNotifier {
     if (_shouldPersistToServer) {
       _enqueueServerMutation(() async {
         try {
-          final persisted = await _apiClient.contributeGoal(
+          final resolvedId = _resolveServerEntityId(
             goalId,
+            _goalLocalToServerId,
+          );
+          final persisted = await _apiClient.contributeGoal(
+            resolvedId,
             amountCents,
           );
-          final currentIdx = _goals.indexWhere((g) => g.id == goalId);
+          final currentIdx = _goals.indexWhere(
+            (g) => g.id == goalId || g.id == resolvedId,
+          );
           if (currentIdx != -1) {
             _goals[currentIdx] = persisted;
           }
+          await _persistEncryptedCache();
           notifyListeners();
         } on ApiException {
-          final currentIdx = _goals.indexWhere((g) => g.id == goalId);
+          final resolved = _goalLocalToServerId[goalId] ?? goalId;
+          final currentIdx = _goals.indexWhere(
+            (g) => g.id == goalId || g.id == resolved,
+          );
           if (currentIdx != -1) {
             _goals[currentIdx] = previous;
           }
@@ -3179,7 +3620,12 @@ class AppState extends ChangeNotifier {
     if (_shouldPersistToServer) {
       _enqueueServerMutation(() async {
         try {
-          await _apiClient.deleteGoal(goalId);
+          final resolvedId = _resolveServerEntityId(
+            goalId,
+            _goalLocalToServerId,
+          );
+          await _apiClient.deleteGoal(resolvedId);
+          await _persistEncryptedCache();
         } on ApiException {
           _goals.insert(index.clamp(0, _goals.length), removed);
           rethrow;
@@ -3207,10 +3653,14 @@ class AppState extends ChangeNotifier {
       _enqueueServerMutation(() async {
         try {
           final persisted = await _apiClient.createSpendingAlertRule(parsed);
+          if (persisted.id.isNotEmpty) {
+            _alertRuleLocalToServerId[parsed.id] = persisted.id;
+          }
           final idx = _spendingAlertRules.indexWhere((r) => r.id == parsed.id);
           if (idx != -1) {
             _spendingAlertRules[idx] = persisted;
           }
+          await _persistEncryptedCache();
           notifyListeners();
         } on ApiException {
           _spendingAlertRules.removeWhere((r) => r.id == parsed.id);
@@ -3225,14 +3675,45 @@ class AppState extends ChangeNotifier {
     if (!canEditTransactions) return;
     final idx = _spendingAlertRules.indexWhere((r) => r.id == ruleId);
     if (idx == -1) return;
-    _spendingAlertRules[idx] = _spendingAlertRules[idx].copyWith(
-      isActive: active,
-    );
+    final previous = _spendingAlertRules[idx];
+    _spendingAlertRules[idx] = previous.copyWith(isActive: active);
     if (active) {
       _evaluateSpendingAlertsForMonth(_spendingMonth);
     }
     _persistLocalDeviceIfNeeded();
     notifyListeners();
+
+    if (_shouldPersistToServer) {
+      _enqueueServerMutation(() async {
+        try {
+          final resolvedId = _resolveServerEntityId(
+            ruleId,
+            _alertRuleLocalToServerId,
+          );
+          final persisted = await _apiClient.toggleSpendingAlertRule(
+            resolvedId,
+            active,
+          );
+          final currentIdx = _spendingAlertRules.indexWhere(
+            (r) => r.id == ruleId || r.id == resolvedId,
+          );
+          if (currentIdx != -1) {
+            _spendingAlertRules[currentIdx] = persisted;
+          }
+          await _persistEncryptedCache();
+          notifyListeners();
+        } on ApiException {
+          final resolved = _alertRuleLocalToServerId[ruleId] ?? ruleId;
+          final currentIdx = _spendingAlertRules.indexWhere(
+            (r) => r.id == ruleId || r.id == resolved,
+          );
+          if (currentIdx != -1) {
+            _spendingAlertRules[currentIdx] = previous;
+          }
+          rethrow;
+        }
+      });
+    }
   }
 
   void deleteSpendingAlertRule(String ruleId) {
@@ -3246,7 +3727,12 @@ class AppState extends ChangeNotifier {
     if (_shouldPersistToServer) {
       _enqueueServerMutation(() async {
         try {
-          await _apiClient.deleteSpendingAlertRule(ruleId);
+          final resolvedId = _resolveServerEntityId(
+            ruleId,
+            _alertRuleLocalToServerId,
+          );
+          await _apiClient.deleteSpendingAlertRule(resolvedId);
+          await _persistEncryptedCache();
         } on ApiException {
           _spendingAlertRules.insert(
             index.clamp(0, _spendingAlertRules.length),
@@ -3345,6 +3831,7 @@ class AppState extends ChangeNotifier {
     AiProviderConfig config, {
     String? apiKey,
     bool clearApiKey = false,
+    bool? privacyConsentAccepted,
   }) async {
     final previous = _aiProviderConfig;
     final providerChanged = previous.provider != config.provider;
@@ -3375,12 +3862,17 @@ class AppState extends ChangeNotifier {
         : hasNewKey
         ? true
         : (shouldClearKey ? false : previous.hasApiKey);
+    final nextConsent = config.provider == AiProviderKind.none
+        ? false
+        : (privacyConsentAccepted ??
+              (config.privacyConsentAccepted || previous.privacyConsentAccepted));
 
     var nextConfig = AiProviderConfig(
       provider: config.provider,
       model: sanitizedModel,
       endpointUrl: sanitizedEndpoint,
       hasApiKey: nextHasApiKey,
+      privacyConsentAccepted: nextConsent,
     );
 
     if (isServerMode && !_isOffline && isAuthenticated) {
@@ -3388,10 +3880,17 @@ class AppState extends ChangeNotifier {
         nextConfig,
         apiKey: hasNewKey ? trimmedKey : null,
         clearApiKey: shouldClearKey,
+        privacyConsentAccepted: privacyConsentAccepted ??
+            (nextConfig.provider != AiProviderKind.none && nextConsent
+                ? true
+                : null),
       );
     }
     _aiProviderConfig = nextConfig;
     notifyListeners();
+    if (isServerMode) {
+      await _persistEncryptedCache();
+    }
     await _persistLocalDeviceIfNeeded();
   }
 
@@ -3436,6 +3935,9 @@ class AppState extends ChangeNotifier {
             category: sugg.suggestedCategory,
             essentiality: sugg.suggestedEssentiality,
           );
+          if (persistedRule.id.isNotEmpty) {
+            _ruleLocalToServerId[rule.id] = persistedRule.id;
+          }
           final rIdx = _rules.indexWhere((r) => r.id == rule.id);
           if (rIdx != -1) {
             _rules[rIdx] = persistedRule;
@@ -3531,11 +4033,35 @@ class AppState extends ChangeNotifier {
   }
 
   /// Imports parsed statement transactions locally (local-device mode, demo
-  /// mode preview, or offline fallback) into the active dataset.
+  /// mode preview, or offline fallback) into the active dataset, skipping
+  /// duplicates by OFX `<FITID>` or composite signature
+  /// `(accountId, date, amountCents, normalizedDescription)`.
   int importStatementTransactions(List<Transaction> imported) {
     if (imported.isEmpty) return 0;
     final wasEmpty = _dataset.transactions.isEmpty;
     final knownAccountIds = {for (final a in _dataset.accounts) a.id};
+
+    String compositeKey(String accountId, DateTime date, int cents, String desc) =>
+        '$accountId|${date.year}-${date.month}-${date.day}|$cents|'
+        '${normalizeText(desc)}';
+
+    final existingFitIds = <String>{};
+    final existingSignatures = <String>{};
+    for (final existing in _dataset.transactions) {
+      final fit = existing.externalFitId?.trim();
+      if (fit != null && fit.isNotEmpty) {
+        existingFitIds.add('${existing.accountId}|$fit');
+      }
+      existingSignatures.add(
+        compositeKey(
+          existing.accountId,
+          existing.date,
+          existing.amountCents,
+          existing.description,
+        ),
+      );
+    }
+
     final assigned = <Transaction>[];
     for (final tx in imported) {
       var targetAccountId = tx.accountId;
@@ -3544,6 +4070,23 @@ class AppState extends ChangeNotifier {
         knownAccountIds.add(cashAccountId);
         targetAccountId = cashAccountId;
       }
+      final fit = tx.externalFitId?.trim();
+      final fitKey = (fit != null && fit.isNotEmpty)
+          ? '$targetAccountId|$fit'
+          : null;
+      final sigKey = compositeKey(
+        targetAccountId,
+        tx.date,
+        tx.amountCents,
+        tx.description,
+      );
+      if ((fitKey != null && existingFitIds.contains(fitKey)) ||
+          existingSignatures.contains(sigKey)) {
+        continue;
+      }
+      if (fitKey != null) existingFitIds.add(fitKey);
+      existingSignatures.add(sigKey);
+
       assigned.add(
         Transaction(
           id: _localTxSeq++,
@@ -3556,9 +4099,11 @@ class AppState extends ChangeNotifier {
           essentiality: tx.essentiality,
           paymentMethod: tx.paymentMethod,
           tags: tx.tags,
+          externalFitId: (fit != null && fit.isNotEmpty) ? fit : null,
         ),
       );
     }
+    if (assigned.isEmpty) return 0;
     _dataset = Dataset(
       banks: _dataset.banks,
       accounts: _dataset.accounts,
@@ -3582,12 +4127,31 @@ class AppState extends ChangeNotifier {
   void markAlertRead(String alertId) {
     final index = _alerts.indexWhere((a) => a.id == alertId);
     if (index == -1 || _alerts[index].isRead) return;
+    final previous = _alerts[index];
     _alerts = [
       for (var i = 0; i < _alerts.length; i++)
         i == index ? _alerts[i].copyWith(isRead: true) : _alerts[i],
     ];
     _persistLocalDeviceIfNeeded();
     notifyListeners();
+
+    if (_shouldPersistToServer && !_isLocalSyntheticId(alertId)) {
+      _enqueueServerMutation(() async {
+        try {
+          await _apiClient.markAlertRead(alertId);
+          await _persistEncryptedCache();
+        } on ApiException {
+          final currentIdx = _alerts.indexWhere((a) => a.id == alertId);
+          if (currentIdx != -1) {
+            _alerts = [
+              for (var i = 0; i < _alerts.length; i++)
+                i == currentIdx ? previous : _alerts[i],
+            ];
+          }
+          rethrow;
+        }
+      });
+    }
   }
 
   void setSimulateNoConnections(bool value) {

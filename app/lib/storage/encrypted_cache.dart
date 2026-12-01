@@ -99,12 +99,52 @@ class CachedSnapshot {
   final Map<String, dynamic> profileAnswersJson;
   final AiProviderConfig? aiProviderConfig;
 
-  Dataset toDataset() => Dataset(
-    banks: banks,
-    accounts: accounts,
-    transactions: transactions,
-    today: DateTime(lastSyncedAt.year, lastSyncedAt.month, lastSyncedAt.day),
-  );
+  Dataset toDataset() {
+    final safeBanks = <String, Bank>{
+      for (final b in banks)
+        if (b.id.isNotEmpty) b.id: b,
+    };
+    final safeAccounts = <String, Account>{
+      for (final a in accounts)
+        if (a.id.isNotEmpty) a.id: a,
+    };
+    for (final acct in safeAccounts.values) {
+      if (!safeBanks.containsKey(acct.bankId)) {
+        safeBanks[acct.bankId] = Bank(
+          acct.bankId,
+          acct.bankId == 'cash-wallet-bank' ? 'Carteira' : 'Banco',
+          lastSyncedLabel: 'Recuperado do cache',
+        );
+      }
+    }
+    for (final tx in transactions) {
+      if (!safeAccounts.containsKey(tx.accountId)) {
+        const fallbackBankId = 'cash-wallet-bank';
+        safeBanks.putIfAbsent(
+          fallbackBankId,
+          () => const Bank(
+            fallbackBankId,
+            'Carteira',
+            lastSyncedLabel: 'Recuperado do cache',
+          ),
+        );
+        safeAccounts[tx.accountId] = Account(
+          id: tx.accountId,
+          bankId: fallbackBankId,
+          name: tx.accountId == 'cash-wallet' ? 'Carteira' : 'Conta',
+          kind: tx.accountId == 'cash-wallet'
+              ? AccountKind.cash
+              : AccountKind.checking,
+        );
+      }
+    }
+    return Dataset(
+      banks: safeBanks.values.toList(growable: false),
+      accounts: safeAccounts.values.toList(growable: false),
+      transactions: transactions,
+      today: DateTime(lastSyncedAt.year, lastSyncedAt.month, lastSyncedAt.day),
+    );
+  }
 
   factory CachedSnapshot.fromJson(Map<String, dynamic> json) {
     final rawUuidMap = json['transactionUuidById'];

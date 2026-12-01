@@ -122,7 +122,9 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
                         final slotIndex = row * 7 + col;
                         final dayIndex = slotIndex - leadingBlanks;
                         if (dayIndex < 0 || dayIndex >= widget.cells.length) {
-                          return const SizedBox(height: 36);
+                          return const SizedBox(
+                            height: GranaSpacing.alvoDeToque,
+                          );
                         }
                         final cell = widget.cells[dayIndex];
                         final fillColor = tokens.colorForHeatmapIntensity(
@@ -149,7 +151,7 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
                               _selectedDay = isSelected ? null : cell.date.day;
                             }),
                             child: Container(
-                              height: 36,
+                              height: GranaSpacing.alvoDeToque,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: fillColor ?? Colors.transparent,
@@ -534,6 +536,10 @@ class MonthComparisonCard extends StatelessWidget {
               children: [
                 Text(
                   currentLabel,
+                  semanticsLabel: maskedSemanticsLabel(
+                    currentLabel,
+                    hideValues,
+                  ),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -543,6 +549,10 @@ class MonthComparisonCard extends StatelessWidget {
                 ),
                 Text(
                   previousLabel,
+                  semanticsLabel: maskedSemanticsLabel(
+                    previousLabel,
+                    hideValues,
+                  ),
                   style: TextStyle(
                     fontSize: 13,
                     color: scheme.onSurfaceVariant,

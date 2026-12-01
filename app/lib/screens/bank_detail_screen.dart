@@ -36,7 +36,13 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
         ? null
         : banks.where((b) => b.id == _selectedBankId).firstOrNull;
     final effectiveBankId = selectedBank?.id;
-    final s = summary(data, state.selectedMonth, bankId: effectiveBankId);
+    final serverBills = state.syncedCardBillsAsCardBills;
+    final s = summary(
+      data,
+      state.selectedMonth,
+      bankId: effectiveBankId,
+      syncedCardBills: serverBills,
+    );
 
     final accounts = data.accounts
         .where((a) => effectiveBankId == null || a.bankId == effectiveBankId)
@@ -145,34 +151,43 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                   ),
                                 ),
                                 if (selectedBank != null)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          selectedBank.connectionStatus ==
-                                              ConnectionStatus.expiringSoon
-                                          ? tokens.milho.withValues(alpha: 0.25)
-                                          : tokens.mata.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(
-                                        GranaRadius.chip,
+                                  () {
+                                    final (statusBg, statusFg) = switch (selectedBank
+                                        .connectionStatus) {
+                                      ConnectionStatus.needsReconnect => (
+                                        scheme.errorContainer,
+                                        scheme.onErrorContainer,
                                       ),
-                                    ),
-                                    child: Text(
-                                      selectedBank.connectionStatus.label,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color:
-                                            selectedBank.connectionStatus ==
-                                                ConnectionStatus.expiringSoon
-                                            ? scheme.onSurface
-                                            : tokens.mata,
+                                      ConnectionStatus.expiringSoon => (
+                                        tokens.milho.withValues(alpha: 0.25),
+                                        tokens.sobreMilho,
                                       ),
-                                    ),
-                                  ),
+                                      ConnectionStatus.connected => (
+                                        tokens.mata.withValues(alpha: 0.14),
+                                        tokens.mata,
+                                      ),
+                                    };
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: statusBg,
+                                        borderRadius: BorderRadius.circular(
+                                          GranaRadius.chip,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        selectedBank.connectionStatus.label,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: statusFg,
+                                        ),
+                                      ),
+                                    );
+                                  }(),
                               ],
                             ),
                             if (selectedBank != null) ...[
@@ -222,42 +237,56 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                     const SizedBox(height: GranaSpacing.xl),
 
                     // Accounts section
-                    Text(
-                      'Contas',
-                      style: textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: GranaSpacing.sm),
-                    for (final a in regularAccounts) ...[
-                      Card(
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: Color(
-                              data.bank(a.bankId).colorValue,
-                            ).withValues(alpha: 0.14),
-                            child: Icon(
-                              a.kind == AccountKind.savings
-                                  ? Icons.savings_outlined
-                                  : Icons.account_balance_outlined,
-                              color: Color(data.bank(a.bankId).colorValue),
-                            ),
-                          ),
-                          title: Text(
-                            a.name,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            '${a.kind.label} · ${data.bank(a.bankId).name}',
-                          ),
-                          trailing: MoneyText(
-                            cents: accountBalanceCents(data, a),
-                            hideValues: state.hideValues,
-                            style: tokens.valorLinha,
+                    if (accounts.isEmpty)
+                      const EmptyStateView(
+                        icon: Icons.account_balance_outlined,
+                        title: 'Nenhuma conta cadastrada',
+                        subtitle:
+                            'As contas e cartões vinculados a esta instituição '
+                            'aparecerão aqui após a próxima sincronização.',
+                      )
+                    else ...[
+                      if (regularAccounts.isNotEmpty) ...[
+                        Text(
+                          'Contas',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: GranaSpacing.sm),
+                        const SizedBox(height: GranaSpacing.sm),
+                        for (final a in regularAccounts) ...[
+                          Card(
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor: Color(
+                                  data.bank(a.bankId).colorValue,
+                                ).withValues(alpha: 0.14),
+                                child: Icon(
+                                  a.kind == AccountKind.savings
+                                      ? Icons.savings_outlined
+                                      : Icons.account_balance_outlined,
+                                  color: Color(data.bank(a.bankId).colorValue),
+                                ),
+                              ),
+                              title: Text(
+                                a.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${a.kind.label} · ${data.bank(a.bankId).name}',
+                              ),
+                              trailing: MoneyText(
+                                cents: accountBalanceCents(data, a),
+                                hideValues: state.hideValues,
+                                style: tokens.valorLinha,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: GranaSpacing.sm),
+                        ],
+                      ],
                     ],
 
                     // Credit cards & bills section (RF-20)
@@ -273,7 +302,11 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                       for (final card in cardAccounts) ...[
                         _CreditCardSection(
                           card: card,
-                          bills: cardBills(data, card.id),
+                          bills: cardBills(
+                            data,
+                            card.id,
+                            syncedCardBills: serverBills,
+                          ),
                           hideValues: state.hideValues,
                           onTapBill: (bill) =>
                               _showCardBillSheet(context, card, bill),
@@ -293,25 +326,34 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                       ),
                     ),
                     const SizedBox(height: GranaSpacing.sm),
-                    Card(
-                      child: Column(
-                        children: [
-                          for (final (i, tx) in txResult.items.indexed) ...[
-                            if (i > 0) const Divider(height: 1),
-                            TransactionRow(
-                              tx: tx,
-                              account: data.account(tx.accountId),
-                              bank: data.bank(
-                                data.account(tx.accountId).bankId,
+                    if (txResult.items.isEmpty)
+                      const EmptyStateView(
+                        icon: Icons.receipt_long_outlined,
+                        title: 'Nenhuma movimentação encontrada',
+                        subtitle:
+                            'Quando houver lançamentos neste banco, eles '
+                            'aparecerão aqui.',
+                      )
+                    else
+                      Card(
+                        child: Column(
+                          children: [
+                            for (final (i, tx) in txResult.items.indexed) ...[
+                              if (i > 0) const Divider(height: 1),
+                              TransactionRow(
+                                tx: tx,
+                                account: data.account(tx.accountId),
+                                bank: data.bank(
+                                  data.account(tx.accountId).bankId,
+                                ),
+                                hideValues: state.hideValues,
+                                onTap: () =>
+                                    showTransactionDetailSheet(context, tx.id),
                               ),
-                              hideValues: state.hideValues,
-                              onTap: () =>
-                                  showTransactionDetailSheet(context, tx.id),
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -336,7 +378,11 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
         final state = AppScope.of(sheetContext);
         final data = state.effectiveDataset;
         final bank = data.bank(card.bankId);
-        final bill = cardBills(data, card.id).firstWhere(
+        final bill = cardBills(
+          data,
+          card.id,
+          syncedCardBills: state.syncedCardBillsAsCardBills,
+        ).firstWhere(
           (b) => b.year == initialBill.year && b.month == initialBill.month,
           orElse: () => CardBill(
             accountId: initialBill.accountId,

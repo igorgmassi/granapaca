@@ -24,10 +24,14 @@ abstract final class GranaRadius {
   static const double pill = 999;
 }
 
-/// Motion helper that respects system reduced-motion preferences.
+/// Motion helper aligned with `docs/design/tokens/tokens.json` that respects
+/// system reduced-motion preferences.
 abstract final class GranaMotion {
   static const Duration fast = Duration(milliseconds: 150);
-  static const Duration standard = Duration(milliseconds: 240);
+  static const Duration micro = Duration(milliseconds: 200);
+  static const Duration microLong = Duration(milliseconds: 250);
+  static const Duration standard = Duration(milliseconds: 300);
+  static const Duration transitionLong = Duration(milliseconds: 400);
   static const Duration lookTrack = Duration(milliseconds: 120);
   static const Duration coverEyes = Duration(milliseconds: 220);
   static const Duration peek = Duration(milliseconds: 180);
@@ -167,12 +171,14 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     required this.essencial,
     required this.importante,
     required this.flexivel,
+    required this.uncategorizedColor,
     required this.categoryColors,
     required this.heatmapScale,
     required this.valorDestaque,
     required this.valorGrande,
     required this.valorLinha,
     required this.falaPacoca,
+    required this.monospaceStyle,
   });
 
   final Color mata;
@@ -182,6 +188,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
   final Color essencial;
   final Color importante;
   final Color flexivel;
+  final Color uncategorizedColor;
   final Map<SpendingCategory, Color> categoryColors;
 
   /// Sequential 5-shade Caramelo scale for the spending calendar heatmap
@@ -191,10 +198,24 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
   final TextStyle valorGrande;
   final TextStyle valorLinha;
   final TextStyle falaPacoca;
+  final TextStyle monospaceStyle;
 
   static const List<FontFeature> tabularFeatures = [
     FontFeature.tabularFigures(),
   ];
+
+  /// Earth-tone palette used for local institutions and wallet badges.
+  static const List<int> bankPalette = [
+    0xFFA0521A,
+    0xFF2E5C4E,
+    0xFF3E4E7C,
+    0xFF7A4B63,
+    0xFF8C6239,
+    0xFF3B6E8C,
+  ];
+
+  /// Default warm brown badge color for the physical-cash wallet bank.
+  static const int cashBankColor = 0xFF7A5A43;
 
   static const GranaTokens light = GranaTokens(
     mata: Color(0xFF1D6B48),
@@ -204,6 +225,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     essencial: Color(0xFF6F340E),
     importante: Color(0xFFA65E28),
     flexivel: Color(0xFFBC7638),
+    uncategorizedColor: Color(0xFF7D6E63),
     categoryColors: {
       SpendingCategory.housing: Color(0xFF8B3E05),
       SpendingCategory.transport: Color(0xFF277BD0),
@@ -253,6 +275,12 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       height: 24 / 16,
       color: Color(0xFF231C16),
     ),
+    monospaceStyle: TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 16 / 12,
+      color: Color(0xFF231C16),
+    ),
   );
 
   static const GranaTokens dark = GranaTokens(
@@ -263,6 +291,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     essencial: Color(0xFFF5CBA4),
     importante: Color(0xFFDA955C),
     flexivel: Color(0xFFB5733C),
+    uncategorizedColor: Color(0xFFB5A89C),
     categoryColors: {
       SpendingCategory.housing: Color(0xFF9D4005),
       SpendingCategory.transport: Color(0xFF2B7DDA),
@@ -312,16 +341,22 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       height: 24 / 16,
       color: Color(0xFFF5F1EC),
     ),
+    monospaceStyle: TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 16 / 12,
+      color: Color(0xFFF5F1EC),
+    ),
   );
 
   static GranaTokens of(BuildContext context) =>
       Theme.of(context).extension<GranaTokens>() ?? light;
 
   Color colorForCategory(SpendingCategory category) =>
-      categoryColors[category] ?? const Color(0xFFA3958A);
+      categoryColors[category] ?? uncategorizedColor;
 
   Color colorForOptionalCategory(SpendingCategory? category) =>
-      category != null ? colorForCategory(category) : const Color(0xFF7D6E63);
+      category != null ? colorForCategory(category) : uncategorizedColor;
 
   Color colorForEssentiality(Essentiality essentiality) {
     switch (essentiality) {
@@ -351,12 +386,14 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     Color? essencial,
     Color? importante,
     Color? flexivel,
+    Color? uncategorizedColor,
     Map<SpendingCategory, Color>? categoryColors,
     List<Color>? heatmapScale,
     TextStyle? valorDestaque,
     TextStyle? valorGrande,
     TextStyle? valorLinha,
     TextStyle? falaPacoca,
+    TextStyle? monospaceStyle,
   }) => GranaTokens(
     mata: mata ?? this.mata,
     milho: milho ?? this.milho,
@@ -365,12 +402,14 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     essencial: essencial ?? this.essencial,
     importante: importante ?? this.importante,
     flexivel: flexivel ?? this.flexivel,
+    uncategorizedColor: uncategorizedColor ?? this.uncategorizedColor,
     categoryColors: categoryColors ?? this.categoryColors,
     heatmapScale: heatmapScale ?? this.heatmapScale,
     valorDestaque: valorDestaque ?? this.valorDestaque,
     valorGrande: valorGrande ?? this.valorGrande,
     valorLinha: valorLinha ?? this.valorLinha,
     falaPacoca: falaPacoca ?? this.falaPacoca,
+    monospaceStyle: monospaceStyle ?? this.monospaceStyle,
   );
 
   @override
@@ -384,6 +423,9 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       essencial: Color.lerp(essencial, other.essencial, t) ?? essencial,
       importante: Color.lerp(importante, other.importante, t) ?? importante,
       flexivel: Color.lerp(flexivel, other.flexivel, t) ?? flexivel,
+      uncategorizedColor:
+          Color.lerp(uncategorizedColor, other.uncategorizedColor, t) ??
+          uncategorizedColor,
       categoryColors: {
         for (final c in SpendingCategory.values)
           c:
@@ -409,6 +451,9 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       valorLinha: TextStyle.lerp(valorLinha, other.valorLinha, t) ?? valorLinha,
       falaPacoca:
           TextStyle.lerp(falaPacoca, other.falaPacoca, t) ?? falaPacoca,
+      monospaceStyle:
+          TextStyle.lerp(monospaceStyle, other.monospaceStyle, t) ??
+          monospaceStyle,
     );
   }
 }
@@ -496,6 +541,7 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
 
   return ThemeData(
     useMaterial3: true,
+    materialTapTargetSize: MaterialTapTargetSize.padded,
     colorScheme: scheme,
     scaffoldBackgroundColor: scheme.surface,
     fontFamily: granaUiFontFamily,

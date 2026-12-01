@@ -45,6 +45,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   String? _exportFormatLabel;
   String? _exportPreview;
+  bool _revealExportPreview = false;
 
   @override
   void initState() {
@@ -173,38 +174,50 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateJson(AppState state) async {
-    String jsonText;
-    if (state.isServerMode && !state.isOffline && state.isAuthenticated) {
-      try {
-        jsonText = await state.apiClient.exportBackupJson();
-      } on ApiException {
-        jsonText = buildBackupJson(
-          dataset: state.effectiveDataset,
-          rules: state.rules,
-          adjustments: state.adjustments,
-          budgets: state.budgets,
-          goals: state.goals,
-          alertRules: state.spendingAlertRules,
-          modeLabel: state.mode.name,
-          receiptConsentAccepted: state.receiptConsentAccepted,
-        );
-      }
-    } else {
-      jsonText = buildBackupJson(
-        dataset: state.effectiveDataset,
+    String buildLocalBackup() {
+      final splitsByTxId = <int, List<TxSplit>>{
+        for (final tx in state.effectiveTransactions)
+          if (tx.splits.isNotEmpty) tx.id: tx.splits,
+      };
+      final profileAnswers = state.profileAnswers;
+      final profileJson = profileAnswers.isEmpty
+          ? const <String, dynamic>{}
+          : <String, dynamic>{
+              'occupations': [for (final o in profileAnswers.occupations) o.name],
+              'homeTraits': [for (final h in profileAnswers.homeTraits) h.name],
+              'transportModes': [
+                for (final t in profileAnswers.transportModes) t.name,
+              ],
+            };
+      return buildBackupJson(
+        dataset: state.originalDataset,
         rules: state.rules,
         adjustments: state.adjustments,
         budgets: state.budgets,
         goals: state.goals,
         alertRules: state.spendingAlertRules,
         modeLabel: state.mode.name,
+        splitsByTxId: splitsByTxId,
+        profileAnswersJson: profileJson,
         receiptConsentAccepted: state.receiptConsentAccepted,
       );
+    }
+
+    String jsonText;
+    if (state.isServerMode && !state.isOffline && state.isAuthenticated) {
+      try {
+        jsonText = await state.apiClient.exportBackupJson();
+      } on ApiException {
+        jsonText = buildLocalBackup();
+      }
+    } else {
+      jsonText = buildLocalBackup();
     }
     if (!mounted) return;
     setState(() {
       _exportFormatLabel = 'Backup JSON completo';
       _exportPreview = jsonText;
+      _revealExportPreview = false;
     });
   }
 
@@ -240,6 +253,16 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         spendingTxs.any((t) => t.id == _selectedTxId)
         ? _selectedTxId
         : (spendingTxs.isNotEmpty ? spendingTxs.first.id : null);
+    final dropdownTxs = spendingTxs.take(20).toList();
+    if (effectiveSelectedTxId != null &&
+        !dropdownTxs.any((t) => t.id == effectiveSelectedTxId)) {
+      final selectedTx = spendingTxs
+          .where((t) => t.id == effectiveSelectedTxId)
+          .firstOrNull;
+      if (selectedTx != null) {
+        dropdownTxs.insert(0, selectedTx);
+      }
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Comprovantes, NFC-e e Exportação')),
@@ -497,13 +520,16 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                   initialValue: effectiveSelectedTxId,
                                   isExpanded: true,
                                   items: [
-                                    for (final tx in spendingTxs.take(20))
+                                    for (final tx in dropdownTxs)
                                       DropdownMenuItem(
                                         value: tx.id,
                                         child: Text(
                                           '${formatShortDate(tx.date)} · '
                                           '${tx.description} '
                                           '(${state.hideValues ? r'R$ •••' : formatBrl(tx.amountCents.abs())})',
+                                          semanticsLabel: state.hideValues
+                                              ? '${formatShortDate(tx.date)} · ${tx.description} (valor oculto)'
+                                              : null,
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
@@ -623,31 +649,83 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                 ],
                               ),
                               const SizedBox(height: GranaSpacing.xs),
-                              Container(
-                                padding: const EdgeInsets.all(GranaSpacing.md),
-                                decoration: BoxDecoration(
-                                  color: scheme.surfaceContainer,
-                                  borderRadius: BorderRadius.circular(
-                                    GranaRadius.field,
+                              if (state.hideValues && !_revealExportPreview)
+                                Container(
+                                  key: const Key('export_preview_hidden_notice'),
+                                  padding: const EdgeInsets.all(GranaSpacing.md),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainer,
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.field,
+                                    ),
+                                    border: Border.all(
+                                      color: scheme.outlineVariant,
+                                    ),
                                   ),
-                                  border: Border.all(
-                                    color: scheme.outlineVariant,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.visibility_off_outlined,
+                                            size: 18,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                          const SizedBox(width: GranaSpacing.sm),
+                                          const Expanded(
+                                            child: Text(
+                                              'Prévia ocultada porque o modo '
+                                              '"Esconder valores" está ativo. '
+                                              'Você ainda pode copiar o conteúdo '
+                                              'ou revelar temporariamente.',
+                                              style: TextStyle(fontSize: 13),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: GranaSpacing.sm),
+                                      TextButton.icon(
+                                        key: const Key(
+                                          'export_preview_reveal_button',
+                                        ),
+                                        onPressed: () => setState(
+                                          () => _revealExportPreview = true,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.visibility_outlined,
+                                        ),
+                                        label: const Text(
+                                          'Mostrar prévia temporariamente',
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                                constraints: const BoxConstraints(
-                                  maxHeight: 240,
-                                ),
-                                child: SingleChildScrollView(
-                                  child: SelectableText(
-                                    _exportPreview!,
-                                    key: const Key('export_preview_text'),
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 12,
+                                )
+                              else
+                                Container(
+                                  padding: const EdgeInsets.all(GranaSpacing.md),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainer,
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.field,
+                                    ),
+                                    border: Border.all(
+                                      color: scheme.outlineVariant,
+                                    ),
+                                  ),
+                                  constraints: const BoxConstraints(
+                                    maxHeight: 240,
+                                  ),
+                                  child: SingleChildScrollView(
+                                    child: SelectableText(
+                                      _exportPreview!,
+                                      key: const Key('export_preview_text'),
+                                      style: tokens.monospaceStyle,
                                     ),
                                   ),
                                 ),
-                              ),
                             ],
                           ],
                         ),
@@ -795,10 +873,20 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
   String? _selectedAccountId;
   String? _error;
 
+  List<Account> _selectableAccounts(AppState state) {
+    final all = state.originalDataset.accounts;
+    if (!state.isServerMode) return all;
+    // Server `/api/v1/imports/{ofx,csv}` only accepts checking, savings, or
+    // credit_card; physical-cash wallets must not be offered as server import targets.
+    return all
+        .where((a) => a.kind != AccountKind.cash)
+        .toList(growable: false);
+  }
+
   @override
   void initState() {
     super.initState();
-    final accounts = widget.state.originalDataset.accounts;
+    final accounts = _selectableAccounts(widget.state);
     final preferred = accounts
         .where((a) => a.kind != AccountKind.cash)
         .firstOrNull;
@@ -816,7 +904,7 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
-    final accounts = state.originalDataset.accounts;
+    final accounts = _selectableAccounts(state);
     final targetAccountId =
         accounts.any((a) => a.id == _selectedAccountId)
         ? _selectedAccountId!
@@ -964,6 +1052,11 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
                               .where((b) => b.id == targetAccount.bankId)
                               .firstOrNull
                         : null;
+                    final safeKind =
+                        targetAccount != null &&
+                            targetAccount.kind != AccountKind.cash
+                        ? targetAccount.kind
+                        : AccountKind.checking;
                     try {
                       final res = await state.apiClient.importStatement(
                         format: isOfx ? 'ofx' : 'csv',
@@ -971,8 +1064,7 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
                         institutionName:
                             targetBank?.name ?? 'Instituição importada',
                         accountName: targetAccount?.name ?? 'Conta importada',
-                        accountKind:
-                            targetAccount?.kind ?? AccountKind.checking,
+                        accountKind: safeKind,
                       );
                       await state.syncFromServer(triggerBankSync: false);
                       final inserted =

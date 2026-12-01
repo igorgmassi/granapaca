@@ -477,6 +477,17 @@ class SyncCardBillItem {
       isOpen: (json['isOpen'] as bool?) ?? false,
     );
   }
+
+  CardBill toCardBill({List<Transaction> purchases = const []}) => CardBill(
+    accountId: accountId,
+    year: year,
+    month: month,
+    closingDate: closingDate,
+    dueDate: dueDate,
+    totalCents: totalCents,
+    isOpen: isOpen,
+    purchases: purchases,
+  );
 }
 
 /// Incremental delta payload from `GET /api/v1/sync/changes?cursor=...` (RF-21).
@@ -496,6 +507,7 @@ class SyncChangesResponse {
     this.fullResyncRequired = false,
     this.adjustments = const [],
     this.cardBills = const [],
+    this.removedRuleIds = const [],
     this.transactionUuidById = const {},
   });
 
@@ -512,6 +524,7 @@ class SyncChangesResponse {
   final List<UserRule> rules;
   final List<TxAdjustment> adjustments;
   final List<SyncCardBillItem> cardBills;
+  final List<String> removedRuleIds;
   final List<SyncAlertItem> alerts;
   final Map<int, String> transactionUuidById;
 
@@ -579,6 +592,12 @@ class SyncChangesResponse {
         .map(SyncCardBillItem.fromJson)
         .toList(growable: false);
 
+    final removedRuleIds =
+        ((json['removedRuleIds'] as List<dynamic>?) ?? const [])
+            .map((e) => e?.toString().trim() ?? '')
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+
     final alerts = ((json['alerts'] as List<dynamic>?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(SyncAlertItem.fromJson)
@@ -599,6 +618,7 @@ class SyncChangesResponse {
       rules: rules,
       adjustments: adjustments,
       cardBills: cardBills,
+      removedRuleIds: removedRuleIds,
       alerts: alerts,
       transactionUuidById: Map.unmodifiable(txUuidMap),
     );
@@ -733,10 +753,10 @@ Account accountFromJson(Map<String, dynamic> json) => Account(
   bankId: (json['bankId'] ?? json['connectionId'] ?? '').toString(),
   name: (json['name'] as String?) ?? 'Conta',
   kind: parseAccountKind(json['kind'] as String?),
-  openingBalanceCents:
-      (json['openingBalanceCents'] as num?)?.toInt() ??
-      (json['balanceCents'] as num?)?.toInt() ??
-      0,
+  openingBalanceCents: (json['openingBalanceCents'] as num?)?.toInt() ?? 0,
+  currentBalanceCents:
+      (json['currentBalanceCents'] as num?)?.toInt() ??
+      (json['balanceCents'] as num?)?.toInt(),
   lastFourDigits: json['lastFourDigits'] as String?,
   closingDay: (json['closingDay'] as num?)?.toInt(),
   dueDay: (json['dueDay'] as num?)?.toInt(),
@@ -748,6 +768,7 @@ Map<String, dynamic> accountToJson(Account account) => {
   'name': account.name,
   'kind': account.kind.name,
   'openingBalanceCents': account.openingBalanceCents,
+  'currentBalanceCents': ?account.currentBalanceCents,
   'lastFourDigits': account.lastFourDigits,
   'closingDay': account.closingDay,
   'dueDay': account.dueDay,
@@ -854,19 +875,25 @@ Transaction transactionFromJson(Map<String, dynamic> json) {
       (json['parts'] as List<dynamic>?) ??
       const [];
   final rawDescription =
+      json['originalDescription'] ??
       json['description'] ??
       json['effectiveDescription'] ??
-      json['originalDescription'] ??
       '';
   final rawKind = (json['kind'] ?? json['effectiveKind']) as String?;
   final rawCategory =
-      (json['category'] ?? json['effectiveCategory']) as String?;
+      (json['classifiedCategory'] ??
+              json['category'] ??
+              json['effectiveCategory'])
+          as String?;
   final rawEssentiality =
-      (json['essentiality'] ?? json['effectiveEssentiality']) as String?;
+      (json['classifiedEssentiality'] ??
+              json['essentiality'] ??
+              json['effectiveEssentiality'])
+          as String?;
   final rawPaymentMethod =
-      (json['paymentMethod'] ??
-              json['effectivePaymentMethod'] ??
-              json['originalPaymentMethod'])
+      (json['originalPaymentMethod'] ??
+              json['paymentMethod'] ??
+              json['effectivePaymentMethod'])
           as String?;
   final rawAtypical =
       (json['isAtypical'] as bool?) ??
@@ -898,6 +925,7 @@ Transaction transactionFromJson(Map<String, dynamic> json) {
         (json['isCashEntry'] as bool?) ??
         (parsePaymentMethod(rawPaymentMethod) == PaymentMethod.cash),
     pendingSync: (json['pendingSync'] as bool?) ?? false,
+    externalFitId: json['externalFitId'] as String?,
   );
 }
 
@@ -919,6 +947,7 @@ Map<String, dynamic> transactionToJson(Transaction tx) => {
     'splits': [for (final s in tx.splits) txSplitToJson(s)],
   if (tx.isCashEntry) 'isCashEntry': true,
   if (tx.pendingSync) 'pendingSync': true,
+  'externalFitId': ?tx.externalFitId,
 };
 
 UserRule userRuleFromJson(Map<String, dynamic> json) {
@@ -1156,6 +1185,10 @@ AiProviderConfig aiProviderConfigFromApiJson(
         fallback?.endpointUrl ??
         '',
     hasApiKey: (json['hasApiKey'] as bool?) ?? fallback?.hasApiKey ?? false,
+    privacyConsentAccepted:
+        (json['privacyConsentAccepted'] as bool?) ??
+        fallback?.privacyConsentAccepted ??
+        false,
   );
 }
 
@@ -1252,6 +1285,8 @@ AiProviderConfig aiProviderConfigFromJson(Map<String, dynamic> json) =>
           (json['endpointUrl'] as String?) ??
           '',
       hasApiKey: (json['hasApiKey'] as bool?) ?? false,
+      privacyConsentAccepted:
+          (json['privacyConsentAccepted'] as bool?) ?? false,
     );
 
 Map<String, dynamic> aiProviderConfigToJson(AiProviderConfig config) => {
@@ -1260,4 +1295,158 @@ Map<String, dynamic> aiProviderConfigToJson(AiProviderConfig config) => {
   'baseUrl': config.endpointUrl,
   'endpointUrl': config.endpointUrl,
   'hasApiKey': config.hasApiKey,
+  'privacyConsentAccepted': config.privacyConsentAccepted,
 };
+
+/// Server hydration payload from `GET /api/v1/planning/overview`.
+class PlanningOverviewData {
+  const PlanningOverviewData({
+    required this.budgets,
+    required this.goals,
+    required this.alertRules,
+    this.hasBudgets = true,
+    this.hasGoals = true,
+    this.hasAlertRules = true,
+  });
+
+  final List<Budget> budgets;
+  final List<Goal> goals;
+  final List<SpendingAlertRule> alertRules;
+  final bool hasBudgets;
+  final bool hasGoals;
+  final bool hasAlertRules;
+
+  factory PlanningOverviewData.fromJson(Map<String, dynamic> json) =>
+      PlanningOverviewData(
+        hasBudgets: json.containsKey('budgets'),
+        hasGoals: json.containsKey('goals'),
+        hasAlertRules: json.containsKey('alertRules'),
+        budgets: ((json['budgets'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(budgetFromApiJson)
+            .toList(growable: false),
+        goals: ((json['goals'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(goalFromApiJson)
+            .toList(growable: false),
+        alertRules: ((json['alertRules'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(spendingAlertRuleFromApiJson)
+            .toList(growable: false),
+      );
+}
+
+/// Receipt analysis consent state returned by `GET /api/v1/receipts/consent`.
+class ReceiptConsentData {
+  const ReceiptConsentData({
+    required this.hasDecided,
+    required this.itemAnalysisAccepted,
+    required this.dietaryNotesAccepted,
+    this.decidedAt,
+  });
+
+  final bool hasDecided;
+  final bool itemAnalysisAccepted;
+  final bool dietaryNotesAccepted;
+  final DateTime? decidedAt;
+
+  factory ReceiptConsentData.fromJson(Map<String, dynamic> json) =>
+      ReceiptConsentData(
+        hasDecided: (json['hasDecided'] as bool?) ?? false,
+        itemAnalysisAccepted: (json['itemAnalysisAccepted'] as bool?) ?? false,
+        dietaryNotesAccepted: (json['dietaryNotesAccepted'] as bool?) ?? false,
+        decidedAt: json['decidedAt'] is String
+            ? DateTime.tryParse(json['decidedAt'] as String)
+            : null,
+      );
+}
+
+/// Parses a single Paçoca chat turn from `GET /api/v1/assistant/history` or
+/// `POST /api/v1/assistant/chat`.
+AssistantMessage assistantMessageFromApiJson(Map<String, dynamic> json) {
+  final rawCited =
+      (json['numbersCited'] as List<dynamic>?) ??
+      (json['citedFigures'] as List<dynamic>?) ??
+      const [];
+  final citedFigures = <String>[];
+  for (final entry in rawCited) {
+    if (entry is Map<String, dynamic>) {
+      final label = (entry['label'] as String?)?.trim() ?? '';
+      final formatted = (entry['formatted'] as String?)?.trim() ?? '';
+      if (label.isNotEmpty && formatted.isNotEmpty) {
+        citedFigures.add('$label: $formatted');
+      } else if (formatted.isNotEmpty) {
+        citedFigures.add(formatted);
+      } else if (label.isNotEmpty) {
+        citedFigures.add(label);
+      }
+    } else {
+      final text = entry.toString().trim();
+      if (text.isNotEmpty) citedFigures.add(text);
+    }
+  }
+  final role = (json['role'] as String?)?.toLowerCase().trim();
+  final isUser =
+      (json['isUser'] as bool?) ?? (role == 'user' || role == 'owner');
+  return AssistantMessage(
+    id: (json['messageId'] ??
+            json['id'] ??
+            'pacoca-${DateTime.now().microsecondsSinceEpoch}')
+        .toString(),
+    isUser: isUser,
+    text: (json['content'] ?? json['answer'] ?? json['text'] ?? '').toString(),
+    timestamp:
+        DateTime.tryParse(
+          (json['createdAt'] as String?) ??
+              (json['timestamp'] as String?) ??
+              '',
+        ) ??
+        DateTime.now(),
+    periodLabel:
+        (json['periodUsed'] as String?) ?? (json['periodLabel'] as String?),
+    citedFigures: List.unmodifiable(citedFigures),
+  );
+}
+
+/// Parses a low-confidence categorization suggestion from
+/// `GET /api/v1/assistant/suggestions`.
+AssistantSuggestion assistantSuggestionFromApiJson(Map<String, dynamic> json) {
+  final status = (json['status'] as String?)?.toLowerCase().trim() ?? 'pending';
+  final resolved =
+      (json['resolved'] as bool?) ??
+      (status == 'confirmed' || status == 'rejected');
+  final accepted = (json['accepted'] as bool?) ?? (status == 'confirmed');
+  final merchantKey =
+      (json['merchantKey'] ??
+              json['merchantNormalized'] ??
+              json['merchant'] ??
+              '')
+          .toString();
+  final merchantDisplay =
+      (json['merchantDisplay'] ??
+              json['merchantName'] ??
+              json['sampleDescription'] ??
+              merchantKey)
+          .toString();
+  return AssistantSuggestion(
+    id: (json['id'] ?? '').toString(),
+    merchantKey: merchantKey,
+    merchantDisplay: merchantDisplay,
+    suggestedCategory:
+        parseSpendingCategory(json['suggestedCategory'] as String?) ??
+        SpendingCategory.other,
+    suggestedEssentiality:
+        parseEssentiality(json['suggestedEssentiality'] as String?) ??
+        Essentiality.important,
+    confidence: ((json['confidence'] as num?)?.toDouble() ?? 0.65).clamp(
+      0.0,
+      1.0,
+    ),
+    explanation:
+        (json['explanation'] as String?) ??
+        (json['rationale'] as String?) ??
+        'Sugestão de baixa confiança gerada pela Paçoca.',
+    resolved: resolved,
+    accepted: accepted,
+  );
+}
