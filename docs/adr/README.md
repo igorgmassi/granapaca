@@ -36,3 +36,5 @@ Status possíveis: A escrever, Proposto, Aceito, Rejeitado e Substituído.
 | [ADR-028](0028-releases-multi-arch-sbom-e-assinatura.md) | Releases multi-arch (`amd64`/`arm64`) no GHCR com SBOM SPDX e assinatura keyless via Cosign/Sigstore | Aceito |
 | [ADR-029](0029-backup-cifrado-com-restic.md) | Backup diário cifrado fora da máquina com restic, separação da master key e restauração testada | Aceito |
 | [ADR-030](0030-modo-local-no-aparelho-e-ia-gratuita.md) | Modo local no aparelho ("Só neste aparelho") e IA gratuita por padrão (Paçoca determinística, presets gratuitos e Ollama) | Aceito |
+| [ADR-031](0031-cofre-local-sqlite-sqlcipher.md) | Cofre local em SQLite (`drift`) com SQLCipher, migração atômica do cache legado e fallback Web em memória | Aceito |
+| [ADR-032](0032-backup-cifrado-gpaca-e-despesas-compartilhadas.md) | Backup cifrado portátil (`.gpaca` com Argon2id + AES-256-GCM) e despesas compartilhadas / acerto mensal local-first | Aceito |
