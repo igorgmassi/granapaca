@@ -15,11 +15,12 @@ internal sealed record NfceParseResult(
     long? TotalCents,
     string? QrPortalHost,
     string? Notice,
-    IReadOnlyList<ParsedNfceItemDto> Items);
+    IReadOnlyList<ParsedNfceItemDto> Items,
+    IReadOnlyList<SuggestedCategorySplitDto>? SuggestedSplits = null);
 
 /// <summary>
-/// Parses Brazilian NFC-e 4.00 XML (including SEFAZ-ES) and NFC-e QR Code URLs (ADR-022),
-/// converting all monetary values through decimal into integer cents (ADR-013).
+/// Parses Brazilian NFC-e 4.00 XML (multi-UF, including ES, SP, RJ, MG, PR, RS, BA, SC and DF)
+/// and NFC-e QR Code URLs (ADR-022), converting all monetary values through decimal into integer cents (ADR-013).
 /// </summary>
 internal static partial class NfceParser
 {
@@ -37,6 +38,26 @@ internal static partial class NfceParser
             ["52"] = "GO", ["53"] = "DF"
         };
 
+    private static readonly HashSet<string> ValidUfAbbreviations =
+        new(IbgeUfCodes.Values, StringComparer.OrdinalIgnoreCase);
+
+    internal static readonly IReadOnlyDictionary<string, string[]> SefazPortalsByState =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ES"] = ["app.sefaz.es.gov.br"],
+            ["SP"] = ["www.nfce.fazenda.sp.gov.br", "nfce.fazenda.sp.gov.br"],
+            ["RJ"] = ["www4.fazenda.rj.gov.br", "consultadfe.fazenda.rj.gov.br"],
+            ["MG"] = ["portalsped.fazenda.mg.gov.br", "nfce.fazenda.mg.gov.br"],
+            ["PR"] = ["www.fazenda.pr.gov.br", "sped.fazenda.pr.gov.br"],
+            ["RS"] = ["www.sefaz.rs.gov.br", "dfe-portal.svrs.rs.gov.br"],
+            ["BA"] = ["nfe.sefaz.ba.gov.br", "sefaz.ba.gov.br"],
+            ["SC"] = ["sat.sef.sc.gov.br", "www.sef.sc.gov.br"],
+            ["DF"] = ["dec.fazenda.df.gov.br", "www.fazenda.df.gov.br"]
+        };
+
+    private static readonly IReadOnlyDictionary<string, string> StateBySefazHost =
+        BuildStateBySefazHost();
+
     private static readonly (string Category, string[] Keywords)[] ItemCategoryRules =
     [
         ("health", [
@@ -44,33 +65,39 @@ internal static partial class NfceParser
             "curativo", "band aid", "farmacia", "drogaria", "protetor solar", "alcool gel",
             "termometro", "suplemento", "whey", "creatina", "colirio", "pomada", "xarope",
             "comprimido", "capsula", "antigripal", "analgesico", "creme dental", "escova dental",
-            "fio dental", "enxaguante bucal"
+            "fio dental", "enxaguante bucal", "antisseptico", "antibiotico", "antialergico",
+            "anti inflamatorio", "gaze", "seringa", "absorvente", "fralda"
+        ]),
+        ("transport", [
+            "gasolina", "etanol", "diesel", "gnv", "combustivel", "oleo motor", "pneu",
+            "estacionamento", "pedagio", "lavagem", "auto peca", "aditivo", "fluido freio",
+            "lubrificante", "palheta", "bateria automotiva"
         ]),
         ("housing", [
             "detergente", "sabao", "amaciante", "desinfetante", "agua sanitaria", "esponja",
             "vassoura", "rodo", "saco de lixo", "papel higienico", "papel toalha", "lampada",
             "pilha", "tomada", "parafuso", "limpeza", "limpa vidro", "inseticida", "aromatizador",
-            "panela", "toalha", "lencol", "travesseiro", "vela", "fosforo", "botijao", "gas"
-        ]),
-        ("transport", [
-            "gasolina", "etanol", "diesel", "gnv", "combustivel", "oleo motor", "pneu",
-            "estacionamento", "pedagio", "lavagem", "auto peca", "aditivo"
+            "panela", "toalha", "lencol", "travesseiro", "vela", "fosforo", "botijao", "gas",
+            "alvejante", "lustra moveis", "multiuso", "cloro", "guardanapo", "pano de chao"
         ]),
         ("education", [
             "livro", "caderno", "caneta", "lapis", "borracha", "mochila", "estojo",
-            "papel a4", "sulfite", "apostila", "papelaria", "escolar"
+            "papel a4", "sulfite", "apostila", "papelaria", "escolar", "marca texto",
+            "grampeador", "corretivo", "regua", "dicionario"
         ]),
         ("leisure", [
-            "ingresso", "cinema", "teatro", "brinquedo", "baralho", "bicicleta", "camping", "jogo"
+            "ingresso", "cinema", "teatro", "brinquedo", "baralho", "bicicleta", "camping",
+            "jogo", "pipoca", "parque", "show"
         ]),
         ("shopping", [
             "camiseta", "calca", "tenis", "sapato", "meia", "vestido", "jaqueta", "bolsa",
             "cinto", "oculos", "relogio", "perfume", "hidratante", "shampoo", "condicionador",
             "sabonete", "desodorante", "maquiagem", "fone", "carregador", "mouse", "teclado",
-            "roupa", "calcado", "armarinho"
+            "roupa", "calcado", "armarinho", "creme cabelo", "barbear", "esmalte"
         ]),
         ("services", [
-            "frete", "entrega", "taxa", "servico", "instalacao", "manutencao", "conserto", "lavanderia"
+            "frete", "entrega", "taxa", "servico", "instalacao", "manutencao", "conserto",
+            "lavanderia", "recarga", "copia", "impressao"
         ]),
         ("food", [
             "arroz", "feijao", "leite", "pao", "cafe", "acucar", "carne", "frango", "peixe",
@@ -83,8 +110,56 @@ internal static partial class NfceParser
             "batata", "cebola", "alho", "alface", "cenoura", "pepino", "melancia", "uva",
             "file", "patinho", "alcatra", "peito", "salsicha", "linguica", "bacon", "atum",
             "sardinha", "extrato", "achocolatado", "cha", "torrada", "requeijao", "creme de leite",
-            "leite condensado", "milho", "ervilha", "azeitona", "vinagre", "sal "
+            "leite condensado", "milho", "ervilha", "azeitona", "vinagre", "sal", "polpa",
+            "amendoim", "castanha", "mel", "geleia", "massa", "lasanha", "nuggets", "bife"
         ])
+    ];
+
+    private static readonly (string Prefix, string Category)[] NcmPrefixRules =
+    [
+        ("271119", "housing"),
+        ("271121", "transport"),
+        ("340111", "shopping"),
+        ("340119", "housing"),
+        ("392321", "housing"),
+        ("392329", "housing"),
+        ("401692", "education"),
+        ("2207", "transport"),
+        ("2501", "food"),
+        ("2710", "transport"),
+        ("3303", "shopping"),
+        ("3304", "shopping"),
+        ("3305", "shopping"),
+        ("3306", "health"),
+        ("3307", "shopping"),
+        ("3402", "housing"),
+        ("3808", "housing"),
+        ("4011", "transport"),
+        ("4012", "transport"),
+        ("4013", "transport"),
+        ("4202", "shopping"),
+        ("4802", "education"),
+        ("4818", "housing"),
+        ("4820", "education"),
+        ("6302", "housing"),
+        ("7323", "housing"),
+        ("7615", "housing"),
+        ("8471", "shopping"),
+        ("8506", "housing"),
+        ("8517", "shopping"),
+        ("8518", "shopping"),
+        ("8539", "housing"),
+        ("8708", "transport"),
+        ("8712", "leisure"),
+        ("9004", "shopping"),
+        ("9018", "health"),
+        ("9021", "health"),
+        ("9025", "health"),
+        ("9101", "shopping"),
+        ("9102", "shopping"),
+        ("9603", "housing"),
+        ("9608", "education"),
+        ("9609", "education")
     ];
 
     public static (bool Ok, string? Error, NfceParseResult? Result) Parse(string? xml, string? qrUrl)
@@ -192,13 +267,15 @@ internal static partial class NfceParser
 
         var idAttr = infNFe.Attribute("Id")?.Value;
         var accessKey = Extract44DigitKey(chNFe) ?? Extract44DigitKey(idAttr);
-        var state = ResolveStateFromKey(accessKey);
-
-        var emit = Child(infNFe, "emit");
-        var issuerName = ChildValue(emit, "xNome") ?? ChildValue(emit, "xFant");
-        var issuerCnpj = CleanDigits(ChildValue(emit, "CNPJ")) ?? ExtractCnpjFromKey(accessKey);
 
         var ide = Child(infNFe, "ide");
+        var emit = Child(infNFe, "emit");
+        var enderEmit = Child(emit, "enderEmit");
+        var issuerName = ChildValue(emit, "xNome") ?? ChildValue(emit, "xFant");
+        var issuerCnpj = CleanDigits(ChildValue(emit, "CNPJ"))
+            ?? CleanDigits(ChildValue(emit, "CPF"))
+            ?? ExtractCnpjFromKey(accessKey);
+
         var rawDate = ChildValue(ide, "dhEmi") ?? ChildValue(ide, "dEmi");
         var issuedOn = TryParseNfceDate(rawDate);
 
@@ -255,6 +332,11 @@ internal static partial class NfceParser
         {
             qrPortalHost = qrUri.Host;
         }
+
+        var state = ResolveStateFromKey(accessKey)
+            ?? ResolveStateFromIbgeCode(ChildValue(ide, "cUF"))
+            ?? ResolveStateFromAbbreviation(ChildValue(enderEmit, "UF"))
+            ?? ResolveStateFromPortalHost(qrPortalHost);
 
         var items = new List<ParsedNfceItemDto>();
         var detElements = infNFe.Elements().Where(e => e.Name.LocalName == "det").ToList();
@@ -361,14 +443,16 @@ internal static partial class NfceParser
                 return (false, $"Valor numérico do item #{itemIndex} da NFC-e excede o limite suportado.", null);
             }
 
-            var suggestedCategory = SuggestItemCategory(description, issuerName);
+            var ncm = NormalizeNcm(ChildValue(prod, "NCM"));
+            var suggestedCategory = SuggestItemCategory(description, issuerName, ncm);
             items.Add(new ParsedNfceItemDto(
                 itemIndex,
                 description,
                 quantity,
                 unitPriceCents,
                 itemTotalCents,
-                suggestedCategory));
+                suggestedCategory,
+                ncm));
         }
 
         if (items.Count > 0)
@@ -389,6 +473,8 @@ internal static partial class NfceParser
             }
         }
 
+        var suggestedSplits = BuildSuggestedCategorySplits(items, totalCents);
+
         return (true, null, new NfceParseResult(
             accessKey,
             state,
@@ -398,7 +484,8 @@ internal static partial class NfceParser
             totalCents,
             qrPortalHost,
             null,
-            items));
+            items,
+            suggestedSplits));
     }
 
     public static (bool Ok, string? Error, NfceParseResult? Result) ParseQrUrl(string qrUrl)
@@ -423,8 +510,11 @@ internal static partial class NfceParser
                     accessKey = Extract44DigitKey(segments[0]);
                 }
 
-                // Offline NFC-e QR v2 layout: chNFe|nVersao|tpAmb|cDest(day)|vNF|digVal|cIdToken|cHashQRCode
-                if (segments.Length >= 5)
+                var qrVersion = segments.Length >= 2 ? segments[1].Trim() : null;
+                var isOfflineQr = segments.Length >= 7 &&
+                    (qrVersion is "2" or "3" || IsContingencyAccessKey(accessKey));
+
+                if (isOfflineQr)
                 {
                     if (TryParseDecimalCents(segments[4], out var offlineTotal, out var offlineOverflow))
                     {
@@ -439,13 +529,13 @@ internal static partial class NfceParser
                     {
                         return (false, "Valor total da NFC-e excede o limite suportado.", null);
                     }
-                }
 
-                if (segments.Length >= 4 &&
-                    accessKey is not null &&
-                    int.TryParse(segments[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var dayOfMonth))
-                {
-                    issuedOn = TryBuildDateFromKeyAndDay(accessKey, dayOfMonth);
+                    if (accessKey is not null &&
+                        int.TryParse(segments[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var dayOfMonth) &&
+                        dayOfMonth is >= 1 and <= 31)
+                    {
+                        issuedOn = TryBuildDateFromKeyAndDay(accessKey, dayOfMonth);
+                    }
                 }
             }
 
@@ -483,7 +573,7 @@ internal static partial class NfceParser
             return (false, "Não foi possível extrair a chave de acesso de 44 dígitos da URL do QR Code da NFC-e.", null);
         }
 
-        var state = ResolveStateFromKey(accessKey);
+        var state = ResolveStateFromKey(accessKey) ?? ResolveStateFromPortalHost(qrPortalHost);
         var issuerCnpj = ExtractCnpjFromKey(accessKey);
         issuedOn ??= TryBuildDateFromKeyAndDay(accessKey, 1);
 
@@ -491,8 +581,8 @@ internal static partial class NfceParser
             ? $"NFC-e ({state})"
             : "NFC-e";
 
-        var notice = state == "ES"
-            ? "Chave da NFC-e (SEFAZ-ES) identificada pelo QR Code. Envie o XML para detalhar os itens do cupom."
+        var notice = state is not null
+            ? $"Chave da NFC-e (SEFAZ-{state}) identificada pelo QR Code. Envie o XML para detalhar os itens do cupom."
             : "Chave da NFC-e identificada pelo QR Code. Envie o XML para detalhar os itens do cupom.";
 
         return (true, null, new NfceParseResult(
@@ -504,18 +594,25 @@ internal static partial class NfceParser
             totalCents,
             qrPortalHost,
             notice,
+            [],
             []));
     }
 
-    public static string SuggestItemCategory(string description, string? issuerName = null)
+    public static string SuggestItemCategory(string description, string? issuerName = null, string? ncm = null)
     {
         var normalized = FoldLower(description);
         foreach (var (category, keywords) in ItemCategoryRules)
         {
-            if (keywords.Any(kw => normalized.Contains(kw, StringComparison.Ordinal)))
+            if (keywords.Any(kw => ContainsKeywordWithWordBoundary(normalized, kw)))
             {
                 return category;
             }
+        }
+
+        var ncmCategory = SuggestCategoryFromNcm(ncm);
+        if (ncmCategory is not null)
+        {
+            return ncmCategory;
         }
 
         if (!string.IsNullOrWhiteSpace(issuerName))
@@ -550,6 +647,247 @@ internal static partial class NfceParser
         }
 
         return "other";
+    }
+
+    internal static string? SuggestEssentiality(string? category) => category switch
+    {
+        "housing" or "health" => "essential",
+        "food" or "transport" or "education" or "services" => "important",
+        "leisure" or "shopping" or "other" => "flexible",
+        _ => null
+    };
+
+    internal static IReadOnlyList<SuggestedCategorySplitDto> BuildSuggestedCategorySplits(
+        IReadOnlyList<ParsedNfceItemDto> items,
+        long? totalCents)
+    {
+        if (items.Count == 0)
+        {
+            return [];
+        }
+
+        var grouped = items
+            .GroupBy(i => string.IsNullOrWhiteSpace(i.SuggestedCategory) ? "other" : i.SuggestedCategory!)
+            .Select(g =>
+            {
+                long sum = 0;
+                var count = 0;
+                foreach (var item in g)
+                {
+                    sum = checked(sum + Math.Max(0L, item.TotalCents));
+                    count++;
+                }
+
+                return (Category: g.Key, RawTotalCents: sum, ItemCount: count);
+            })
+            .OrderByDescending(g => g.RawTotalCents)
+            .ThenBy(g => g.Category, StringComparer.Ordinal)
+            .ToList();
+
+        long rawSum = 0;
+        for (var i = 0; i < grouped.Count; i++)
+        {
+            rawSum = checked(rawSum + grouped[i].RawTotalCents);
+        }
+
+        var targetTotal = totalCents ?? rawSum;
+        var allocated = new long[grouped.Count];
+
+        if (targetTotal <= 0)
+        {
+            Array.Fill(allocated, 0L);
+        }
+        else if (rawSum == targetTotal)
+        {
+            for (var i = 0; i < grouped.Count; i++)
+            {
+                allocated[i] = grouped[i].RawTotalCents;
+            }
+        }
+        else
+        {
+            if (rawSum > 0)
+            {
+                for (var i = 0; i < grouped.Count; i++)
+                {
+                    var scaled = checked((decimal)grouped[i].RawTotalCents * targetTotal) / rawSum;
+                    allocated[i] = decimal.ToInt64(Math.Round(scaled, 0, MidpointRounding.AwayFromZero));
+                }
+            }
+            else
+            {
+                var equalPart = targetTotal / grouped.Count;
+                Array.Fill(allocated, equalPart);
+            }
+
+            long allocatedSum = 0;
+            for (var i = 0; i < allocated.Length; i++)
+            {
+                allocatedSum = checked(allocatedSum + allocated[i]);
+            }
+
+            var diff = checked(targetTotal - allocatedSum);
+            if (diff != 0)
+            {
+                var largestIdx = 0;
+                for (var i = 1; i < allocated.Length; i++)
+                {
+                    if (allocated[i] > allocated[largestIdx] ||
+                        (allocated[i] == allocated[largestIdx] && grouped[i].RawTotalCents > grouped[largestIdx].RawTotalCents))
+                    {
+                        largestIdx = i;
+                    }
+                }
+
+                allocated[largestIdx] = checked(allocated[largestIdx] + diff);
+            }
+        }
+
+        var result = new List<SuggestedCategorySplitDto>(grouped.Count);
+        for (var i = 0; i < grouped.Count; i++)
+        {
+            var group = grouped[i];
+            var essentiality = SuggestEssentiality(group.Category) ?? "flexible";
+            result.Add(new SuggestedCategorySplitDto(
+                group.Category,
+                essentiality,
+                allocated[i],
+                group.ItemCount));
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildStateBySefazHost()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (state, hosts) in SefazPortalsByState)
+        {
+            foreach (var host in hosts)
+            {
+                map[host] = state;
+            }
+        }
+
+        return map;
+    }
+
+    private static bool IsContingencyAccessKey(string? accessKey) =>
+        accessKey is { Length: 44 } && accessKey[34] == '9';
+
+    private static string? ResolveStateFromIbgeCode(string? rawCode)
+    {
+        var digits = CleanDigits(rawCode);
+        return digits is { Length: 2 } && IbgeUfCodes.TryGetValue(digits, out var uf) ? uf : null;
+    }
+
+    private static string? ResolveStateFromAbbreviation(string? rawUf)
+    {
+        if (string.IsNullOrWhiteSpace(rawUf))
+        {
+            return null;
+        }
+
+        var trimmed = rawUf.Trim().ToUpperInvariant();
+        return ValidUfAbbreviations.Contains(trimmed) ? trimmed : null;
+    }
+
+    private static string? ResolveStateFromPortalHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return null;
+        }
+
+        var normalized = host.Trim().TrimEnd('.');
+        if (StateBySefazHost.TryGetValue(normalized, out var exact))
+        {
+            return exact;
+        }
+
+        foreach (var (portalHost, uf) in StateBySefazHost)
+        {
+            if (normalized.EndsWith("." + portalHost, StringComparison.OrdinalIgnoreCase))
+            {
+                return uf;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeNcm(string? rawNcm)
+    {
+        var digits = CleanDigits(rawNcm);
+        if (digits is null || digits.Length is < 2 or > 8)
+        {
+            return null;
+        }
+
+        return digits.All(ch => ch == '0') ? null : digits;
+    }
+
+    private static string? SuggestCategoryFromNcm(string? ncm)
+    {
+        var digits = NormalizeNcm(ncm);
+        if (digits is null)
+        {
+            return null;
+        }
+
+        foreach (var (prefix, category) in NcmPrefixRules)
+        {
+            if (digits.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return category;
+            }
+        }
+
+        if (!int.TryParse(digits[..2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var chapter))
+        {
+            return null;
+        }
+
+        return chapter switch
+        {
+            >= 1 and <= 22 => "food",
+            30 => "health",
+            49 => "education",
+            61 or 62 or 64 => "shopping",
+            95 => "leisure",
+            _ => null
+        };
+    }
+
+    private static bool ContainsKeywordWithWordBoundary(string normalizedText, string keyword)
+    {
+        if (string.IsNullOrEmpty(normalizedText) || string.IsNullOrEmpty(keyword))
+        {
+            return false;
+        }
+
+        var searchStart = 0;
+        while (searchStart <= normalizedText.Length - keyword.Length)
+        {
+            var idx = normalizedText.IndexOf(keyword, searchStart, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            var startOk = idx == 0 || !char.IsLetterOrDigit(normalizedText[idx - 1]);
+            var endIdx = idx + keyword.Length;
+            var endOk = endIdx == normalizedText.Length || !char.IsLetterOrDigit(normalizedText[endIdx]);
+
+            if (startOk && endOk)
+            {
+                return true;
+            }
+
+            searchStart = idx + 1;
+        }
+
+        return false;
     }
 
     private static XElement? Child(XElement? parent, string localName) =>
@@ -621,6 +959,12 @@ internal static partial class NfceParser
             DateOnly.TryParseExact(trimmed[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
         {
             return dateOnly;
+        }
+
+        if (trimmed.Length >= 10 &&
+            DateOnly.TryParseExact(trimmed[..10], "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var brDateOnly))
+        {
+            return brDateOnly;
         }
 
         if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
