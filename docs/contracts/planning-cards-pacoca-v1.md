@@ -114,7 +114,8 @@ Projeta de 1 a 12 meses de faturas e parcelamentos ativos dos cartões de crédi
 ```
 
 **Regras de cálculo:**
-- Parcelas já incluídas em uma fatura gravada (`recordedBillCents > 0`) não são somadas novamente em `futureInstallmentsCents` naquele mesmo mês.
+- Parcelas já incluídas em uma fatura gravada (`recordedBillCents > 0`) não são somadas novamente em `futureInstallmentsCents` naquele mesmo mês: meses com fatura gravada usam o valor da fatura, sem somar parcelas futuras do mesmo cartão.
+- Parcelas com centavo residual (ex.: `33334` e `33333` em 3x) pertencem ao mesmo plano; compras distintas de valores diferentes no mesmo estabelecimento e mês são planos separados.
 - Planos parcelados são deduplicados por compra (`accountId`, descrição normalizada, total de parcelas, valor da parcela e mês-âncora da compra) para que múltiplas parcelas históricas não multipliquem a projeção futura.
 - `commitmentStatus`: `"healthy"` (`<= 30%`), `"attention"` (`> 30%` e `<= 50%`), `"high"` (`> 50%`) ou `"unknown"` quando não há renda registrada.
 
@@ -329,6 +330,8 @@ Calcula a reserva de emergência recomendada em **3, 6 e 12 meses** exclusivamen
   ]
 }
 ```
+
+> `includeSavingsAccounts: true` soma os saldos das contas `savings` ao `currentCents` da meta vinculada; use `false` quando a meta já espelhar a mesma conta poupança, para não contar o dinheiro duas vezes.
 
 ### `PUT /api/v1/planning/emergency-reserve`
 Salva a preferência de meses (`3`, `6` ou `12`), vínculo opcional com meta (`goalId` ou `createGoalIfMissing: true`), inclusão de contas poupança e aporte mensal planejado.

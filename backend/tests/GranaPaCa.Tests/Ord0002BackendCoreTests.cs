@@ -140,6 +140,57 @@ public sealed class Ord0002BackendCoreTests
     }
 
     [Fact]
+    public void Installment_plan_with_residual_cent_is_a_single_plan_and_distinct_purchases_stay_separate()
+    {
+        var cardId = Guid.CreateVersion7();
+        var cards = new List<CardAccountInput> { new(cardId, "Cartão Aurora", "Banco Aurora", "4821", 0) };
+
+        var residual = new List<CardTransactionInput>
+        {
+            new(Guid.CreateVersion7(), cardId, new DateOnly(2026, 1, 10), null, "Cadeira Loja Norte 1/3", -33_334, "expense", null, 1, 3),
+            new(Guid.CreateVersion7(), cardId, new DateOnly(2026, 2, 10), null, "Cadeira Loja Norte 2/3", -33_333, "expense", null, 2, 3)
+        };
+
+        var residualProjection = BankingCardsAndTransfersService.BuildCardProjection(
+            new DateOnly(2026, 2, 1), 3, new DateOnly(2026, 2, 15), 0, cards, [], residual, []);
+
+        var plan = Assert.Single(residualProjection.ActiveInstallments);
+        Assert.Equal(2, plan.CurrentInstallment);
+        Assert.Equal(1, plan.RemainingInstallments);
+        Assert.Equal(33_333, plan.InstallmentAmountCents);
+        Assert.Equal(33_333, plan.RemainingTotalCents);
+        Assert.Equal(0, residualProjection.Timeline[0].FutureInstallmentsCents);
+        Assert.Equal(33_333, residualProjection.Timeline[1].FutureInstallmentsCents);
+        Assert.Equal(0, residualProjection.Timeline[2].FutureInstallmentsCents);
+
+        var distinct = new List<CardTransactionInput>
+        {
+            new(Guid.CreateVersion7(), cardId, new DateOnly(2026, 2, 5), null, "Loja Central 1/6", -10_000, "expense", null, 1, 6),
+            new(Guid.CreateVersion7(), cardId, new DateOnly(2026, 2, 12), null, "Loja Central 1/6", -45_000, "expense", null, 1, 6)
+        };
+
+        var distinctProjection = BankingCardsAndTransfersService.BuildCardProjection(
+            new DateOnly(2026, 2, 1), 2, new DateOnly(2026, 2, 15), 0, cards, [], distinct, []);
+
+        Assert.Equal(2, distinctProjection.ActiveInstallments.Count);
+        Assert.Contains(distinctProjection.ActiveInstallments, p => p.InstallmentAmountCents == 10_000);
+        Assert.Contains(distinctProjection.ActiveInstallments, p => p.InstallmentAmountCents == 45_000);
+        Assert.Equal(55_000, distinctProjection.Timeline[1].FutureInstallmentsCents);
+    }
+
+    [Theory]
+    [InlineData("cabe no bolso comprar TV 55 de R$ 3.000,00 em 10x?", 300_000L, 10)]
+    [InlineData("cabe no bolso iPhone 15 por 5000 em 12 vezes?", 500_000L, 12)]
+    [InlineData("cabe no bolso comprar TV 55 de R$ 3.000 em 10x?", 300_000L, 10)]
+    [InlineData("cabe no bolso comprar um fogão custando 1200 reais em 6x", 120_000L, 6)]
+    public void Pacoca_purchase_question_prefers_the_price_over_model_numbers(string question, long expectedCents, int expectedInstallments)
+    {
+        Assert.True(PacocaDeterministicEngine.TryParsePurchaseQuestion(question, out _, out var cents, out var installments));
+        Assert.Equal(expectedCents, cents);
+        Assert.Equal(expectedInstallments, installments);
+    }
+
+    [Fact]
     public void Card_cycle_handles_best_purchase_day_and_february_end_of_month_boundaries()
     {
         var standard = BankingCardsAndTransfersService.ComputeCardCycle(28, 10, new DateOnly(2026, 3, 18));

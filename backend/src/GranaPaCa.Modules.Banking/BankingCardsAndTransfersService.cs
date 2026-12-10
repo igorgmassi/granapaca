@@ -1027,16 +1027,18 @@ internal sealed partial class BankingCardsAndTransfersService(
 
         var plans = new List<ResolvedInstallmentPlan>();
 
-        var grouped = observations.GroupBy(o => (
-            o.AccountId,
-            o.BaseNormalized,
-            o.InstallmentTotal,
-            o.InstallmentAmountCents,
-            o.AnchorFirstMonth));
+        var grouped = observations
+            .GroupBy(o => (
+                o.AccountId,
+                o.BaseNormalized,
+                o.InstallmentTotal,
+                o.AnchorFirstMonth))
+            .SelectMany(g => ClusterByAmount(g.ToList(), o => o.InstallmentAmountCents, g.Key.InstallmentTotal)
+                .Select(items => new { g.Key, Items = items }));
 
         foreach (var group in grouped)
         {
-            var latestObs = group
+            var latestObs = group.Items
                 .OrderByDescending(o => o.InstallmentNumber)
                 .ThenByDescending(o => o.CompetenceMonth)
                 .First();
@@ -1056,7 +1058,7 @@ internal sealed partial class BankingCardsAndTransfersService(
 
             var nextInstallmentNumber = currentInstallment + 1;
             var nextInstallmentMonthDate = group.Key.AnchorFirstMonth.AddMonths(nextInstallmentNumber - 1);
-            var purchaseOn = group.Select(o => o.PurchaseOn).FirstOrDefault(p => p.HasValue);
+            var purchaseOn = group.Items.Select(o => o.PurchaseOn).FirstOrDefault(p => p.HasValue);
             var card = cardsById[group.Key.AccountId];
 
             var remainingTotalCents = SafeMultiply(latestObs.InstallmentAmountCents, remainingInstallments);
@@ -1080,6 +1082,29 @@ internal sealed partial class BankingCardsAndTransfersService(
         }
 
         return plans;
+    }
+
+    private static List<List<T>> ClusterByAmount<T>(List<T> items, Func<T, long> amount, long toleranceCents)
+    {
+        var clusters = new List<List<T>>();
+        var anchors = new List<long>();
+
+        foreach (var item in items.OrderBy(amount))
+        {
+            var value = amount(item);
+            var index = anchors.FindIndex(a => Math.Abs(a - value) <= toleranceCents);
+            if (index < 0)
+            {
+                anchors.Add(value);
+                clusters.Add([item]);
+            }
+            else
+            {
+                clusters[index].Add(item);
+            }
+        }
+
+        return clusters;
     }
 
     private static CardReconciliationSummaryDto BuildReconciliation(

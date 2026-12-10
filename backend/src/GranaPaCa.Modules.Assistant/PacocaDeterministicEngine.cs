@@ -424,8 +424,9 @@ internal static partial class PacocaDeterministicEngine
             ? userMessage.Remove(installmentsMatch.Index, installmentsMatch.Length)
             : userMessage;
 
-        var amountMatch = BrlAmountInTextRegex().Match(cleanedForAmount);
-        if (!amountMatch.Success || !TryParseBrlTextToCents(amountMatch.Groups[1].Value, out totalAmountCents) || totalAmountCents <= 0)
+        if (!TryExtractAmountText(cleanedForAmount, out var amountText) ||
+            !TryParseBrlTextToCents(amountText, out totalAmountCents) ||
+            totalAmountCents <= 0)
         {
             return false;
         }
@@ -522,6 +523,29 @@ internal static partial class PacocaDeterministicEngine
             timeline);
     }
 
+    private static bool TryExtractAmountText(string text, out string amountText)
+    {
+        foreach (var regex in new[] { CurrencySymbolAmountRegex(), PricePrepositionAmountRegex(), ReaisSuffixAmountRegex() })
+        {
+            var match = regex.Match(text);
+            if (match.Success)
+            {
+                amountText = match.Groups[1].Value;
+                return true;
+            }
+        }
+
+        var loose = LooseNumberRegex().Matches(text);
+        if (loose.Count > 0)
+        {
+            amountText = loose[^1].Groups[1].Value;
+            return true;
+        }
+
+        amountText = string.Empty;
+        return false;
+    }
+
     private static bool TryParseBrlTextToCents(string raw, out long cents)
     {
         cents = 0;
@@ -604,8 +628,17 @@ internal static partial class PacocaDeterministicEngine
     [GeneratedRegex(@"(?:em\s+)?(\d{1,2})\s*(?:x|vezes|parcelas?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex InstallmentsInTextRegex();
 
-    [GeneratedRegex(@"(?:R\$\s*|de\s+|por\s+)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex BrlAmountInTextRegex();
+    [GeneratedRegex(@"R\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex CurrencySymbolAmountRegex();
+
+    [GeneratedRegex(@"\b(?:de|por|custando|valor(?:\s+de)?)\s+(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\s*(?:x|vezes|parcelas?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PricePrepositionAmountRegex();
+
+    [GeneratedRegex(@"(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*reais\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ReaisSuffixAmountRegex();
+
+    [GeneratedRegex(@"(?<![\w.,])(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\w)", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex LooseNumberRegex();
 
     [GeneratedRegex(@"^\d{1,3}(?:\.\d{3})+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ThousandGroupsRegex();
