@@ -77,3 +77,48 @@ public interface IPlanningPurgeService
         NpgsqlTransaction transaction,
         CancellationToken cancellationToken = default);
 }
+
+public sealed record PlanningCommitmentsSnapshot(
+    long ActiveGoalsMonthlyCommitmentCents,
+    int ActiveGoalsCount,
+    IReadOnlyDictionary<string, long> ActiveBudgetsByCategoryCents);
+
+public sealed record PlanningSubscriptionIncreaseInsight(
+    string DisplayName,
+    long PreviousAmountCents,
+    long CurrentAmountCents,
+    long IncreaseCents,
+    decimal IncreasePercent,
+    long AnnualImpactCents);
+
+public sealed record PlanningSubscriptionsInsight(
+    string Month,
+    int ActiveCount,
+    long MonthlyTotalCents,
+    long AnnualTotalCents,
+    IReadOnlyList<PlanningSubscriptionIncreaseInsight> PriceIncreases);
+
+public sealed record PlanningEmergencyReserveInsight(
+    long MonthlyEssentialBaselineCents,
+    int SelectedTargetMonths,
+    long TargetCents,
+    long CurrentReserveCents,
+    long MissingCents,
+    decimal CoveredMonths,
+    decimal ProgressPercent);
+
+public interface IPlanningInsightsReader
+{
+    Task<PlanningCommitmentsSnapshot> GetCommitmentsSnapshotAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default);
+
+    Task<PlanningSubscriptionsInsight> GetSubscriptionsInsightAsync(
+        Guid householdId,
+        DateOnly monthStart,
+        CancellationToken cancellationToken = default);
+
+    Task<PlanningEmergencyReserveInsight> GetEmergencyReserveInsightAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default);
+}

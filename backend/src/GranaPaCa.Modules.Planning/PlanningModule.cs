@@ -13,6 +13,7 @@ public static class PlanningModule
     {
         services.AddScoped<PlanningService>();
         services.AddScoped<IPlanningReader>(sp => sp.GetRequiredService<PlanningService>());
+        services.AddScoped<IPlanningInsightsReader>(sp => sp.GetRequiredService<PlanningService>());
         services.AddScoped<IPlanningAlertEvaluator>(sp => sp.GetRequiredService<PlanningService>());
         services.AddScoped<IPlanningBackupReader>(sp => sp.GetRequiredService<PlanningService>());
         services.AddScoped<IPlanningPurgeService>(sp => sp.GetRequiredService<PlanningService>());
@@ -342,6 +343,110 @@ public static class PlanningModule
         .WithName("EvaluatePlanningAlerts")
         .Produces<EvaluateAlertsResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/subscriptions", async (
+            string? month,
+            ClaimsPrincipal user,
+            PlanningService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await service.GetSubscriptionsRadarAsync(householdId, month, cancellationToken);
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Consulta de assinaturas inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_subscriptions_query" });
+        })
+        .WithName("GetPlanningSubscriptionsRadar")
+        .Produces<SubscriptionsRadarResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapPut("/subscriptions/preferences", async (
+            UpsertSubscriptionPreferenceRequest? request,
+            ClaimsPrincipal user,
+            PlanningService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await service.UpsertSubscriptionPreferenceAsync(householdId, request, cancellationToken);
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Preferência de assinatura inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_subscription_preference" });
+        })
+        .WithName("UpsertSubscriptionPreference")
+        .Produces<SubscriptionPreferenceDto>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/emergency-reserve", async (
+            ClaimsPrincipal user,
+            PlanningService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var data = await service.GetEmergencyReserveAsync(householdId, cancellationToken);
+            return Results.Ok(data);
+        })
+        .WithName("GetEmergencyReserve")
+        .Produces<EmergencyReserveResponse>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapPut("/emergency-reserve", async (
+            UpsertEmergencyReserveRequest? request,
+            ClaimsPrincipal user,
+            PlanningService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (statusCode, error, errorCode, data) = await service.UpsertEmergencyReserveAsync(
+                householdId,
+                request,
+                cancellationToken);
+
+            return statusCode switch
+            {
+                200 => Results.Ok(data),
+                404 => Results.Problem(
+                    title: "Meta não encontrada",
+                    detail: error ?? "Meta vinculada não encontrada.",
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "goal_not_found" }),
+                _ => Results.Problem(
+                    title: "Configuração de reserva de emergência inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "invalid_emergency_reserve" })
+            };
+        })
+        .WithName("UpsertEmergencyReserve")
+        .Produces<EmergencyReserveResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .Produces(StatusCodes.Status401Unauthorized);
 
         return endpoints;

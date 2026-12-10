@@ -13,7 +13,9 @@ internal sealed class PlanningService(
     NpgsqlDataSource dataSource,
     IBankingAnalyticsReader bankingReader,
     IAlertPublisher alertPublisher,
-    IConfiguration configuration) : IPlanningReader, IPlanningAlertEvaluator, IPlanningBackupReader, IPlanningPurgeService
+    IConfiguration configuration,
+    IBankingInsightsReader? bankingInsights = null)
+    : IPlanningReader, IPlanningAlertEvaluator, IPlanningBackupReader, IPlanningPurgeService, IPlanningInsightsReader
 {
     private static readonly string[] SubscriptionUnusedKeywords =
     [
@@ -45,14 +47,18 @@ internal sealed class PlanningService(
         var rule503020 = ComputeRule503020(metrics);
         var projection = ComputeProjection(normalizedMonth, monthLabel, metrics);
 
-        var threeMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
+        var sixMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
             householdId,
-            normalizedMonth.AddMonths(-2),
+            normalizedMonth.AddMonths(-5),
             normalizedMonth.AddMonths(1),
             cancellationToken);
-        var subscriptions = DetectSubscriptions(threeMonthTxs, normalizedMonth);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var preferences = await LoadSubscriptionPreferencesAsync(connection, householdId, cancellationToken);
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var referenceDate = ResolveReferenceDateForMonth(normalizedMonth, today);
+        var radar = BuildSubscriptionsRadar(monthLabel, normalizedMonth, referenceDate, sixMonthTxs, preferences);
+
         var activeBudgetsCount = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
             "SELECT COUNT(*)::int FROM planning.budget WHERE household_id = @HouseholdId AND is_active = true",
             new { HouseholdId = householdId },
@@ -71,7 +77,7 @@ internal sealed class PlanningService(
             rule503020.SavingsCents,
             activeBudgetsCount,
             activeGoalsCount,
-            subscriptions.Count);
+            radar.ActiveCount);
     }
 
     public async Task EvaluateCurrentMonthAlertsAsync(
@@ -158,6 +164,18 @@ internal sealed class PlanningService(
         ArgumentNullException.ThrowIfNull(transaction);
 
         await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM planning.emergency_reserve WHERE household_id = @HouseholdId",
+            new { HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM planning.subscription_preference WHERE household_id = @HouseholdId",
+            new { HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        await connection.ExecuteAsync(new CommandDefinition(
             "DELETE FROM planning.spending_alert_rule WHERE household_id = @HouseholdId",
             new { HouseholdId = householdId },
             transaction: transaction,
@@ -191,29 +209,33 @@ internal sealed class PlanningService(
 
         var metrics = await bankingReader.GetMonthMetricsAsync(householdId, monthStart, cancellationToken);
         var prevMetrics = await bankingReader.GetMonthMetricsAsync(householdId, prevMonthStart, cancellationToken);
-        var threeMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
+        var sixMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
             householdId,
-            monthStart.AddMonths(-2),
+            monthStart.AddMonths(-5),
             monthEndExclusive,
             cancellationToken);
 
-        var currentMonthTxs = threeMonthTxs
+        var currentMonthTxs = sixMonthTxs
             .Where(t => t.OccurredOn >= monthStart && t.OccurredOn < monthEndExclusive)
             .ToList();
-
-        var rule503020 = ComputeRule503020(metrics);
-        var projection = ComputeProjection(monthStart, monthLabel, metrics);
-        var mom = ComputeMonthOverMonth(monthLabel, prevMonthStart, metrics, prevMetrics);
-        var heatmap = ComputeCalendarHeatmap(monthStart, metrics);
-        var subscriptions = DetectSubscriptions(threeMonthTxs, monthStart);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var budgetRows = await LoadBudgetsAsync(connection, householdId, cancellationToken);
         var goalRows = await LoadGoalsAsync(connection, householdId, cancellationToken);
         var ruleRows = await LoadAlertRulesAsync(connection, householdId, cancellationToken);
+        var preferences = await LoadSubscriptionPreferencesAsync(connection, householdId, cancellationToken);
+
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var referenceDate = ResolveReferenceDateForMonth(monthStart, today);
+
+        var rule503020 = ComputeRule503020(metrics);
+        var projection = ComputeProjection(monthStart, monthLabel, metrics);
+        var mom = ComputeMonthOverMonth(monthLabel, prevMonthStart, metrics, prevMetrics);
+        var heatmap = ComputeCalendarHeatmap(monthStart, metrics);
+        var radar = BuildSubscriptionsRadar(monthLabel, monthStart, referenceDate, sixMonthTxs, preferences);
+        var subscriptions = radar.Subscriptions.ToList();
 
         var budgets = budgetRows.Select(row => MapBudget(row, metrics)).ToList();
-        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
         var goals = goalRows.Select(row => MapGoal(row, today)).ToList();
         var alertRules = ruleRows.Select(row => MapAlertRule(row, metrics, currentMonthTxs)).ToList();
 
@@ -918,11 +940,14 @@ internal sealed class PlanningService(
         }
 
         var metrics = await bankingReader.GetMonthMetricsAsync(householdId, monthStart, cancellationToken);
-        var monthTxs = await bankingReader.GetTransactionsInRangeAsync(
+        var sixMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
             householdId,
-            monthStart,
+            monthStart.AddMonths(-5),
             monthStart.AddMonths(1),
             cancellationToken);
+        var monthTxs = sixMonthTxs
+            .Where(t => t.OccurredOn >= monthStart && t.OccurredOn < monthStart.AddMonths(1))
+            .ToList();
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var budgets = (await LoadBudgetsAsync(connection, householdId, cancellationToken))
@@ -931,6 +956,7 @@ internal sealed class PlanningService(
         var rules = (await LoadAlertRulesAsync(connection, householdId, cancellationToken))
             .Where(r => r.IsActive)
             .ToList();
+        var preferences = await LoadSubscriptionPreferencesAsync(connection, householdId, cancellationToken);
 
         var raised = 0;
         var resolved = 0;
@@ -1055,6 +1081,44 @@ internal sealed class PlanningService(
             }
         }
 
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var referenceDate = ResolveReferenceDateForMonth(monthStart, today);
+        var radar = BuildSubscriptionsRadar(monthLabel, monthStart, referenceDate, sixMonthTxs, preferences);
+        var monthEndExclusive = monthStart.AddMonths(1);
+
+        foreach (var increase in radar.PriceIncreases)
+        {
+            var dedupKey = $"planning:sub-increase:{increase.MerchantNormalized}:{monthLabel}";
+            if (increase.DetectedOn >= monthStart && increase.DetectedOn < monthEndExclusive)
+            {
+                var pctText = increase.IncreasePercent.ToString("0.##", CultureInfo.InvariantCulture).Replace('.', ',');
+                var title = $"Aumento silencioso: {increase.DisplayName}";
+                var message =
+                    $"Em {monthLabel}, {increase.DisplayName} subiu de {PlanningFormatting.FormatBrl(increase.PreviousAmountCents)} para {PlanningFormatting.FormatBrl(increase.CurrentAmountCents)} (+{pctText}%, impacto anual de {PlanningFormatting.FormatBrl(increase.AnnualImpactCents)}).";
+
+                await alertPublisher.RaiseAsync(
+                    new AlertRequest(
+                        householdId,
+                        dedupKey,
+                        "subscription_price_increase",
+                        "warning",
+                        title,
+                        message,
+                        $"/planning?month={monthLabel}"),
+                    cancellationToken);
+
+                raised++;
+                triggered.Add(new TriggeredPlanningAlertDto(
+                    dedupKey,
+                    "subscription_price_increase",
+                    "warning",
+                    title,
+                    message,
+                    increase.CurrentAmountCents,
+                    increase.PreviousAmountCents));
+            }
+        }
+
         return (true, null, new EvaluateAlertsResponse(
             monthLabel,
             budgets.Count,
@@ -1062,6 +1126,541 @@ internal sealed class PlanningService(
             raised,
             resolved,
             triggered));
+    }
+
+    public async Task<(bool Ok, string? Error, SubscriptionsRadarResponse? Data)> GetSubscriptionsRadarAsync(
+        Guid householdId,
+        string? month,
+        CancellationToken cancellationToken)
+    {
+        if (!PlanningFormatting.TryParseMonth(month, _instanceTimeZone, out var monthStart, out var monthLabel))
+        {
+            return (false, "Mês inválido; use o formato YYYY-MM.", null);
+        }
+
+        var sixMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
+            householdId,
+            monthStart.AddMonths(-5),
+            monthStart.AddMonths(1),
+            cancellationToken);
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var preferences = await LoadSubscriptionPreferencesAsync(connection, householdId, cancellationToken);
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var referenceDate = ResolveReferenceDateForMonth(monthStart, today);
+
+        var radar = BuildSubscriptionsRadar(monthLabel, monthStart, referenceDate, sixMonthTxs, preferences);
+        return (true, null, radar);
+    }
+
+    public async Task<(bool Ok, string? Error, SubscriptionPreferenceDto? Data)> UpsertSubscriptionPreferenceAsync(
+        Guid householdId,
+        UpsertSubscriptionPreferenceRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.MerchantNormalized))
+        {
+            return (false, "Informe o identificador normalizado do estabelecimento.", null);
+        }
+
+        var merchantNormalized = MerchantNormalizer.NormalizeDescription(request.MerchantNormalized);
+        if (string.IsNullOrWhiteSpace(merchantNormalized) || merchantNormalized.Length > 120)
+        {
+            return (false, "O nome normalizado do estabelecimento deve ter entre 1 e 120 caracteres.", null);
+        }
+
+        var status = request.Status?.Trim().ToLowerInvariant();
+        if (status is not ("confirmed" or "ignored" or "canceled"))
+        {
+            return (false, "Status inválido; use 'confirmed', 'ignored' ou 'canceled'.", null);
+        }
+
+        if (request.ExpectedDay.HasValue && request.ExpectedDay.Value is < 1 or > 31)
+        {
+            return (false, "O dia esperado de cobrança deve estar entre 1 e 31.", null);
+        }
+
+        var notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+        if (notes is { Length: > 500 })
+        {
+            return (false, "As observações devem ter no máximo 500 caracteres.", null);
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var saved = await connection.QuerySingleAsync<SubscriptionPreferenceRow>(new CommandDefinition(
+            """
+            INSERT INTO planning.subscription_preference (
+                id,
+                household_id,
+                merchant_normalized,
+                status,
+                expected_day,
+                notes,
+                updated_at
+            )
+            VALUES (
+                @Id,
+                @HouseholdId,
+                @MerchantNormalized,
+                @Status,
+                @ExpectedDay,
+                @Notes,
+                now()
+            )
+            ON CONFLICT (household_id, merchant_normalized) DO UPDATE
+            SET status = EXCLUDED.status,
+                expected_day = EXCLUDED.expected_day,
+                notes = EXCLUDED.notes,
+                updated_at = now()
+            RETURNING
+                id AS Id,
+                merchant_normalized AS MerchantNormalized,
+                status AS Status,
+                expected_day AS ExpectedDay,
+                notes AS Notes,
+                updated_at AS UpdatedAt
+            """,
+            new
+            {
+                Id = Guid.CreateVersion7(),
+                HouseholdId = householdId,
+                MerchantNormalized = merchantNormalized,
+                Status = status,
+                request.ExpectedDay,
+                Notes = notes
+            },
+            cancellationToken: cancellationToken));
+
+        if (status is "ignored" or "canceled")
+        {
+            await alertPublisher.ResolveByPrefixAsync(
+                householdId,
+                $"planning:sub-increase:{merchantNormalized}:",
+                cancellationToken);
+        }
+
+        return (true, null, new SubscriptionPreferenceDto(
+            saved.Id,
+            saved.MerchantNormalized,
+            saved.Status,
+            saved.ExpectedDay,
+            saved.Notes,
+            saved.UpdatedAt));
+    }
+
+    public async Task<EmergencyReserveResponse> GetEmergencyReserveAsync(
+        Guid householdId,
+        CancellationToken cancellationToken)
+    {
+        var (essentialMonths, savingsBalanceCents) = await LoadEmergencyReserveInputsAsync(householdId, cancellationToken);
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var configRow = await LoadEmergencyReserveConfigAsync(connection, householdId, cancellationToken);
+        GoalRow? linkedGoal = null;
+        if (configRow?.LinkedGoalId is { } linkedId)
+        {
+            linkedGoal = await LoadGoalByIdAsync(connection, householdId, linkedId, cancellationToken);
+        }
+
+        return BuildEmergencyReserve(
+            essentialMonths,
+            savingsBalanceCents,
+            configRow?.TargetMonths ?? 6,
+            configRow?.IncludeSavingsAccounts ?? true,
+            configRow?.MonthlyContributionCents,
+            linkedGoal?.Id,
+            linkedGoal?.Name,
+            linkedGoal?.CurrentCents ?? 0L);
+    }
+
+    public async Task<(int StatusCode, string? Error, string? ErrorCode, EmergencyReserveResponse? Data)> UpsertEmergencyReserveAsync(
+        Guid householdId,
+        UpsertEmergencyReserveRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || request.TargetMonths is not (3 or 6 or 12))
+        {
+            return (400, "O prazo da reserva de emergência deve ser 3, 6 ou 12 meses.", "invalid_emergency_reserve", null);
+        }
+
+        if (request.MonthlyContributionCents is < 0)
+        {
+            return (400, "O aporte mensal planejado não pode ser negativo.", "invalid_emergency_reserve", null);
+        }
+
+        var includeSavings = request.IncludeSavingsAccounts ?? true;
+        var (essentialMonths, savingsBalanceCents) = await LoadEmergencyReserveInputsAsync(householdId, cancellationToken);
+        var baselineCents = ComputeEssentialBaselineCents(essentialMonths);
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var dbTx = await connection.BeginTransactionAsync(cancellationToken);
+
+        GoalRow? linkedGoal = null;
+        if (request.GoalId.HasValue && request.GoalId.Value != Guid.Empty)
+        {
+            linkedGoal = await LoadGoalByIdAsync(connection, householdId, request.GoalId.Value, cancellationToken, dbTx);
+            if (linkedGoal is null)
+            {
+                await dbTx.RollbackAsync(cancellationToken);
+                return (404, "Meta vinculada não encontrada.", "goal_not_found", null);
+            }
+        }
+        else if (request.CreateGoalIfMissing == true)
+        {
+            linkedGoal = await connection.QuerySingleOrDefaultAsync<GoalRow>(new CommandDefinition(
+                """
+                SELECT
+                    id AS Id,
+                    name AS Name,
+                    target_cents AS TargetCents,
+                    current_cents AS CurrentCents,
+                    target_date AS TargetDate,
+                    is_completed AS IsCompleted,
+                    created_at AS CreatedAt,
+                    updated_at AS UpdatedAt
+                FROM planning.goal
+                WHERE household_id = @HouseholdId
+                  AND lower(name) = lower('Reserva de Emergência')
+                ORDER BY is_completed ASC, created_at DESC
+                LIMIT 1
+                """,
+                new { HouseholdId = householdId },
+                transaction: dbTx,
+                cancellationToken: cancellationToken));
+
+            var targetGoalCents = Math.Max(100L, SafeDecimalToInt64((decimal)baselineCents * request.TargetMonths));
+            if (linkedGoal is null)
+            {
+                linkedGoal = await connection.QuerySingleAsync<GoalRow>(new CommandDefinition(
+                    """
+                    INSERT INTO planning.goal (
+                        id,
+                        household_id,
+                        name,
+                        target_cents,
+                        current_cents,
+                        target_date,
+                        is_completed
+                    )
+                    VALUES (
+                        @Id,
+                        @HouseholdId,
+                        'Reserva de Emergência',
+                        @TargetCents,
+                        0,
+                        NULL,
+                        false
+                    )
+                    RETURNING
+                        id AS Id,
+                        name AS Name,
+                        target_cents AS TargetCents,
+                        current_cents AS CurrentCents,
+                        target_date AS TargetDate,
+                        is_completed AS IsCompleted,
+                        created_at AS CreatedAt,
+                        updated_at AS UpdatedAt
+                    """,
+                    new
+                    {
+                        Id = Guid.CreateVersion7(),
+                        HouseholdId = householdId,
+                        TargetCents = targetGoalCents
+                    },
+                    transaction: dbTx,
+                    cancellationToken: cancellationToken));
+            }
+        }
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO planning.emergency_reserve (
+                household_id,
+                target_months,
+                linked_goal_id,
+                include_savings_accounts,
+                monthly_contribution_cents,
+                updated_at
+            )
+            VALUES (
+                @HouseholdId,
+                @TargetMonths,
+                @LinkedGoalId,
+                @IncludeSavingsAccounts,
+                @MonthlyContributionCents,
+                now()
+            )
+            ON CONFLICT (household_id) DO UPDATE
+            SET target_months = EXCLUDED.target_months,
+                linked_goal_id = EXCLUDED.linked_goal_id,
+                include_savings_accounts = EXCLUDED.include_savings_accounts,
+                monthly_contribution_cents = EXCLUDED.monthly_contribution_cents,
+                updated_at = now()
+            """,
+            new
+            {
+                HouseholdId = householdId,
+                request.TargetMonths,
+                LinkedGoalId = linkedGoal?.Id,
+                IncludeSavingsAccounts = includeSavings,
+                request.MonthlyContributionCents
+            },
+            transaction: dbTx,
+            cancellationToken: cancellationToken));
+
+        await dbTx.CommitAsync(cancellationToken);
+
+        var response = BuildEmergencyReserve(
+            essentialMonths,
+            savingsBalanceCents,
+            request.TargetMonths,
+            includeSavings,
+            request.MonthlyContributionCents,
+            linkedGoal?.Id,
+            linkedGoal?.Name,
+            linkedGoal?.CurrentCents ?? 0L);
+
+        return (200, null, null, response);
+    }
+
+    public async Task<PlanningCommitmentsSnapshot> GetCommitmentsSnapshotAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var goals = await LoadGoalsAsync(connection, householdId, cancellationToken);
+        var budgets = await LoadBudgetsAsync(connection, householdId, cancellationToken);
+
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        long activeGoalsMonthly = 0;
+        var activeGoalsCount = 0;
+
+        foreach (var row in goals.Where(g => !g.IsCompleted))
+        {
+            activeGoalsCount++;
+            var dto = MapGoal(row, today);
+            if (dto.SuggestedMonthlyCents is > 0)
+            {
+                activeGoalsMonthly = SafeAdd(activeGoalsMonthly, dto.SuggestedMonthlyCents.Value);
+            }
+            else if (dto.RemainingCents > 0)
+            {
+                activeGoalsMonthly = SafeAdd(activeGoalsMonthly, decimal.ToInt64(Math.Ceiling(dto.RemainingCents / 12m)));
+            }
+        }
+
+        var activeBudgets = budgets
+            .Where(b => b.IsActive)
+            .ToDictionary(b => b.Category, b => b.MonthLimitCents, StringComparer.Ordinal);
+
+        return new PlanningCommitmentsSnapshot(activeGoalsMonthly, activeGoalsCount, activeBudgets);
+    }
+
+    public async Task<PlanningSubscriptionsInsight> GetSubscriptionsInsightAsync(
+        Guid householdId,
+        DateOnly monthStart,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedMonth = new DateOnly(monthStart.Year, monthStart.Month, 1);
+        var monthLabel = normalizedMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        var sixMonthTxs = await bankingReader.GetTransactionsInRangeAsync(
+            householdId,
+            normalizedMonth.AddMonths(-5),
+            normalizedMonth.AddMonths(1),
+            cancellationToken);
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var preferences = await LoadSubscriptionPreferencesAsync(connection, householdId, cancellationToken);
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var referenceDate = ResolveReferenceDateForMonth(normalizedMonth, today);
+        var radar = BuildSubscriptionsRadar(monthLabel, normalizedMonth, referenceDate, sixMonthTxs, preferences);
+
+        var increases = radar.PriceIncreases
+            .Select(i => new PlanningSubscriptionIncreaseInsight(
+                i.DisplayName,
+                i.PreviousAmountCents,
+                i.CurrentAmountCents,
+                i.IncreaseCents,
+                i.IncreasePercent,
+                i.AnnualImpactCents))
+            .ToList();
+
+        return new PlanningSubscriptionsInsight(
+            monthLabel,
+            radar.ActiveCount,
+            radar.MonthlyTotalCents,
+            radar.AnnualTotalCents,
+            increases);
+    }
+
+    public async Task<PlanningEmergencyReserveInsight> GetEmergencyReserveInsightAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default)
+    {
+        var reserve = await GetEmergencyReserveAsync(householdId, cancellationToken);
+        return new PlanningEmergencyReserveInsight(
+            reserve.MonthlyEssentialBaselineCents,
+            reserve.SelectedTargetMonths,
+            reserve.TargetCents,
+            reserve.CurrentReserveCents,
+            reserve.MissingCents,
+            reserve.CoveredMonths,
+            reserve.ProgressPercent);
+    }
+
+    private async Task<(IReadOnlyList<long> EssentialMonths, long SavingsBalanceCents)> LoadEmergencyReserveInputsAsync(
+        Guid householdId,
+        CancellationToken cancellationToken)
+    {
+        var today = PlanningFormatting.TodayInTimeZone(_instanceTimeZone);
+        var currentMonth = new DateOnly(today.Year, today.Month, 1);
+
+        var anchorMonth = currentMonth;
+        var currentMetrics = await bankingReader.GetMonthMetricsAsync(householdId, currentMonth, cancellationToken);
+        if (currentMetrics.SpentCents == 0 && currentMetrics.ReceivedCents == 0)
+        {
+            var recent = await bankingReader.GetTransactionsInRangeAsync(
+                householdId,
+                currentMonth.AddMonths(-24),
+                currentMonth.AddMonths(1),
+                cancellationToken);
+            if (recent.Count > 0)
+            {
+                var latestDate = recent.Max(t => t.OccurredOn);
+                anchorMonth = new DateOnly(latestDate.Year, latestDate.Month, 1);
+            }
+        }
+
+        var essentialPerActiveMonth = new List<long>(3);
+        for (var offset = 0; offset < 3; offset++)
+        {
+            var m = anchorMonth.AddMonths(-offset);
+            var metrics = offset == 0 && anchorMonth == currentMonth
+                ? currentMetrics
+                : await bankingReader.GetMonthMetricsAsync(householdId, m, cancellationToken);
+
+            if (metrics.SpentCents > 0 || metrics.ReceivedCents > 0)
+            {
+                essentialPerActiveMonth.Add(Math.Max(0L, metrics.EssentialSpentCents));
+            }
+        }
+
+        var savingsBalance = bankingInsights is not null
+            ? await bankingInsights.GetSavingsAccountsBalanceCentsAsync(householdId, cancellationToken)
+            : 0L;
+
+        return (essentialPerActiveMonth, savingsBalance);
+    }
+
+    internal static EmergencyReserveResponse BuildEmergencyReserve(
+        IReadOnlyList<long> monthlyEssentialSamplesCents,
+        long savingsAccountsBalanceCents,
+        int selectedTargetMonths,
+        bool includeSavingsAccounts,
+        long? monthlyContributionCents,
+        Guid? linkedGoalId,
+        string? linkedGoalName,
+        long linkedGoalCurrentCents)
+    {
+        var safeTargetMonths = selectedTargetMonths is 3 or 6 or 12 ? selectedTargetMonths : 6;
+        var monthsAnalyzed = monthlyEssentialSamplesCents.Count;
+        var baselineCents = ComputeEssentialBaselineCents(monthlyEssentialSamplesCents);
+
+        var safeSavings = Math.Max(0L, savingsAccountsBalanceCents);
+        var safeGoalCurrent = linkedGoalId.HasValue ? Math.Max(0L, linkedGoalCurrentCents) : 0L;
+        var currentReserveCents = SafeAdd(includeSavingsAccounts ? safeSavings : 0L, safeGoalCurrent);
+
+        var targetCents = SafeDecimalToInt64((decimal)baselineCents * safeTargetMonths);
+        var missingCents = Math.Max(0L, SafeSubtract(targetCents, currentReserveCents));
+
+        var progressPercent = targetCents > 0
+            ? Math.Round(currentReserveCents * 100m / targetCents, 2, MidpointRounding.AwayFromZero)
+            : (currentReserveCents > 0 ? 100m : 0m);
+
+        var coveredMonths = baselineCents > 0
+            ? Math.Round((decimal)currentReserveCents / baselineCents, 2, MidpointRounding.AwayFromZero)
+            : 0m;
+
+        long suggestedMonthlyCents = 0;
+        if (missingCents > 0)
+        {
+            suggestedMonthlyCents = monthlyContributionCents is > 0
+                ? monthlyContributionCents.Value
+                : decimal.ToInt64(Math.Ceiling(missingCents / 12m));
+        }
+
+        var defaultPaceCents = monthlyContributionCents is > 0
+            ? monthlyContributionCents.Value
+            : suggestedMonthlyCents > 0
+                ? suggestedMonthlyCents
+                : (baselineCents > 0 ? decimal.ToInt64(Math.Ceiling(baselineCents * 0.25m)) : 0L);
+
+        var estimatedMonthsToTarget = missingCents == 0
+            ? 0
+            : (defaultPaceCents > 0 ? (int)Math.Ceiling((decimal)missingCents / defaultPaceCents) : 0);
+
+        (int Months, string Label, string Profile)[] tierSpecs =
+        [
+            (3, "3 meses (colchão inicial)", "Renda muito estável ou primeira etapa da reserva"),
+            (6, "6 meses (recomendado)", "CLT e famílias com custos fixos moderados"),
+            (12, "12 meses (proteção ampliada)", "Autônomos, PJ ou renda variável")
+        ];
+
+        var tiers = new List<EmergencyReserveTierDto>(tierSpecs.Length);
+        foreach (var (tierMonths, label, profile) in tierSpecs)
+        {
+            var tierTarget = SafeDecimalToInt64((decimal)baselineCents * tierMonths);
+            var tierMissing = Math.Max(0L, SafeSubtract(tierTarget, currentReserveCents));
+            var tierProgress = tierTarget > 0
+                ? Math.Min(100m, Math.Round(currentReserveCents * 100m / tierTarget, 2, MidpointRounding.AwayFromZero))
+                : (currentReserveCents > 0 ? 100m : 0m);
+            var isReached = tierTarget > 0 && currentReserveCents >= tierTarget;
+            var tierPace = monthlyContributionCents is > 0
+                ? monthlyContributionCents.Value
+                : (tierMissing > 0 ? decimal.ToInt64(Math.Ceiling(tierMissing / 12m)) : 0L);
+            var tierMonthsToReach = tierMissing == 0
+                ? 0
+                : (tierPace > 0 ? (int)Math.Ceiling((decimal)tierMissing / tierPace) : 0);
+
+            tiers.Add(new EmergencyReserveTierDto(
+                tierMonths,
+                label,
+                profile,
+                tierTarget,
+                tierMissing,
+                tierProgress,
+                isReached,
+                tierMonthsToReach));
+        }
+
+        return new EmergencyReserveResponse(
+            baselineCents,
+            monthsAnalyzed,
+            safeTargetMonths,
+            targetCents,
+            currentReserveCents,
+            missingCents,
+            progressPercent,
+            coveredMonths,
+            safeSavings,
+            linkedGoalId,
+            linkedGoalName,
+            includeSavingsAccounts,
+            monthlyContributionCents,
+            suggestedMonthlyCents,
+            estimatedMonthsToTarget,
+            tiers);
+    }
+
+    internal static long ComputeEssentialBaselineCents(IReadOnlyList<long> monthlyEssentialSamplesCents)
+    {
+        if (monthlyEssentialSamplesCents.Count == 0)
+        {
+            return 0;
+        }
+
+        var avg = monthlyEssentialSamplesCents.Average(v => (decimal)Math.Max(0L, v));
+        return SafeDecimalToInt64(Math.Round(avg, 0, MidpointRounding.AwayFromZero));
     }
 
     private static Rule503020Dto ComputeRule503020(BankingMonthMetrics metrics)
@@ -1270,9 +1869,27 @@ internal sealed class PlanningService(
         return result;
     }
 
-    private static List<DetectedSubscriptionDto> DetectSubscriptions(
+    internal static List<DetectedSubscriptionDto> DetectSubscriptions(
         IReadOnlyList<BankingTransactionFact> transactions,
-        DateOnly referenceMonthStart)
+        DateOnly referenceMonthStart) =>
+        BuildSubscriptionsRadar(
+            referenceMonthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+            referenceMonthStart,
+            new DateOnly(
+                referenceMonthStart.Year,
+                referenceMonthStart.Month,
+                DateTime.DaysInMonth(referenceMonthStart.Year, referenceMonthStart.Month)),
+            transactions,
+            new Dictionary<string, SubscriptionPreferenceRow>(StringComparer.Ordinal))
+            .Subscriptions
+            .ToList();
+
+    internal static SubscriptionsRadarResponse BuildSubscriptionsRadar(
+        string monthLabel,
+        DateOnly referenceMonthStart,
+        DateOnly referenceDate,
+        IReadOnlyList<BankingTransactionFact> transactions,
+        IReadOnlyDictionary<string, SubscriptionPreferenceRow> preferences)
     {
         var grouped = transactions
             .Where(t => string.Equals(t.Kind, "expense", StringComparison.OrdinalIgnoreCase) && t.AmountCents < 0)
@@ -1281,49 +1898,44 @@ internal sealed class PlanningService(
             .GroupBy(x => x.Normalized, StringComparer.Ordinal);
 
         var detected = new List<DetectedSubscriptionDto>();
+        var priceIncreases = new List<SubscriptionPriceIncreaseDto>();
+        var dueCalendar = new List<SubscriptionDueCalendarItemDto>();
+        var ignoredMerchants = preferences.Values
+            .Where(p => p.Status is "ignored" or "canceled")
+            .Select(p => p.MerchantNormalized)
+            .ToHashSet(StringComparer.Ordinal);
 
         foreach (var group in grouped)
         {
+            preferences.TryGetValue(group.Key, out var pref);
+            if (pref is not null && pref.Status is "ignored" or "canceled")
+            {
+                ignoredMerchants.Add(group.Key);
+                continue;
+            }
+
+            var isConfirmed = pref is not null && string.Equals(pref.Status, "confirmed", StringComparison.Ordinal);
             var items = group.Select(x => x.Tx).OrderBy(x => x.OccurredOn).ToList();
             var byMonth = items
                 .GroupBy(t => (t.OccurredOn.Year, t.OccurredOn.Month))
+                .OrderBy(g => g.Key.Year)
+                .ThenBy(g => g.Key.Month)
                 .ToList();
 
-            if (byMonth.Count < 2)
+            if (byMonth.Count < 2 && !isConfirmed)
             {
                 continue;
             }
 
-            // Exclude frequent multi-purchase merchants (e.g., grocery/bakery bought multiple times every month).
-            var maxChargesInSingleMonth = byMonth.Max(m => m.Count());
-            var avgChargesPerMonth = (decimal)items.Count / byMonth.Count;
-            if (maxChargesInSingleMonth > 2 || avgChargesPerMonth > 1.5m)
+            if (!isConfirmed)
             {
-                continue;
+                var maxChargesInSingleMonth = byMonth.Max(m => m.Count());
+                var avgChargesPerMonth = (decimal)items.Count / byMonth.Count;
+                if (maxChargesInSingleMonth > 2 || avgChargesPerMonth > 1.5m)
+                {
+                    continue;
+                }
             }
-
-            var absAmounts = items
-                .Select(t => SafeAbs(t.AmountCents))
-                .OrderBy(a => a)
-                .ToList();
-
-            var median = absAmounts[absAmounts.Count / 2];
-            if (median <= 0)
-            {
-                continue;
-            }
-
-            var tolerance = median * 0.15m;
-            if (!absAmounts.All(amount => Math.Abs((decimal)amount - median) <= tolerance))
-            {
-                continue;
-            }
-
-            var estimatedMonthlyCents = SafeDecimalToInt64(Math.Round(
-                absAmounts.Average(a => (decimal)a),
-                0,
-                MidpointRounding.AwayFromZero));
-            var estimatedAnnualCents = SafeDecimalToInt64((decimal)estimatedMonthlyCents * 12m);
 
             var latest = items[^1];
             var category = items
@@ -1333,16 +1945,63 @@ internal sealed class PlanningService(
                 .Select(g => g.Key)
                 .FirstOrDefault() ?? "services";
 
+            var matchesSubscriptionKeyword = SubscriptionUnusedKeywords.Any(kw =>
+                group.Key.Contains(kw, StringComparison.Ordinal));
+
+            var monthlyRepresentatives = byMonth
+                .Select(m => m.OrderBy(t => t.OccurredOn).Last())
+                .ToList();
+
+            var monthlyAmounts = monthlyRepresentatives
+                .Select(t => SafeAbs(t.AmountCents))
+                .ToList();
+
+            if (!isConfirmed && !IsRecurringAmountSeries(
+                monthlyAmounts,
+                monthlyRepresentatives,
+                matchesSubscriptionKeyword,
+                category))
+            {
+                continue;
+            }
+
+            var currentAmountCents = monthlyAmounts[^1];
+            long? previousAmountCents = monthlyAmounts.Count >= 2 ? monthlyAmounts[^2] : null;
+            var priceChangeCents = previousAmountCents.HasValue
+                ? SafeSubtract(currentAmountCents, previousAmountCents.Value)
+                : 0L;
+            var priceChangePercent = previousAmountCents is > 0
+                ? Math.Round(priceChangeCents * 100m / previousAmountCents.Value, 2, MidpointRounding.AwayFromZero)
+                : 0m;
+
+            var hasPriceIncrease = previousAmountCents is > 0 &&
+                                   priceChangeCents >= 100 &&
+                                   priceChangePercent >= 3.0m;
+
+            var absAllCharges = items.Select(t => SafeAbs(t.AmountCents)).ToList();
+            var estimatedMonthlyCents = hasPriceIncrease
+                ? currentAmountCents
+                : SafeDecimalToInt64(Math.Round(
+                    absAllCharges.Average(a => (decimal)a),
+                    0,
+                    MidpointRounding.AwayFromZero));
+            var estimatedAnnualCents = SafeDecimalToInt64((decimal)estimatedMonthlyCents * 12m);
+
             var averageDay = decimal.ToInt32(Math.Round(
                 items.Average(t => (decimal)t.OccurredOn.Day),
                 0,
                 MidpointRounding.AwayFromZero));
 
+            var expectedDay = Math.Clamp(pref?.ExpectedDay ?? averageDay, 1, 31);
+            var nextChargeMonth = new DateOnly(latest.OccurredOn.Year, latest.OccurredOn.Month, 1).AddMonths(1);
+            var nextExpectedOn = new DateOnly(
+                nextChargeMonth.Year,
+                nextChargeMonth.Month,
+                Math.Min(expectedDay, DateTime.DaysInMonth(nextChargeMonth.Year, nextChargeMonth.Month)));
+            var daysUntilNextCharge = nextExpectedOn.DayNumber - referenceDate.DayNumber;
+
             var chargedInReferenceMonth = byMonth.Any(m =>
                 m.Key.Year == referenceMonthStart.Year && m.Key.Month == referenceMonthStart.Month);
-
-            var matchesSubscriptionKeyword = SubscriptionUnusedKeywords.Any(kw =>
-                group.Key.Contains(kw, StringComparison.Ordinal));
 
             var possiblyUnused = false;
             string? unusedReason = null;
@@ -1352,14 +2011,15 @@ internal sealed class PlanningService(
                 possiblyUnused = true;
                 unusedReason = "Cobrada nos meses anteriores sem registro neste mês; vale conferir se continua ativa.";
             }
-            else if (matchesSubscriptionKeyword ||
-                     (category is "services" or "leisure" or "other" && byMonth.Count >= 3))
+            else if (!isConfirmed &&
+                     (matchesSubscriptionKeyword ||
+                      (category is "services" or "leisure" or "other" && byMonth.Count >= 3)))
             {
                 possiblyUnused = true;
                 unusedReason = "Cobrança recorrente automática; revise se ainda utiliza este serviço.";
             }
 
-            detected.Add(new DetectedSubscriptionDto(
+            var subDto = new DetectedSubscriptionDto(
                 group.Key,
                 latest.Description,
                 category,
@@ -1371,13 +2031,150 @@ internal sealed class PlanningService(
                 latest.OccurredOn,
                 averageDay,
                 possiblyUnused,
-                unusedReason));
+                unusedReason,
+                previousAmountCents,
+                currentAmountCents,
+                priceChangeCents,
+                priceChangePercent,
+                hasPriceIncrease,
+                nextExpectedOn,
+                daysUntilNextCharge,
+                "monthly",
+                pref?.Status);
+
+            detected.Add(subDto);
+
+            if (hasPriceIncrease && previousAmountCents.HasValue)
+            {
+                var annualImpact = SafeDecimalToInt64((decimal)priceChangeCents * 12m);
+                priceIncreases.Add(new SubscriptionPriceIncreaseDto(
+                    group.Key,
+                    latest.Description,
+                    previousAmountCents.Value,
+                    currentAmountCents,
+                    priceChangeCents,
+                    priceChangePercent,
+                    annualImpact,
+                    latest.OccurredOn));
+            }
+
+            var dueStatus = daysUntilNextCharge < 0
+                ? "overdue"
+                : daysUntilNextCharge == 0
+                    ? "due_today"
+                    : daysUntilNextCharge <= 3
+                        ? "due_soon"
+                        : "upcoming";
+
+            dueCalendar.Add(new SubscriptionDueCalendarItemDto(
+                group.Key,
+                latest.Description,
+                nextExpectedOn,
+                daysUntilNextCharge,
+                currentAmountCents,
+                dueStatus));
         }
 
-        return detected
+        var orderedSubs = detected
             .OrderByDescending(s => s.EstimatedMonthlyCents)
             .ThenBy(s => s.MerchantNormalized, StringComparer.Ordinal)
             .ToList();
+
+        var orderedIncreases = priceIncreases
+            .OrderByDescending(p => p.AnnualImpactCents)
+            .ThenByDescending(p => p.IncreasePercent)
+            .ThenBy(p => p.MerchantNormalized, StringComparer.Ordinal)
+            .ToList();
+
+        var orderedCalendar = dueCalendar
+            .OrderBy(c => c.ExpectedOn)
+            .ThenBy(c => c.MerchantNormalized, StringComparer.Ordinal)
+            .ToList();
+
+        var monthlyTotalCents = SafeSum(orderedSubs.Select(s => s.EstimatedMonthlyCents));
+        var annualTotalCents = SafeSum(orderedSubs.Select(s => s.EstimatedAnnualCents));
+        var annualizedIncreaseImpactCents = SafeSum(orderedIncreases.Select(p => p.AnnualImpactCents));
+
+        return new SubscriptionsRadarResponse(
+            monthLabel,
+            monthlyTotalCents,
+            annualTotalCents,
+            orderedSubs.Count,
+            orderedIncreases.Count,
+            annualizedIncreaseImpactCents,
+            orderedSubs,
+            orderedIncreases,
+            orderedCalendar,
+            ignoredMerchants.OrderBy(m => m, StringComparer.Ordinal).ToList());
+    }
+
+    private static bool IsRecurringAmountSeries(
+        IReadOnlyList<long> monthlyAmounts,
+        IReadOnlyList<BankingTransactionFact> monthlyRepresentatives,
+        bool matchesSubscriptionKeyword,
+        string category)
+    {
+        if (monthlyAmounts.Count < 2)
+        {
+            return false;
+        }
+
+        var sortedAll = monthlyAmounts.OrderBy(a => a).ToList();
+        var medianAll = sortedAll[sortedAll.Count / 2];
+        if (medianAll <= 0)
+        {
+            return false;
+        }
+
+        var fullTolerance = medianAll * 0.15m;
+        if (sortedAll.All(amount => Math.Abs((decimal)amount - medianAll) <= fullTolerance))
+        {
+            return true;
+        }
+
+        var priorSorted = monthlyAmounts.Take(monthlyAmounts.Count - 1).OrderBy(a => a).ToList();
+        var priorMedian = priorSorted[priorSorted.Count / 2];
+        if (priorMedian <= 0)
+        {
+            return false;
+        }
+
+        var priorStable = priorSorted.All(amount => Math.Abs((decimal)amount - priorMedian) <= priorMedian * 0.15m);
+        if (!priorStable)
+        {
+            return false;
+        }
+
+        var latestAmount = monthlyAmounts[^1];
+        if (latestAmount < priorMedian * 0.50m || latestAmount > priorMedian * 3.00m)
+        {
+            return false;
+        }
+
+        if (monthlyAmounts.Count == 2)
+        {
+            var dayDiff = Math.Abs(monthlyRepresentatives[1].OccurredOn.Day - monthlyRepresentatives[0].OccurredOn.Day);
+            return dayDiff <= 6 ||
+                   matchesSubscriptionKeyword ||
+                   string.Equals(category, "services", StringComparison.Ordinal);
+        }
+
+        return true;
+    }
+
+    private static DateOnly ResolveReferenceDateForMonth(DateOnly monthStart, DateOnly today)
+    {
+        var monthEnd = new DateOnly(
+            monthStart.Year,
+            monthStart.Month,
+            DateTime.DaysInMonth(monthStart.Year, monthStart.Month));
+
+        if (today < monthStart)
+        {
+            return monthStart;
+        }
+
+        return today <= monthEnd ? today : monthEnd;
     }
 
     private static BudgetDto MapBudget(BudgetRow row, BankingMonthMetrics metrics)
@@ -1679,6 +2476,75 @@ internal sealed class PlanningService(
             cancellationToken: cancellationToken))).ToList();
     }
 
+    private static async Task<Dictionary<string, SubscriptionPreferenceRow>> LoadSubscriptionPreferencesAsync(
+        NpgsqlConnection connection,
+        Guid householdId,
+        CancellationToken cancellationToken)
+    {
+        var rows = await connection.QueryAsync<SubscriptionPreferenceRow>(new CommandDefinition(
+            """
+            SELECT
+                id AS Id,
+                merchant_normalized AS MerchantNormalized,
+                status AS Status,
+                expected_day AS ExpectedDay,
+                notes AS Notes,
+                updated_at AS UpdatedAt
+            FROM planning.subscription_preference
+            WHERE household_id = @HouseholdId
+            """,
+            new { HouseholdId = householdId },
+            cancellationToken: cancellationToken));
+
+        return rows.ToDictionary(r => r.MerchantNormalized, StringComparer.Ordinal);
+    }
+
+    private static async Task<EmergencyReserveConfigRow?> LoadEmergencyReserveConfigAsync(
+        NpgsqlConnection connection,
+        Guid householdId,
+        CancellationToken cancellationToken)
+    {
+        return await connection.QuerySingleOrDefaultAsync<EmergencyReserveConfigRow>(new CommandDefinition(
+            """
+            SELECT
+                target_months AS TargetMonths,
+                linked_goal_id AS LinkedGoalId,
+                include_savings_accounts AS IncludeSavingsAccounts,
+                monthly_contribution_cents AS MonthlyContributionCents
+            FROM planning.emergency_reserve
+            WHERE household_id = @HouseholdId
+            """,
+            new { HouseholdId = householdId },
+            cancellationToken: cancellationToken));
+    }
+
+    private static async Task<GoalRow?> LoadGoalByIdAsync(
+        NpgsqlConnection connection,
+        Guid householdId,
+        Guid goalId,
+        CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
+    {
+        return await connection.QuerySingleOrDefaultAsync<GoalRow>(new CommandDefinition(
+            """
+            SELECT
+                id AS Id,
+                name AS Name,
+                target_cents AS TargetCents,
+                current_cents AS CurrentCents,
+                target_date AS TargetDate,
+                is_completed AS IsCompleted,
+                created_at AS CreatedAt,
+                updated_at AS UpdatedAt
+            FROM planning.goal
+            WHERE id = @GoalId
+              AND household_id = @HouseholdId
+            """,
+            new { GoalId = goalId, HouseholdId = householdId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+    }
+
     private sealed record BudgetRow(
         Guid Id,
         string Category,
@@ -1706,4 +2572,18 @@ internal sealed class PlanningService(
         long LimitCents,
         bool IsActive,
         DateTimeOffset CreatedAt);
+
+    internal sealed record SubscriptionPreferenceRow(
+        Guid Id,
+        string MerchantNormalized,
+        string Status,
+        int? ExpectedDay,
+        string? Notes,
+        DateTimeOffset UpdatedAt);
+
+    private sealed record EmergencyReserveConfigRow(
+        int TargetMonths,
+        Guid? LinkedGoalId,
+        bool IncludeSavingsAccounts,
+        long? MonthlyContributionCents);
 }

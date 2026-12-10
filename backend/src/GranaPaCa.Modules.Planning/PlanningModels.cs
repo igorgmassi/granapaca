@@ -184,7 +184,95 @@ internal sealed record DetectedSubscriptionDto(
     DateOnly LastChargedOn,
     int AverageDayOfMonth,
     bool PossiblyUnused,
-    string? UnusedReason);
+    string? UnusedReason,
+    long? PreviousAmountCents = null,
+    long CurrentAmountCents = 0,
+    long PriceChangeCents = 0,
+    decimal PriceChangePercent = 0m,
+    bool HasPriceIncrease = false,
+    DateOnly? NextExpectedOn = null,
+    int? DaysUntilNextCharge = null,
+    string Cadence = "monthly",
+    string? PreferenceStatus = null);
+
+internal sealed record SubscriptionPriceIncreaseDto(
+    string MerchantNormalized,
+    string DisplayName,
+    long PreviousAmountCents,
+    long CurrentAmountCents,
+    long IncreaseCents,
+    decimal IncreasePercent,
+    long AnnualImpactCents,
+    DateOnly DetectedOn);
+
+internal sealed record SubscriptionDueCalendarItemDto(
+    string MerchantNormalized,
+    string DisplayName,
+    DateOnly ExpectedOn,
+    int DaysUntilDue,
+    long ExpectedAmountCents,
+    string Status);
+
+internal sealed record SubscriptionsRadarResponse(
+    string Month,
+    long MonthlyTotalCents,
+    long AnnualTotalCents,
+    int ActiveCount,
+    int PriceIncreaseCount,
+    long AnnualizedIncreaseImpactCents,
+    IReadOnlyList<DetectedSubscriptionDto> Subscriptions,
+    IReadOnlyList<SubscriptionPriceIncreaseDto> PriceIncreases,
+    IReadOnlyList<SubscriptionDueCalendarItemDto> DueCalendar,
+    IReadOnlyList<string> IgnoredMerchants);
+
+internal sealed record UpsertSubscriptionPreferenceRequest(
+    string? MerchantNormalized,
+    string? Status,
+    int? ExpectedDay,
+    string? Notes);
+
+internal sealed record SubscriptionPreferenceDto(
+    Guid Id,
+    string MerchantNormalized,
+    string Status,
+    int? ExpectedDay,
+    string? Notes,
+    DateTimeOffset UpdatedAt);
+
+internal sealed record EmergencyReserveTierDto(
+    int Months,
+    string Label,
+    string RecommendedProfile,
+    long TargetCents,
+    long MissingCents,
+    decimal ProgressPercent,
+    bool IsReached,
+    int EstimatedMonthsToReach);
+
+internal sealed record EmergencyReserveResponse(
+    long MonthlyEssentialBaselineCents,
+    int MonthsAnalyzed,
+    int SelectedTargetMonths,
+    long TargetCents,
+    long CurrentReserveCents,
+    long MissingCents,
+    decimal ProgressPercent,
+    decimal CoveredMonths,
+    long SavingsAccountsBalanceCents,
+    Guid? LinkedGoalId,
+    string? LinkedGoalName,
+    bool IncludeSavingsAccounts,
+    long? MonthlyContributionCents,
+    long SuggestedMonthlyCents,
+    int EstimatedMonthsToTarget,
+    IReadOnlyList<EmergencyReserveTierDto> Tiers);
+
+internal sealed record UpsertEmergencyReserveRequest(
+    int TargetMonths,
+    Guid? GoalId,
+    bool? CreateGoalIfMissing,
+    bool? IncludeSavingsAccounts,
+    long? MonthlyContributionCents);
 
 internal sealed record BudgetDto(
     Guid Id,
