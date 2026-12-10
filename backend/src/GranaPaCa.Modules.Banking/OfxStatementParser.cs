@@ -24,8 +24,223 @@ internal sealed record ParsedStatementTransaction(
     long AmountCents,
     string RawPayloadJson);
 
+internal sealed record BrazilianBankPreset(
+    string BankCode,
+    string InstitutionName,
+    string[] NumericCodes,
+    string[] NameAliases);
+
+internal static class BrazilianBankPresets
+{
+    public static readonly IReadOnlyList<BrazilianBankPreset> All =
+    [
+        new("0260", "Nubank", ["0260", "260"], ["nubank", "nu pagamentos", "nu financeira", "nu bank"]),
+        new("341", "Itaú", ["341", "0341"], ["itau", "itau unibanco", "banco itau", "itaucard"]),
+        new("077", "Banco Inter", ["077", "0077", "77"], ["banco inter", "inter s a", "inter sa", "intermedium", "inter"]),
+        new("237", "Bradesco", ["237", "0237"], ["bradesco", "banco bradesco", "bradescard"]),
+        new("001", "Banco do Brasil", ["001", "0001", "1"], ["banco do brasil", "bco do brasil", "bb s a", "bb sa"]),
+        new("033", "Santander", ["033", "0033", "33"], ["santander", "banco santander", "santander brasil"]),
+        new("336", "C6 Bank", ["336", "0336"], ["c6 bank", "banco c6", "c6 s a", "c6 sa", "c6bank"]),
+        new("348", "XP", ["348", "0348", "102", "0102"], ["banco xp", "xp investimentos", "xp cctvm", "cartao xp", "xp"]),
+        new("208", "BTG Pactual", ["208", "0208"], ["btg pactual", "banco btg", "btg"])
+    ];
+
+    public static BrazilianBankPreset? FindByBankCode(string? bankCode)
+    {
+        if (string.IsNullOrWhiteSpace(bankCode))
+        {
+            return null;
+        }
+
+        var digits = new string(bankCode.Where(char.IsDigit).ToArray());
+        if (digits.Length == 0)
+        {
+            return null;
+        }
+
+        var trimmedZeroes = digits.TrimStart('0');
+        if (trimmedZeroes.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (var preset in All)
+        {
+            foreach (var code in preset.NumericCodes)
+            {
+                if (string.Equals(code, digits, StringComparison.Ordinal) ||
+                    string.Equals(code.TrimStart('0'), trimmedZeroes, StringComparison.Ordinal))
+                {
+                    return preset;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public static BrazilianBankPreset? FindByText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var normalized = MerchantNormalizer.NormalizeDescription(text);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return null;
+        }
+
+        foreach (var preset in All)
+        {
+            foreach (var alias in preset.NameAliases)
+            {
+                if (ContainsWholePhrase(normalized, alias))
+                {
+                    return preset;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public static bool IsGenericOrNumericOrg(string? orgName)
+    {
+        if (string.IsNullOrWhiteSpace(orgName))
+        {
+            return true;
+        }
+
+        var trimmed = orgName.Trim();
+        if (trimmed.All(ch => char.IsDigit(ch) || ch is '-' or '.' or ' '))
+        {
+            return true;
+        }
+
+        var normalized = MerchantNormalizer.NormalizeDescription(trimmed);
+        return normalized is "banco" or "bank" or "ofx" or "n a" or "na" or "null" or "unknown";
+    }
+
+    private static bool ContainsWholePhrase(string text, string phrase)
+    {
+        var searchStart = 0;
+        while (searchStart <= text.Length - phrase.Length)
+        {
+            var idx = text.IndexOf(phrase, searchStart, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            var startOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
+            var endIdx = idx + phrase.Length;
+            var endOk = endIdx == text.Length || !char.IsLetterOrDigit(text[endIdx]);
+            if (startOk && endOk)
+            {
+                return true;
+            }
+
+            searchStart = idx + 1;
+        }
+
+        return false;
+    }
+}
+
 internal static class StatementIdHelper
 {
+    private static readonly string[] OperationalMerchantPrefixes =
+    [
+        "transferencia enviada pelo pix ",
+        "transferencia recebida pelo pix ",
+        "transferencia pix enviada ",
+        "transferencia pix recebida ",
+        "transferencia enviada ",
+        "transferencia recebida ",
+        "transferencia pix ",
+        "compra no debito ",
+        "compra debito ",
+        "compra no credito ",
+        "compra credito ",
+        "compra com cartao ",
+        "compra cartao ",
+        "compra ",
+        "pagamento efetuado ",
+        "pagamento de boleto ",
+        "pagamento ",
+        "pix enviado ",
+        "pix recebido ",
+        "pix transf ",
+        "pix ",
+        "ted enviada ",
+        "ted recebida ",
+        "ted ",
+        "doc enviado ",
+        "doc recebido ",
+        "doc ",
+        "debito automatico ",
+        "debito ",
+        "credito ",
+        "estorno ",
+        "pgto ",
+        "pag ",
+        "rshop ",
+        "sispag ",
+        "mov ",
+        "cp "
+    ];
+
+    public static string NormalizeMerchantForDeduplication(string description)
+    {
+        var normalized = MerchantNormalizer.NormalizeDescription(description);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return string.Empty;
+        }
+
+        var current = normalized;
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (var prefix in OperationalMerchantPrefixes)
+            {
+                if (current.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    var remainder = current[prefix.Length..].Trim();
+                    if (remainder.Length >= 2)
+                    {
+                        current = remainder;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return current.Length > 0 ? current : normalized;
+    }
+
+    public static string ComputeDeduplicationKey(
+        DateOnly occurredOn,
+        long amountCents,
+        string description,
+        int occurrenceIndex = 0)
+    {
+        var normalizedMerchant = NormalizeMerchantForDeduplication(description);
+        var canonical = string.Join(
+            '|',
+            occurredOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            amountCents.ToString(CultureInfo.InvariantCulture),
+            normalizedMerchant,
+            occurrenceIndex.ToString(CultureInfo.InvariantCulture));
+
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        return Convert.ToHexStringLower(hashBytes);
+    }
+
     public static string ComputeDeterministicHash(
         DateOnly occurredOn,
         long amountCents,
@@ -100,6 +315,18 @@ internal static partial class OfxStatementParser
         var fiBlock = GetBlock(body, "FI");
         var orgName = fiBlock is not null ? GetLeafTag(fiBlock, "ORG") : GetLeafTag(body, "ORG");
 
+        var bankPreset = BrazilianBankPresets.FindByBankCode(bankId)
+            ?? BrazilianBankPresets.FindByText(orgName);
+        if (bankPreset is not null)
+        {
+            bankId ??= bankPreset.BankCode;
+            if (BrazilianBankPresets.IsGenericOrNumericOrg(orgName) ||
+                BrazilianBankPresets.FindByText(orgName) is not null)
+            {
+                orgName = bankPreset.InstitutionName;
+            }
+        }
+
         var detectedKind = ResolveAccountKind(isCreditCard, acctType);
 
         long? ledgerBalanceCents = null;
@@ -124,6 +351,16 @@ internal static partial class OfxStatementParser
         if (txBlocks.Count > MaxTransactions)
         {
             return (false, $"O arquivo OFX excede o limite máximo de {MaxTransactions} transações por importação.", null);
+        }
+
+        var fitIdCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < txBlocks.Count; index++)
+        {
+            var candidateFitId = GetLeafTag(txBlocks[index], "FITID");
+            if (!IsPlaceholderFitId(candidateFitId))
+            {
+                fitIdCounts[candidateFitId!] = fitIdCounts.GetValueOrDefault(candidateFitId!, 0) + 1;
+            }
         }
 
         var transactions = new List<ParsedStatementTransaction>(txBlocks.Count);
@@ -164,17 +401,18 @@ internal static partial class OfxStatementParser
             var description = BuildDescription(name, memo, trnType);
 
             string externalId;
-            if (!string.IsNullOrWhiteSpace(fitId))
+            if (!IsPlaceholderFitId(fitId) &&
+                fitIdCounts.GetValueOrDefault(fitId!, 0) == 1)
             {
                 externalId = $"ofx:{fitId}";
             }
             else
             {
-                var normDesc = MerchantNormalizer.NormalizeDescription(description);
-                var key = (occurredOn, amountCents, normDesc);
+                var normMerchant = StatementIdHelper.NormalizeMerchantForDeduplication(description);
+                var key = (occurredOn, amountCents, normMerchant);
                 var occurrenceIndex = fallbackOccurrences.GetValueOrDefault(key, 0);
                 fallbackOccurrences[key] = occurrenceIndex + 1;
-                externalId = $"ofx:hash:{StatementIdHelper.ComputeDeterministicHash(occurredOn, amountCents, description, occurrenceIndex)}";
+                externalId = $"ofx:hash:{StatementIdHelper.ComputeDeduplicationKey(occurredOn, amountCents, description, occurrenceIndex)}";
             }
 
             var rawPayloadJson = JsonSerializer.Serialize(new
@@ -523,25 +761,93 @@ internal static partial class OfxStatementParser
         return false;
     }
 
+    private static bool IsPlaceholderFitId(string? fitId)
+    {
+        if (string.IsNullOrWhiteSpace(fitId))
+        {
+            return true;
+        }
+
+        var trimmed = fitId.Trim();
+        if (trimmed.All(ch => ch == '0'))
+        {
+            return true;
+        }
+
+        return trimmed.ToUpperInvariant() is "N/A" or "NA" or "NULL" or "NONE" or "-" or "--" or "SEM FITID";
+    }
+
     private static bool TryParseOfxAmount(string raw, out long cents, out string? error)
     {
         cents = 0;
         error = null;
-        var trimmed = raw.Trim().Replace(" ", string.Empty, StringComparison.Ordinal);
+        var trimmed = raw.Trim()
+            .Replace("R$", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("\u00A0", string.Empty, StringComparison.Ordinal)
+            .Replace(" ", string.Empty, StringComparison.Ordinal);
         if (trimmed.Length == 0)
         {
             error = "valor vazio.";
             return false;
         }
 
-        // Standard OFX uses '.' as decimal separator, though some Brazilian exports emit ','.
-        if (trimmed.Contains(',') && !trimmed.Contains('.') && trimmed.Count(c => c == ',') == 1)
+        var sign = string.Empty;
+        if (trimmed[0] is '+' or '-')
         {
-            trimmed = trimmed.Replace(',', '.');
+            sign = trimmed[0] == '-' ? "-" : string.Empty;
+            trimmed = trimmed[1..];
+        }
+
+        if (trimmed.Length == 0)
+        {
+            error = $"formato numérico inválido ('{raw}').";
+            return false;
+        }
+
+        var lastDot = trimmed.LastIndexOf('.');
+        var lastComma = trimmed.LastIndexOf(',');
+        string normalized;
+
+        if (lastDot >= 0 && lastComma >= 0)
+        {
+            if (lastComma > lastDot)
+            {
+                if (!OfxBrazilianGroupedDecimalRegex().IsMatch(trimmed))
+                {
+                    error = $"formato numérico inválido ('{raw}').";
+                    return false;
+                }
+
+                normalized = trimmed.Replace(".", string.Empty, StringComparison.Ordinal).Replace(',', '.');
+            }
+            else
+            {
+                if (!OfxUsGroupedDecimalRegex().IsMatch(trimmed))
+                {
+                    error = $"formato numérico inválido ('{raw}').";
+                    return false;
+                }
+
+                normalized = trimmed.Replace(",", string.Empty, StringComparison.Ordinal);
+            }
+        }
+        else if (lastComma >= 0)
+        {
+            if (trimmed.Count(c => c == ',') != 1)
+            {
+                error = $"formato numérico inválido ('{raw}').";
+                return false;
+            }
+
+            normalized = trimmed.Replace(',', '.');
+        }
+        else
+        {
+            normalized = trimmed;
         }
 
         if (!decimal.TryParse(
-                trimmed,
+                sign + normalized,
                 NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture,
                 out var amount))
@@ -572,4 +878,10 @@ internal static partial class OfxStatementParser
 
     [GeneratedRegex(@"^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d+)?)?(?:\[([+-]?\d+(?:[:.]\d+)?)(?::[^\]]*)?\])?$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OfxDateRegex();
+
+    [GeneratedRegex(@"^\d{1,3}(?:\.\d{3})+,\d+$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex OfxBrazilianGroupedDecimalRegex();
+
+    [GeneratedRegex(@"^\d{1,3}(?:,\d{3})+\.\d+$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex OfxUsGroupedDecimalRegex();
 }

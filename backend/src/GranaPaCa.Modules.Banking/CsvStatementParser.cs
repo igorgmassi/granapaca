@@ -10,9 +10,9 @@ internal static partial class CsvStatementParser
 {
     private const int MaxTransactions = 10_000;
     private const int MaxColumnsPerRow = 64;
-    private const int MaxHeaderScanRows = 15;
+    private const int MaxHeaderScanRows = 30;
 
-    private static readonly HashSet<string> DateHeaders = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> PrimaryDateHeaders = new(StringComparer.Ordinal)
     {
         "data",
         "date",
@@ -24,9 +24,19 @@ internal static partial class CsvStatementParser
         "data operacao",
         "data compra",
         "data da compra",
+        "data de compra",
+        "data e hora",
+        "data hora",
         "dt",
         "dt lancamento",
         "occurred on"
+    };
+
+    private static readonly HashSet<string> SecondaryDateHeaders = new(StringComparer.Ordinal)
+    {
+        "data contabil",
+        "data do balancete",
+        "data balancete"
     };
 
     private static readonly HashSet<string> DescriptionHeaders = new(StringComparer.Ordinal)
@@ -41,7 +51,8 @@ internal static partial class CsvStatementParser
         "memo",
         "detalhes",
         "nome",
-        "discriminacao"
+        "discriminacao",
+        "transacao"
     };
 
     private static readonly HashSet<string> AmountHeaders = new(StringComparer.Ordinal)
@@ -49,11 +60,41 @@ internal static partial class CsvStatementParser
         "valor",
         "amount",
         "valor r",
+        "valor em r",
         "valor brl",
+        "valor em brl",
         "valor em reais",
         "quantia",
         "montante",
         "valor total"
+    };
+
+    private static readonly HashSet<string> CreditHeaders = new(StringComparer.Ordinal)
+    {
+        "credito",
+        "credito r",
+        "entrada",
+        "entrada r",
+        "valor credito"
+    };
+
+    private static readonly HashSet<string> DebitHeaders = new(StringComparer.Ordinal)
+    {
+        "debito",
+        "debito r",
+        "saida",
+        "saida r",
+        "valor debito"
+    };
+
+    private static readonly HashSet<string> TypeHeaders = new(StringComparer.Ordinal)
+    {
+        "tipo",
+        "tipo lancamento",
+        "tipo de lancamento",
+        "natureza",
+        "d c",
+        "dc"
     };
 
     private static readonly HashSet<string> ExternalIdHeaders = new(StringComparer.Ordinal)
@@ -75,6 +116,46 @@ internal static partial class CsvStatementParser
         "d-M-yyyy"
     ];
 
+    private static readonly string[] DateTimeFormats =
+    [
+        "dd/MM/yyyy HH:mm:ss",
+        "dd/MM/yyyy HH:mm",
+        "d/M/yyyy HH:mm:ss",
+        "d/M/yyyy HH:mm",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm"
+    ];
+
+    private sealed record HeaderLayout(
+        char Delimiter,
+        int HeaderRowIndex,
+        int DateCol,
+        int DescriptionCol,
+        int SecondaryDescriptionCol,
+        int AmountCol,
+        int CreditCol,
+        int DebitCol,
+        int TypeCol,
+        int ExternalIdCol,
+        IReadOnlyList<string> NormalizedHeaders);
+
+    private sealed record CsvMetadata(
+        string? BankId,
+        string? AccountId,
+        string? AccountKind,
+        string? InstitutionName,
+        long? LedgerBalanceCents,
+        bool IsCreditCardBillPreset);
+
+    private sealed record RawParsedCsvRow(
+        int LineNumber,
+        DateOnly OccurredOn,
+        string Description,
+        long AmountCents,
+        string RawDate,
+        string RawAmount,
+        string? RawExternalId);
+
     public static (bool Ok, string? Error, ParsedStatement? Statement) Parse(
         string content,
         TimeZoneInfo instanceTimeZone)
@@ -88,12 +169,7 @@ internal static partial class CsvStatementParser
 
         if (!TryDetectDelimiterAndHeader(
                 cleaned,
-                out var delimiter,
-                out var headerRowIndex,
-                out var dateCol,
-                out var descriptionCol,
-                out var amountCol,
-                out var externalIdCol,
+                out var layout,
                 out var headerError))
         {
             return (false, headerError ?? "Cabeçalho CSV inválido: informe colunas de Data, Descrição e Valor.", null);
@@ -101,8 +177,8 @@ internal static partial class CsvStatementParser
 
         if (!TryParseCsvRecords(
                 cleaned,
-                delimiter,
-                maxRecords: headerRowIndex + 1 + MaxTransactions + 5000,
+                layout.Delimiter,
+                maxRecords: layout.HeaderRowIndex + 1 + MaxTransactions + 5000,
                 maxColumns: MaxColumnsPerRow,
                 stopAtMaxRecords: false,
                 out var records,
@@ -111,10 +187,10 @@ internal static partial class CsvStatementParser
             return (false, parseLimitError, null);
         }
 
-        var transactions = new List<ParsedStatementTransaction>();
-        var occurrenceCounts = new Dictionary<(DateOnly, long, string), int>();
+        var metadata = ExtractMetadata(records, layout);
+        var rawRows = new List<RawParsedCsvRow>();
 
-        for (var i = headerRowIndex + 1; i < records.Count; i++)
+        for (var i = layout.HeaderRowIndex + 1; i < records.Count; i++)
         {
             var row = records[i];
             if (IsBlankRow(row))
@@ -122,23 +198,41 @@ internal static partial class CsvStatementParser
                 continue;
             }
 
-            if (transactions.Count >= MaxTransactions)
+            var lineNumber = i + 1;
+            var rawDate = layout.DateCol < row.Count ? row[layout.DateCol].Trim() : string.Empty;
+            var primaryDesc = layout.DescriptionCol < row.Count ? row[layout.DescriptionCol].Trim() : string.Empty;
+            var secondaryDesc = layout.SecondaryDescriptionCol >= 0 && layout.SecondaryDescriptionCol < row.Count
+                ? row[layout.SecondaryDescriptionCol].Trim()
+                : string.Empty;
+            var rawDescription = CombineDescription(primaryDesc, secondaryDesc);
+
+            if (IsSummaryOrFooterRow(row, rawDate, rawDescription))
+            {
+                continue;
+            }
+
+            if (rawRows.Count >= MaxTransactions)
             {
                 return (false, $"O arquivo CSV excede o limite máximo de {MaxTransactions} transações por importação.", null);
             }
 
-            var lineNumber = i + 1;
-            var maxRequiredCol = Math.Max(dateCol, Math.Max(descriptionCol, amountCol));
+            var maxRequiredCol = Math.Max(layout.DateCol, layout.DescriptionCol);
+            if (layout.AmountCol >= 0)
+            {
+                maxRequiredCol = Math.Max(maxRequiredCol, layout.AmountCol);
+            }
+            else
+            {
+                maxRequiredCol = Math.Max(maxRequiredCol, Math.Max(layout.CreditCol, layout.DebitCol));
+            }
+
             if (row.Count <= maxRequiredCol)
             {
                 return (false, $"Linha {lineNumber} do CSV não possui todas as colunas esperadas.", null);
             }
 
-            var rawDate = row[dateCol].Trim();
-            var rawDescription = row[descriptionCol].Trim();
-            var rawAmount = row[amountCol].Trim();
-            var rawExternalId = externalIdCol >= 0 && externalIdCol < row.Count
-                ? row[externalIdCol].Trim()
+            var rawExternalId = layout.ExternalIdCol >= 0 && layout.ExternalIdCol < row.Count
+                ? row[layout.ExternalIdCol].Trim()
                 : null;
 
             if (!TryParseCsvDate(rawDate, instanceTimeZone, out var occurredOn))
@@ -151,56 +245,104 @@ internal static partial class CsvStatementParser
                 return (false, $"Descrição vazia na linha {lineNumber} do CSV.", null);
             }
 
-            if (!TryParseBrazilianOrIsoAmount(rawAmount, out var amountCents, out var amountError))
+            long amountCents;
+            string rawAmount;
+            if (layout.AmountCol >= 0)
             {
-                return (false, $"Valor inválido na linha {lineNumber} do CSV: {amountError}", null);
-            }
+                rawAmount = row[layout.AmountCol].Trim();
+                if (!TryParseBrazilianOrIsoAmount(rawAmount, out amountCents, out var amountError))
+                {
+                    return (false, $"Valor inválido na linha {lineNumber} do CSV: {amountError}", null);
+                }
 
-            string externalId;
-            if (!string.IsNullOrWhiteSpace(rawExternalId))
-            {
-                externalId = $"csv:id:{rawExternalId}";
+                if (layout.TypeCol >= 0 && layout.TypeCol < row.Count)
+                {
+                    amountCents = ApplyEntryTypeSign(amountCents, row[layout.TypeCol]);
+                }
             }
             else
             {
-                var normalizedDesc = MerchantNormalizer.NormalizeDescription(rawDescription);
-                var key = (occurredOn, amountCents, normalizedDesc);
+                var rawCredit = row[layout.CreditCol].Trim();
+                var rawDebit = row[layout.DebitCol].Trim();
+                if (!TryParseCreditDebitAmounts(rawCredit, rawDebit, out amountCents, out rawAmount, out var amountError))
+                {
+                    return (false, $"Valor inválido na linha {lineNumber} do CSV: {amountError}", null);
+                }
+            }
+
+            rawRows.Add(new RawParsedCsvRow(
+                lineNumber,
+                occurredOn,
+                rawDescription,
+                amountCents,
+                rawDate,
+                rawAmount,
+                rawExternalId));
+        }
+
+        if (rawRows.Count == 0)
+        {
+            return (false, "Nenhuma transação encontrada no arquivo CSV.", null);
+        }
+
+        if (metadata.IsCreditCardBillPreset && ShouldNormalizePositiveCardBillSigns(rawRows))
+        {
+            for (var i = 0; i < rawRows.Count; i++)
+            {
+                if (rawRows[i].AmountCents == long.MinValue)
+                {
+                    return (false, $"Valor inválido na linha {rawRows[i].LineNumber} do CSV: valor excede o limite suportado.", null);
+                }
+
+                rawRows[i] = rawRows[i] with { AmountCents = -rawRows[i].AmountCents };
+            }
+        }
+
+        var transactions = new List<ParsedStatementTransaction>(rawRows.Count);
+        var occurrenceCounts = new Dictionary<(DateOnly, long, string), int>();
+
+        foreach (var item in rawRows)
+        {
+            string externalId;
+            if (!string.IsNullOrWhiteSpace(item.RawExternalId))
+            {
+                externalId = $"csv:id:{item.RawExternalId}";
+            }
+            else
+            {
+                var normalizedMerchant = StatementIdHelper.NormalizeMerchantForDeduplication(item.Description);
+                var key = (item.OccurredOn, item.AmountCents, normalizedMerchant);
                 var occurrenceIndex = occurrenceCounts.GetValueOrDefault(key, 0);
                 occurrenceCounts[key] = occurrenceIndex + 1;
-                externalId = $"csv:{StatementIdHelper.ComputeDeterministicHash(occurredOn, amountCents, rawDescription, occurrenceIndex)}";
+                externalId = $"csv:{StatementIdHelper.ComputeDeduplicationKey(item.OccurredOn, item.AmountCents, item.Description, occurrenceIndex)}";
             }
 
             var rawPayloadJson = JsonSerializer.Serialize(new
             {
                 format = "csv",
-                delimiter = delimiter.ToString(),
-                lineNumber,
-                date = rawDate,
-                description = rawDescription,
-                amount = rawAmount,
-                externalId = rawExternalId
+                delimiter = layout.Delimiter.ToString(),
+                lineNumber = item.LineNumber,
+                date = item.RawDate,
+                description = item.Description,
+                amount = item.RawAmount,
+                externalId = item.RawExternalId
             });
 
             transactions.Add(new ParsedStatementTransaction(
                 externalId,
-                occurredOn,
-                rawDescription,
-                amountCents,
+                item.OccurredOn,
+                item.Description,
+                item.AmountCents,
                 rawPayloadJson));
-        }
-
-        if (transactions.Count == 0)
-        {
-            return (false, "Nenhuma transação encontrada no arquivo CSV.", null);
         }
 
         var statement = new ParsedStatement(
             "csv",
-            BankId: null,
-            AccountId: null,
-            AccountKind: null,
-            InstitutionName: null,
-            LedgerBalanceCents: null,
+            BankId: metadata.BankId,
+            AccountId: metadata.AccountId,
+            AccountKind: metadata.AccountKind,
+            InstitutionName: metadata.InstitutionName,
+            LedgerBalanceCents: metadata.LedgerBalanceCents,
             Transactions: transactions);
 
         return (true, null, statement);
@@ -208,31 +350,17 @@ internal static partial class CsvStatementParser
 
     private static bool TryDetectDelimiterAndHeader(
         string content,
-        out char detectedDelimiter,
-        out int headerRowIndex,
-        out int dateCol,
-        out int descriptionCol,
-        out int amountCol,
-        out int externalIdCol,
+        out HeaderLayout layout,
         out string? error)
     {
-        detectedDelimiter = ';';
-        headerRowIndex = -1;
-        dateCol = -1;
-        descriptionCol = -1;
-        amountCol = -1;
-        externalIdCol = -1;
+        layout = default!;
         error = null;
 
-        var firstLine = GetFirstNonEmptyLine(content);
-        var semicolonCount = CountUnquoted(firstLine, ';');
-        var commaCount = CountUnquoted(firstLine, ',');
-
+        var (semicolonCount, commaCount) = CountDelimitersInSampleLines(content);
         char[] candidates = semicolonCount >= commaCount ? [';', ','] : [',', ';'];
 
         foreach (var candidate in candidates)
         {
-            // Only parse the first 15 records while probing delimiters so large files are parsed once (BANK-M03).
             if (!TryParseCsvRecords(content, candidate, maxRecords: MaxHeaderScanRows, maxColumns: MaxColumnsPerRow, stopAtMaxRecords: true, out var previewRecords, out var previewError))
             {
                 error = previewError;
@@ -248,24 +376,55 @@ internal static partial class CsvStatementParser
                 }
 
                 var dCol = -1;
+                var fallbackDateCol = -1;
                 var descCol = -1;
+                var secondaryDescCol = -1;
                 var amtCol = -1;
+                var creditCol = -1;
+                var debitCol = -1;
+                var typeCol = -1;
                 var idCol = -1;
+                var normalizedHeaders = new string[row.Count];
 
                 for (var c = 0; c < row.Count; c++)
                 {
                     var normHeader = MerchantNormalizer.NormalizeDescription(row[c]);
-                    if (dCol < 0 && DateHeaders.Contains(normHeader))
+                    normalizedHeaders[c] = normHeader;
+
+                    if (dCol < 0 && PrimaryDateHeaders.Contains(normHeader))
                     {
                         dCol = c;
                     }
-                    else if (descCol < 0 && DescriptionHeaders.Contains(normHeader))
+                    else if (fallbackDateCol < 0 && SecondaryDateHeaders.Contains(normHeader))
                     {
-                        descCol = c;
+                        fallbackDateCol = c;
+                    }
+                    else if (DescriptionHeaders.Contains(normHeader))
+                    {
+                        if (descCol < 0)
+                        {
+                            descCol = c;
+                        }
+                        else if (secondaryDescCol < 0)
+                        {
+                            secondaryDescCol = c;
+                        }
                     }
                     else if (amtCol < 0 && AmountHeaders.Contains(normHeader))
                     {
                         amtCol = c;
+                    }
+                    else if (creditCol < 0 && CreditHeaders.Contains(normHeader))
+                    {
+                        creditCol = c;
+                    }
+                    else if (debitCol < 0 && DebitHeaders.Contains(normHeader))
+                    {
+                        debitCol = c;
+                    }
+                    else if (typeCol < 0 && TypeHeaders.Contains(normHeader))
+                    {
+                        typeCol = c;
                     }
                     else if (idCol < 0 && ExternalIdHeaders.Contains(normHeader))
                     {
@@ -273,14 +432,23 @@ internal static partial class CsvStatementParser
                     }
                 }
 
-                if (dCol >= 0 && descCol >= 0 && amtCol >= 0)
+                var resolvedDateCol = dCol >= 0 ? dCol : fallbackDateCol;
+                var hasAmountColumns = amtCol >= 0 || (creditCol >= 0 && debitCol >= 0);
+
+                if (resolvedDateCol >= 0 && descCol >= 0 && hasAmountColumns)
                 {
-                    detectedDelimiter = candidate;
-                    headerRowIndex = r;
-                    dateCol = dCol;
-                    descriptionCol = descCol;
-                    amountCol = amtCol;
-                    externalIdCol = idCol;
+                    layout = new HeaderLayout(
+                        candidate,
+                        r,
+                        resolvedDateCol,
+                        descCol,
+                        secondaryDescCol,
+                        amtCol,
+                        creditCol,
+                        debitCol,
+                        typeCol,
+                        idCol,
+                        normalizedHeaders);
                     return true;
                 }
             }
@@ -289,18 +457,355 @@ internal static partial class CsvStatementParser
         return false;
     }
 
-    private static string GetFirstNonEmptyLine(string content)
+    private static (int Semicolons, int Commas) CountDelimitersInSampleLines(string content)
     {
+        var semicolons = 0;
+        var commas = 0;
+        var sampled = 0;
         using var reader = new StringReader(content);
-        while (reader.ReadLine() is { } line)
+        while (sampled < 10 && reader.ReadLine() is { } line)
         {
-            if (!string.IsNullOrWhiteSpace(line))
+            if (string.IsNullOrWhiteSpace(line))
             {
-                return line;
+                continue;
+            }
+
+            semicolons += CountUnquoted(line, ';');
+            commas += CountUnquoted(line, ',');
+            sampled++;
+        }
+
+        return (semicolons, commas);
+    }
+
+    private static CsvMetadata ExtractMetadata(List<List<string>> records, HeaderLayout layout)
+    {
+        BrazilianBankPreset? detectedBank = null;
+        string? accountId = null;
+        string? accountKind = null;
+        long? ledgerBalanceCents = null;
+
+        for (var r = 0; r < layout.HeaderRowIndex && r < records.Count; r++)
+        {
+            var row = records[r];
+            if (IsBlankRow(row))
+            {
+                continue;
+            }
+
+            var joinedRow = string.Join(" ", row.Where(c => !string.IsNullOrWhiteSpace(c)));
+            detectedBank ??= BrazilianBankPresets.FindByText(joinedRow);
+
+            var normalizedRow = MerchantNormalizer.NormalizeDescription(joinedRow);
+            if (accountKind is null)
+            {
+                if (normalizedRow.Contains("fatura", StringComparison.Ordinal) ||
+                    normalizedRow.Contains("cartao", StringComparison.Ordinal))
+                {
+                    accountKind = "credit_card";
+                }
+                else if (normalizedRow.Contains("poupanca", StringComparison.Ordinal))
+                {
+                    accountKind = "savings";
+                }
+                else if (normalizedRow.Contains("conta corrente", StringComparison.Ordinal))
+                {
+                    accountKind = "checking";
+                }
+            }
+
+            for (var c = 0; c < row.Count; c++)
+            {
+                var cell = row[c].Trim();
+                if (string.IsNullOrEmpty(cell))
+                {
+                    continue;
+                }
+
+                var normCell = MerchantNormalizer.NormalizeDescription(cell);
+                var nextCell = c + 1 < row.Count ? row[c + 1].Trim() : string.Empty;
+
+                if (accountId is null &&
+                    (normCell is "conta" or "conta corrente" or "numero da conta" or "n conta" ||
+                     normCell.StartsWith("conta ", StringComparison.Ordinal)))
+                {
+                    var extracted = ExtractMetadataValue(cell, nextCell);
+                    if (!string.IsNullOrWhiteSpace(extracted) && extracted.Any(char.IsDigit))
+                    {
+                        accountId = extracted;
+                    }
+                }
+
+                if (ledgerBalanceCents is null &&
+                    (normCell is "saldo" or "saldo atual" or "saldo disponivel" or "saldo final" ||
+                     normCell.StartsWith("saldo ", StringComparison.Ordinal)))
+                {
+                    var rawBalance = ExtractMetadataValue(cell, nextCell);
+                    if (!string.IsNullOrWhiteSpace(rawBalance) &&
+                        TryParseBrazilianOrIsoAmount(rawBalance, out var parsedBalance, out _))
+                    {
+                        ledgerBalanceCents = parsedBalance;
+                    }
+                }
             }
         }
 
-        return string.Empty;
+        var headers = new HashSet<string>(layout.NormalizedHeaders, StringComparer.Ordinal);
+        var isCreditCardBillPreset = false;
+
+        if (headers.Contains("date") && headers.Contains("title") && headers.Contains("amount"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("0260");
+            accountKind ??= "credit_card";
+            isCreditCardBillPreset = true;
+        }
+        else if (headers.Contains("data") && headers.Contains("valor") &&
+                 headers.Contains("identificador") && headers.Contains("descricao"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("0260");
+            accountKind ??= "checking";
+        }
+        else if (headers.Contains("data de compra") &&
+                 (headers.Contains("nome no cartao") || headers.Contains("final do cartao") || headers.Contains("valor em us")))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("336");
+            accountKind ??= "credit_card";
+            isCreditCardBillPreset = true;
+        }
+        else if (headers.Contains("data lancamento") && headers.Contains("data contabil") &&
+                 headers.Contains("titulo") && headers.Contains("descricao"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("336");
+            accountKind ??= "checking";
+        }
+        else if (headers.Contains("estabelecimento") && headers.Contains("portador") && headers.Contains("parcela"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("348");
+            accountKind ??= "credit_card";
+            isCreditCardBillPreset = true;
+        }
+        else if (headers.Contains("data e hora") && headers.Contains("transacao") && headers.Contains("descricao"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("208");
+            accountKind ??= "checking";
+        }
+        else if (headers.Contains("data lancamento") && headers.Contains("historico") &&
+                 headers.Contains("descricao") && headers.Contains("saldo"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("077");
+            accountKind ??= "checking";
+        }
+        else if (headers.Contains("tipo lancamento") &&
+                 (headers.Contains("dependencia origem") || headers.Contains("data do balancete") ||
+                  headers.Contains("numero do documento") || headers.Contains("n documento")))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("001");
+            accountKind ??= "checking";
+        }
+        else if (headers.Contains("docto") && layout.CreditCol >= 0 && layout.DebitCol >= 0)
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("237");
+            accountKind ??= "checking";
+        }
+        else if (headers.Contains("ag origem") && headers.Contains("lancamento"))
+        {
+            detectedBank ??= BrazilianBankPresets.FindByBankCode("341");
+            accountKind ??= "checking";
+        }
+
+        return new CsvMetadata(
+            detectedBank?.BankCode,
+            accountId,
+            accountKind,
+            detectedBank?.InstitutionName,
+            ledgerBalanceCents,
+            isCreditCardBillPreset);
+    }
+
+    private static string? ExtractMetadataValue(string labelCell, string nextCell)
+    {
+        var colonIdx = labelCell.IndexOf(':');
+        if (colonIdx >= 0 && colonIdx + 1 < labelCell.Length)
+        {
+            var inlineVal = labelCell[(colonIdx + 1)..].Trim();
+            if (!string.IsNullOrWhiteSpace(inlineVal))
+            {
+                return inlineVal;
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(nextCell) ? null : nextCell;
+    }
+
+    private static string CombineDescription(string primary, string secondary)
+    {
+        if (!string.IsNullOrWhiteSpace(primary) && !string.IsNullOrWhiteSpace(secondary))
+        {
+            if (secondary.Contains(primary, StringComparison.OrdinalIgnoreCase))
+            {
+                return secondary;
+            }
+
+            if (primary.Contains(secondary, StringComparison.OrdinalIgnoreCase))
+            {
+                return primary;
+            }
+
+            return $"{primary} - {secondary}";
+        }
+
+        return !string.IsNullOrWhiteSpace(primary) ? primary : secondary;
+    }
+
+    private static bool IsSummaryOrFooterRow(List<string> row, string rawDate, string rawDescription)
+    {
+        var normDesc = MerchantNormalizer.NormalizeDescription(rawDescription);
+        if (IsExplicitSummaryLabel(normDesc))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(rawDate))
+        {
+            foreach (var cell in row)
+            {
+                if (!string.IsNullOrWhiteSpace(cell))
+                {
+                    return IsExplicitSummaryLabel(MerchantNormalizer.NormalizeDescription(cell));
+                }
+            }
+        }
+
+        return IsExplicitSummaryLabel(MerchantNormalizer.NormalizeDescription(rawDate));
+    }
+
+    private static bool IsExplicitSummaryLabel(string normalized) =>
+        normalized is "saldo anterior"
+            or "saldo do dia"
+            or "saldo final"
+            or "saldo atual"
+            or "saldo disponivel"
+            or "saldo bloqueado"
+            or "saldo em conta"
+            or "s a l d o"
+            or "saldo"
+            or "total"
+            or "total geral"
+            or "total de lancamentos"
+            or "total da fatura"
+            or "total fatura"
+            or "subtotal";
+
+    private static long ApplyEntryTypeSign(long amountCents, string rawType)
+    {
+        if (amountCents == 0 || amountCents == long.MinValue)
+        {
+            return amountCents;
+        }
+
+        var normalized = MerchantNormalizer.NormalizeDescription(rawType);
+        return normalized switch
+        {
+            "d" or "debito" or "saida" or "s" or "compra" or "pagamento" => -Math.Abs(amountCents),
+            "c" or "credito" or "entrada" or "e" => Math.Abs(amountCents),
+            _ => amountCents
+        };
+    }
+
+    private static bool TryParseCreditDebitAmounts(
+        string rawCredit,
+        string rawDebit,
+        out long amountCents,
+        out string rawAmount,
+        out string? error)
+    {
+        amountCents = 0;
+        rawAmount = string.Empty;
+        error = null;
+
+        var hasCredit = !IsEmptyOrDashAmount(rawCredit);
+        var hasDebit = !IsEmptyOrDashAmount(rawDebit);
+
+        if (!hasCredit && !hasDebit)
+        {
+            error = "valor vazio nas colunas de crédito e débito.";
+            return false;
+        }
+
+        long creditCents = 0;
+        if (hasCredit)
+        {
+            if (!TryParseBrazilianOrIsoAmount(rawCredit, out creditCents, out error))
+            {
+                return false;
+            }
+        }
+
+        long debitCents = 0;
+        if (hasDebit)
+        {
+            if (!TryParseBrazilianOrIsoAmount(rawDebit, out debitCents, out error))
+            {
+                return false;
+            }
+        }
+
+        if (creditCents != 0)
+        {
+            amountCents = Math.Abs(creditCents);
+            rawAmount = rawCredit;
+            return true;
+        }
+
+        if (debitCents != 0)
+        {
+            amountCents = -Math.Abs(debitCents);
+            rawAmount = rawDebit;
+            return true;
+        }
+
+        amountCents = 0;
+        rawAmount = hasCredit ? rawCredit : rawDebit;
+        return true;
+    }
+
+    private static bool IsEmptyOrDashAmount(string raw) =>
+        string.IsNullOrWhiteSpace(raw) || raw.Trim() is "-" or "--";
+
+    private static bool ShouldNormalizePositiveCardBillSigns(List<RawParsedCsvRow> rows)
+    {
+        var positivePurchases = 0;
+        var negativePurchases = 0;
+
+        foreach (var row in rows)
+        {
+            if (row.AmountCents == 0)
+            {
+                continue;
+            }
+
+            var normDesc = MerchantNormalizer.NormalizeDescription(row.Description);
+            if (normDesc.Contains("pagamento recebido", StringComparison.Ordinal) ||
+                normDesc.Contains("pagamento de fatura", StringComparison.Ordinal) ||
+                normDesc.Contains("pagamento fatura", StringComparison.Ordinal) ||
+                normDesc.Contains("estorno", StringComparison.Ordinal) ||
+                normDesc.Contains("credito na fatura", StringComparison.Ordinal) ||
+                normDesc.Contains("desconto antecipacao", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (row.AmountCents > 0)
+            {
+                positivePurchases++;
+            }
+            else
+            {
+                negativePurchases++;
+            }
+        }
+
+        return positivePurchases > negativePurchases;
     }
 
     private static int CountUnquoted(string line, char target)
@@ -454,6 +959,17 @@ internal static partial class CsvStatementParser
                 DateTimeStyles.None,
                 out date))
         {
+            return date.Year is >= 1900 and <= 2100;
+        }
+
+        if (DateTime.TryParseExact(
+                trimmed,
+                DateTimeFormats,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var dateTime))
+        {
+            date = DateOnly.FromDateTime(dateTime);
             return date.Year is >= 1900 and <= 2100;
         }
 
