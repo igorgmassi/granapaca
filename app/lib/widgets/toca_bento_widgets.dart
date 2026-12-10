@@ -1038,14 +1038,17 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
               children: [
                 Row(
                   children: [
-                    Text(
-                      'CARTEIRA DA TOCA',
-                      style: granaSectionEyebrowStyle(
-                        scheme,
-                        fontFamily: tokens.uiFontFamily,
+                    Expanded(
+                      child: Text(
+                        'CARTEIRA DA TOCA',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: granaSectionEyebrowStyle(
+                          scheme,
+                          fontFamily: tokens.uiFontFamily,
+                        ),
                       ),
                     ),
-                    const Spacer(),
                     if (widget.onOpenCard != null)
                       TextButton(
                         onPressed: widget.onOpenCard,
@@ -3061,6 +3064,7 @@ class TocaQuickActionsCard extends StatelessWidget {
         children: [
           Expanded(
             child: _QuickCircleAction(
+              actionKey: const Key('home_quick_launch_button'),
               kind: TocaIconKind.plus,
               label: 'Lançar',
               primaryAccent: true,
@@ -3096,12 +3100,14 @@ class TocaQuickActionsCard extends StatelessWidget {
 
 class _QuickCircleAction extends StatelessWidget {
   const _QuickCircleAction({
+    this.actionKey,
     required this.kind,
     required this.label,
     required this.onTap,
     this.primaryAccent = false,
   });
 
+  final Key? actionKey;
   final TocaIconKind kind;
   final String label;
   final VoidCallback onTap;
@@ -3115,6 +3121,7 @@ class _QuickCircleAction extends StatelessWidget {
     return TocaPressScale(
       pressedScale: 0.90,
       child: InkWell(
+        key: actionKey,
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Padding(
