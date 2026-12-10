@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using GranaPaCa.Modules.Assistant.Contracts;
+using GranaPaCa.Modules.Categorization.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -293,6 +294,81 @@ public static class AssistantModule
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status409Conflict)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/monthly-closing", async (
+            string? month,
+            ClaimsPrincipal user,
+            AssistantService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await service.GetMonthlyClosingAsync(householdId, month, cancellationToken);
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Consulta de fechamento mensal inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_monthly_closing_query" });
+        })
+        .WithName("GetAssistantMonthlyClosing")
+        .Produces<MonthlyClosingResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapPost("/simulate-purchase", async (
+            SimulatePurchaseRequest? request,
+            ClaimsPrincipal user,
+            AssistantService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await service.SimulatePurchaseAsync(householdId, request, cancellationToken);
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Simulação de compra inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_purchase_simulation" });
+        })
+        .WithName("SimulateAssistantPurchase")
+        .Produces<PurchaseSimulationResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/rule-suggestions", async (
+            int? minOccurrences,
+            ClaimsPrincipal user,
+            AssistantService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await service.GetRuleSuggestionsAsync(householdId, minOccurrences, cancellationToken);
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Consulta de sugestões de regras inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion_query" });
+        })
+        .WithName("GetAssistantRuleSuggestions")
+        .Produces<RuleSuggestionsListResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
         .Produces(StatusCodes.Status401Unauthorized);
 
         return endpoints;

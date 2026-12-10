@@ -161,6 +161,81 @@ internal sealed record DecideSuggestionResponse(
     CategorizationSuggestionDto Suggestion,
     RuleConfirmationPayloadDto? RulePayload);
 
+internal sealed record MonthlyClosingRule503020Dto(
+    long NeedsCents,
+    long WantsCents,
+    long SavingsCents,
+    decimal NeedsPercent,
+    decimal WantsPercent,
+    decimal SavingsPercent,
+    decimal NeedsDeviationPoints,
+    decimal WantsDeviationPoints,
+    decimal SavingsDeviationPoints);
+
+internal sealed record MonthlyClosingCategoryVarianceDto(
+    string Category,
+    string CategoryLabel,
+    long MonthSpentCents,
+    long ThreeMonthAverageCents,
+    long DeltaCents,
+    decimal DeltaPercent);
+
+internal sealed record MonthlyClosingResponse(
+    string Month,
+    long SpentCents,
+    long ReceivedCents,
+    long LeftoverCents,
+    long ThreeMonthAverageSpentCents,
+    long ThreeMonthAverageReceivedCents,
+    long ThreeMonthAverageLeftoverCents,
+    int BaselineMonthsCount,
+    long SpentVsAverageDeltaCents,
+    decimal SpentVsAverageDeltaPercent,
+    MonthlyClosingRule503020Dto Rule503020,
+    IReadOnlyList<MonthlyClosingCategoryVarianceDto> CategoryVariances,
+    string SummaryText,
+    IReadOnlyList<string> Highlights,
+    IReadOnlyList<CitedNumberDto> NumbersCited);
+
+internal sealed record SimulatePurchaseRequest(
+    string? Description,
+    long TotalAmountCents,
+    int? Installments,
+    string? FirstChargeMonth,
+    string? Category,
+    string? Essentiality);
+
+internal sealed record SimulatedPurchaseMonthDto(
+    string Month,
+    int InstallmentNumber,
+    long SimulatedInstallmentCents,
+    long ExistingCardCommitmentsCents,
+    long ProjectedLeftoverBeforePurchaseCents,
+    long ProjectedLeftoverAfterPurchaseCents,
+    long ProjectedFreeAfterGoalsCents,
+    bool ExceedsCategoryBudget);
+
+internal sealed record PurchaseSimulationResponse(
+    string Description,
+    long TotalAmountCents,
+    int Installments,
+    long FirstInstallmentCents,
+    long StandardInstallmentCents,
+    long ExactInstallmentsSumCents,
+    string FirstChargeMonth,
+    string Verdict,
+    string VerdictLabel,
+    string SummaryText,
+    long EstimatedMonthlyIncomeCents,
+    long BaselineMonthlyExpensesCents,
+    long ActiveGoalsMonthlyCommitmentCents,
+    long? CategoryBudgetLimitCents,
+    bool ExceedsCategoryBudget,
+    int? RecommendedInstallments,
+    int? MonthsToSaveInCash,
+    IReadOnlyList<SimulatedPurchaseMonthDto> MonthlyTimeline,
+    IReadOnlyList<CitedNumberDto> NumbersCited);
+
 internal sealed record ProviderPresetDto(
     string Provider,
     string DisplayName,
