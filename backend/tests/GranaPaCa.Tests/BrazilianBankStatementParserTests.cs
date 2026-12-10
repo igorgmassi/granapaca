@@ -207,13 +207,66 @@ public sealed class BrazilianBankStatementParserTests
     }
 
     [Fact]
-    public void Deduplication_normalizes_merchant_prefixes_and_preserves_same_day_duplicate_purchases()
+    public void Deduplication_preserves_legacy_external_ids_while_exposing_normalized_deduplication_key()
     {
         var date = new DateOnly(2026, 3, 20);
         var key1 = StatementIdHelper.ComputeDeduplicationKey(date, -2750L, "COMPRA DEBITO PADARIA CENTRAL");
         var key2 = StatementIdHelper.ComputeDeduplicationKey(date, -2750L, "Padaria Central");
         Assert.Equal(key1, key2);
         Assert.Equal("padaria central", StatementIdHelper.NormalizeMerchantForDeduplication("PIX ENVIADO Padaria Central"));
+
+        const string legacyPixCsv = """
+            Data;Descrição;Valor
+            20/03/2026;PIX ENVIADO FULANO DEMO;-150,00
+            20/03/2026;Pix Transferência Própria;-500,00
+            20/03/2026;Total;-35,00
+            """;
+
+        var (csvOk, csvErr, csvStmt) = CsvStatementParser.Parse(legacyPixCsv, SaoPauloTz);
+        Assert.True(csvOk, csvErr);
+        Assert.NotNull(csvStmt);
+        Assert.Equal(3, csvStmt.Transactions.Count);
+        Assert.Equal(
+            $"csv:{StatementIdHelper.ComputeDeterministicHash(date, -15000L, "PIX ENVIADO FULANO DEMO", 0)}",
+            csvStmt.Transactions[0].ExternalId);
+        Assert.Equal(
+            StatementIdHelper.ComputeDeduplicationKey(date, -15000L, "Fulano Demo", 0),
+            csvStmt.Transactions[0].DeduplicationKey);
+        Assert.Equal(
+            $"csv:{StatementIdHelper.ComputeDeterministicHash(date, -50000L, "Pix Transferência Própria", 0)}",
+            csvStmt.Transactions[1].ExternalId);
+        Assert.Equal("Total", csvStmt.Transactions[2].Description);
+
+        const string twoDescColCsv = """
+            Data Lançamento;Histórico;Descrição;Valor;Saldo
+            20/03/2026;Compra no débito;Padaria Central;-27,50;1.000,00
+            """;
+
+        var (twoColOk, twoColErr, twoColStmt) = CsvStatementParser.Parse(twoDescColCsv, SaoPauloTz);
+        Assert.True(twoColOk, twoColErr);
+        Assert.NotNull(twoColStmt);
+        Assert.Equal(
+            $"csv:{StatementIdHelper.ComputeDeterministicHash(date, -2750L, "Compra no débito", 0)}",
+            twoColStmt.Transactions[0].ExternalId);
+        Assert.Equal(key2, twoColStmt.Transactions[0].DeduplicationKey);
+
+        const string ofxWithoutFitId = """
+            <OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL
+            <BANKTRANLIST>
+            <STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260320<TRNAMT>-150.00<MEMO>PIX ENVIADO FULANO DEMO</STMTTRN>
+            </BANKTRANLIST>
+            </STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>
+            """;
+
+        var (ofxOk, ofxErr, ofxStmt) = OfxStatementParser.Parse(ofxWithoutFitId, SaoPauloTz);
+        Assert.True(ofxOk, ofxErr);
+        Assert.NotNull(ofxStmt);
+        Assert.Equal(
+            $"ofx:hash:{StatementIdHelper.ComputeDeterministicHash(date, -15000L, "PIX ENVIADO FULANO DEMO", 0)}",
+            ofxStmt.Transactions[0].ExternalId);
+        Assert.Equal(
+            StatementIdHelper.ComputeDeduplicationKey(date, -15000L, "Fulano Demo", 0),
+            ofxStmt.Transactions[0].DeduplicationKey);
 
         const string sameDayDuplicatesCsv = """
             Data;Descrição;Valor
@@ -226,6 +279,7 @@ public sealed class BrazilianBankStatementParserTests
         Assert.NotNull(statement);
         Assert.Equal(2, statement.Transactions.Count);
         Assert.NotEqual(statement.Transactions[0].ExternalId, statement.Transactions[1].ExternalId);
+        Assert.NotEqual(statement.Transactions[0].DeduplicationKey, statement.Transactions[1].DeduplicationKey);
     }
 
     [Theory]
@@ -284,9 +338,8 @@ public sealed class BrazilianBankStatementParserTests
         Assert.NotNull(statement);
         Assert.Equal("Banco Fictício Horizonte", statement.InstitutionName);
         Assert.Equal(5, statement.Transactions.Count);
-        Assert.StartsWith("ofx:hash:", statement.Transactions[0].ExternalId, StringComparison.Ordinal);
-        Assert.StartsWith("ofx:hash:", statement.Transactions[1].ExternalId, StringComparison.Ordinal);
-        Assert.NotEqual(statement.Transactions[0].ExternalId, statement.Transactions[1].ExternalId);
+        Assert.Equal("ofx:DUP-ID", statement.Transactions[0].ExternalId);
+        Assert.Equal("ofx:DUP-ID:dup:2", statement.Transactions[1].ExternalId);
         Assert.StartsWith("ofx:hash:", statement.Transactions[2].ExternalId, StringComparison.Ordinal);
         Assert.StartsWith("ofx:hash:", statement.Transactions[3].ExternalId, StringComparison.Ordinal);
         Assert.Equal("ofx:VALID-UNIQUE-9", statement.Transactions[4].ExternalId);

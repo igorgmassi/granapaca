@@ -218,12 +218,14 @@ public sealed class NfceMultiUfParserTests
     }
 
     [Fact]
-    public void SuggestItemCategory_enforces_word_boundaries_for_gasolina_vs_gas()
+    public void SuggestItemCategory_enforces_word_boundaries_for_gasolina_vs_gas_and_avoids_ncm_2207_false_positive()
     {
         Assert.Equal("transport", NfceParser.SuggestItemCategory("Gasolina Comum"));
         Assert.Equal("transport", NfceParser.SuggestItemCategory("Gasolina Aditivada", "Posto Horizonte"));
         Assert.Equal("housing", NfceParser.SuggestItemCategory("Botijao de Gas 13kg"));
         Assert.Equal("housing", NfceParser.SuggestItemCategory("Recarga Gas Cozinha"));
+        Assert.Equal("housing", NfceParser.SuggestItemCategory("Alcool 70 Uso Domestico", ncm: "22071090"));
+        Assert.NotEqual("transport", NfceParser.SuggestItemCategory("Solucao Antisseptica Uso Geral", ncm: "22072019"));
         Assert.Equal("food", NfceParser.SuggestItemCategory("Sal Refinado 1kg"));
         Assert.Equal("food", NfceParser.SuggestItemCategory("Salsicha Hot Dog"));
     }
@@ -267,6 +269,35 @@ public sealed class NfceMultiUfParserTests
         Assert.Contains(result.SuggestedSplits, s => s.Category == "food" && s.Essentiality == "important" && s.ItemCount == 1);
         Assert.Contains(result.SuggestedSplits, s => s.Category == "housing" && s.Essentiality == "essential" && s.ItemCount == 1);
         Assert.Contains(result.SuggestedSplits, s => s.Category == "health" && s.Essentiality == "essential" && s.ItemCount == 1);
+
+        const string highValueXml = """
+            <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+              <infNFe versao="4.00">
+                <ide><cUF>35</cUF><dhEmi>2026-03-22T12:00:00-03:00</dhEmi></ide>
+                <emit><xNome>Atacado Sintetico</xNome></emit>
+                <det nItem="1">
+                  <prod><xProd>Arroz Fardo</xProd><qCom>1</qCom><vUnCom>4000000000000.00</vUnCom><vProd>4000000000000.00</vProd></prod>
+                </det>
+                <det nItem="2">
+                  <prod><xProd>Detergente Caixa</xProd><qCom>1</qCom><vUnCom>2000000000000.00</vUnCom><vProd>2000000000000.00</vProd></prod>
+                </det>
+                <total>
+                  <ICMSTot>
+                    <vProd>6000000000000.00</vProd>
+                    <vDesc>1000000000000.00</vDesc>
+                    <vNF>5000000000000.00</vNF>
+                  </ICMSTot>
+                </total>
+              </infNFe>
+            </NFe>
+            """;
+
+        var (highOk, highErr, highRes) = NfceParser.ParseXml(highValueXml);
+        Assert.True(highOk, highErr);
+        Assert.NotNull(highRes);
+        Assert.NotNull(highRes.SuggestedSplits);
+        Assert.Equal(500_000_000_000_000L, highRes.TotalCents);
+        Assert.Equal(500_000_000_000_000L, highRes.SuggestedSplits.Sum(s => s.TotalCents));
     }
 
     private static string BuildSyntheticAccessKey(string ufCode, string yymm, string cnpj14, string tpEmis)

@@ -150,6 +150,7 @@ internal static partial class CsvStatementParser
     private sealed record RawParsedCsvRow(
         int LineNumber,
         DateOnly OccurredOn,
+        string PrimaryDescription,
         string Description,
         long AmountCents,
         string RawDate,
@@ -273,6 +274,7 @@ internal static partial class CsvStatementParser
             rawRows.Add(new RawParsedCsvRow(
                 lineNumber,
                 occurredOn,
+                primaryDesc,
                 rawDescription,
                 amountCents,
                 rawDate,
@@ -299,7 +301,8 @@ internal static partial class CsvStatementParser
         }
 
         var transactions = new List<ParsedStatementTransaction>(rawRows.Count);
-        var occurrenceCounts = new Dictionary<(DateOnly, long, string), int>();
+        var legacyOccurrenceCounts = new Dictionary<(DateOnly, long, string), int>();
+        var dedupOccurrenceCounts = new Dictionary<(DateOnly, long, string), int>();
 
         foreach (var item in rawRows)
         {
@@ -310,12 +313,21 @@ internal static partial class CsvStatementParser
             }
             else
             {
-                var normalizedMerchant = StatementIdHelper.NormalizeMerchantForDeduplication(item.Description);
-                var key = (item.OccurredOn, item.AmountCents, normalizedMerchant);
-                var occurrenceIndex = occurrenceCounts.GetValueOrDefault(key, 0);
-                occurrenceCounts[key] = occurrenceIndex + 1;
-                externalId = $"csv:{StatementIdHelper.ComputeDeduplicationKey(item.OccurredOn, item.AmountCents, item.Description, occurrenceIndex)}";
+                var legacySourceDesc = !string.IsNullOrWhiteSpace(item.PrimaryDescription)
+                    ? item.PrimaryDescription
+                    : item.Description;
+                var legacyNormDesc = MerchantNormalizer.NormalizeDescription(legacySourceDesc);
+                var legacyKey = (item.OccurredOn, item.AmountCents, legacyNormDesc);
+                var legacyOccurrenceIndex = legacyOccurrenceCounts.GetValueOrDefault(legacyKey, 0);
+                legacyOccurrenceCounts[legacyKey] = legacyOccurrenceIndex + 1;
+                externalId = $"csv:{StatementIdHelper.ComputeDeterministicHash(item.OccurredOn, item.AmountCents, legacySourceDesc, legacyOccurrenceIndex)}";
             }
+
+            var normalizedMerchant = StatementIdHelper.NormalizeMerchantForDeduplication(item.Description);
+            var dedupBucket = (item.OccurredOn, item.AmountCents, normalizedMerchant);
+            var dedupOccurrenceIndex = dedupOccurrenceCounts.GetValueOrDefault(dedupBucket, 0);
+            dedupOccurrenceCounts[dedupBucket] = dedupOccurrenceIndex + 1;
+            var deduplicationKey = StatementIdHelper.ComputeDeduplicationKey(item.OccurredOn, item.AmountCents, item.Description, dedupOccurrenceIndex);
 
             var rawPayloadJson = JsonSerializer.Serialize(new
             {
@@ -325,7 +337,8 @@ internal static partial class CsvStatementParser
                 date = item.RawDate,
                 description = item.Description,
                 amount = item.RawAmount,
-                externalId = item.RawExternalId
+                externalId = item.RawExternalId,
+                deduplicationKey
             });
 
             transactions.Add(new ParsedStatementTransaction(
@@ -333,7 +346,8 @@ internal static partial class CsvStatementParser
                 item.OccurredOn,
                 item.Description,
                 item.AmountCents,
-                rawPayloadJson));
+                rawPayloadJson,
+                deduplicationKey));
         }
 
         var statement = new ParsedStatement(
@@ -660,26 +674,33 @@ internal static partial class CsvStatementParser
     private static bool IsSummaryOrFooterRow(List<string> row, string rawDate, string rawDescription)
     {
         var normDesc = MerchantNormalizer.NormalizeDescription(rawDescription);
-        if (IsExplicitSummaryLabel(normDesc))
+        if (IsUnambiguousSummaryLabel(normDesc))
         {
             return true;
         }
 
         if (string.IsNullOrWhiteSpace(rawDate))
         {
+            if (IsDateLessSummaryLabel(normDesc))
+            {
+                return true;
+            }
+
             foreach (var cell in row)
             {
                 if (!string.IsNullOrWhiteSpace(cell))
                 {
-                    return IsExplicitSummaryLabel(MerchantNormalizer.NormalizeDescription(cell));
+                    return IsDateLessSummaryLabel(MerchantNormalizer.NormalizeDescription(cell));
                 }
             }
+
+            return false;
         }
 
-        return IsExplicitSummaryLabel(MerchantNormalizer.NormalizeDescription(rawDate));
+        return IsUnambiguousSummaryLabel(MerchantNormalizer.NormalizeDescription(rawDate));
     }
 
-    private static bool IsExplicitSummaryLabel(string normalized) =>
+    private static bool IsUnambiguousSummaryLabel(string normalized) =>
         normalized is "saldo anterior"
             or "saldo do dia"
             or "saldo final"
@@ -688,13 +709,14 @@ internal static partial class CsvStatementParser
             or "saldo bloqueado"
             or "saldo em conta"
             or "s a l d o"
-            or "saldo"
-            or "total"
             or "total geral"
             or "total de lancamentos"
             or "total da fatura"
-            or "total fatura"
-            or "subtotal";
+            or "total fatura";
+
+    private static bool IsDateLessSummaryLabel(string normalized) =>
+        IsUnambiguousSummaryLabel(normalized) ||
+        normalized is "saldo" or "total" or "subtotal";
 
     private static long ApplyEntryTypeSign(long amountCents, string rawType)
     {

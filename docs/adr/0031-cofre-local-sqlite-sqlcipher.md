@@ -19,7 +19,7 @@ Evoluir o armazenamento persistente local do aplicativo Flutter nas plataformas 
 
 1. **Motor relacional cifrado (`drift` + SQLCipher):**
    - Utilizar `drift` para definição de tabelas, índices por data/conta/categoria, migrações versionadas (`schemaVersion`) e consultas reativas no app.
-   - Cifrar o banco em repouso página a página com **SQLCipher** (AES-256 + HMAC-SHA512, modo WAL), garantindo que nenhum dado financeiro em texto claro toque o disco, incluindo índices e arquivos temporários.
+   - Cifrar o banco em repouso página a página com **SQLCipher** (AES-256 + HMAC-SHA512, modo WAL), aplicando na abertura da conexão `PRAGMA temp_store = MEMORY;` e `PRAGMA cipher_memory_security = ON;` para garantir que nenhum dado financeiro, índice ou tabela temporária em texto claro toque o disco e que páginas liberadas em memória sejam zeradas.
    - Manter todos os valores monetários em inteiros `INTEGER` de centavos (ADR-013) e datas em ISO-8601 (ADR-015).
 
 2. **Gestão de chaves e bloqueio por PIN/biometria:**

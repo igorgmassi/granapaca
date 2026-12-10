@@ -22,7 +22,8 @@ internal sealed record ParsedStatementTransaction(
     DateOnly OccurredOn,
     string Description,
     long AmountCents,
-    string RawPayloadJson);
+    string RawPayloadJson,
+    string? DeduplicationKey = null);
 
 internal sealed record BrazilianBankPreset(
     string BankCode,
@@ -353,18 +354,10 @@ internal static partial class OfxStatementParser
             return (false, $"O arquivo OFX excede o limite máximo de {MaxTransactions} transações por importação.", null);
         }
 
-        var fitIdCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var index = 0; index < txBlocks.Count; index++)
-        {
-            var candidateFitId = GetLeafTag(txBlocks[index], "FITID");
-            if (!IsPlaceholderFitId(candidateFitId))
-            {
-                fitIdCounts[candidateFitId!] = fitIdCounts.GetValueOrDefault(candidateFitId!, 0) + 1;
-            }
-        }
-
         var transactions = new List<ParsedStatementTransaction>(txBlocks.Count);
-        var fallbackOccurrences = new Dictionary<(DateOnly, long, string), int>();
+        var seenFitIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var legacyFallbackOccurrences = new Dictionary<(DateOnly, long, string), int>();
+        var dedupOccurrences = new Dictionary<(DateOnly, long, string), int>();
 
         for (var index = 0; index < txBlocks.Count; index++)
         {
@@ -401,19 +394,28 @@ internal static partial class OfxStatementParser
             var description = BuildDescription(name, memo, trnType);
 
             string externalId;
-            if (!IsPlaceholderFitId(fitId) &&
-                fitIdCounts.GetValueOrDefault(fitId!, 0) == 1)
+            if (!IsPlaceholderFitId(fitId))
             {
-                externalId = $"ofx:{fitId}";
+                var seenCount = seenFitIds.GetValueOrDefault(fitId!, 0);
+                seenFitIds[fitId!] = seenCount + 1;
+                externalId = seenCount == 0
+                    ? $"ofx:{fitId}"
+                    : $"ofx:{fitId}:dup:{seenCount + 1}";
             }
             else
             {
-                var normMerchant = StatementIdHelper.NormalizeMerchantForDeduplication(description);
-                var key = (occurredOn, amountCents, normMerchant);
-                var occurrenceIndex = fallbackOccurrences.GetValueOrDefault(key, 0);
-                fallbackOccurrences[key] = occurrenceIndex + 1;
-                externalId = $"ofx:hash:{StatementIdHelper.ComputeDeduplicationKey(occurredOn, amountCents, description, occurrenceIndex)}";
+                var normDesc = MerchantNormalizer.NormalizeDescription(description);
+                var legacyKey = (occurredOn, amountCents, normDesc);
+                var legacyOccurrenceIndex = legacyFallbackOccurrences.GetValueOrDefault(legacyKey, 0);
+                legacyFallbackOccurrences[legacyKey] = legacyOccurrenceIndex + 1;
+                externalId = $"ofx:hash:{StatementIdHelper.ComputeDeterministicHash(occurredOn, amountCents, description, legacyOccurrenceIndex)}";
             }
+
+            var normMerchant = StatementIdHelper.NormalizeMerchantForDeduplication(description);
+            var dedupBucket = (occurredOn, amountCents, normMerchant);
+            var dedupOccurrenceIndex = dedupOccurrences.GetValueOrDefault(dedupBucket, 0);
+            dedupOccurrences[dedupBucket] = dedupOccurrenceIndex + 1;
+            var deduplicationKey = StatementIdHelper.ComputeDeduplicationKey(occurredOn, amountCents, description, dedupOccurrenceIndex);
 
             var rawPayloadJson = JsonSerializer.Serialize(new
             {
@@ -423,7 +425,8 @@ internal static partial class OfxStatementParser
                 trnAmt = trnAmtRaw,
                 fitId,
                 name,
-                memo
+                memo,
+                deduplicationKey
             });
 
             transactions.Add(new ParsedStatementTransaction(
@@ -431,7 +434,8 @@ internal static partial class OfxStatementParser
                 occurredOn,
                 description,
                 amountCents,
-                rawPayloadJson));
+                rawPayloadJson,
+                deduplicationKey));
         }
 
         var statement = new ParsedStatement(

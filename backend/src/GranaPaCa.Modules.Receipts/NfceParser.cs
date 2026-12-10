@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -78,7 +79,8 @@ internal static partial class NfceParser
             "vassoura", "rodo", "saco de lixo", "papel higienico", "papel toalha", "lampada",
             "pilha", "tomada", "parafuso", "limpeza", "limpa vidro", "inseticida", "aromatizador",
             "panela", "toalha", "lencol", "travesseiro", "vela", "fosforo", "botijao", "gas",
-            "alvejante", "lustra moveis", "multiuso", "cloro", "guardanapo", "pano de chao"
+            "alvejante", "lustra moveis", "multiuso", "cloro", "guardanapo", "pano de chao",
+            "alcool 70", "alcool liquido"
         ]),
         ("education", [
             "livro", "caderno", "caneta", "lapis", "borracha", "mochila", "estojo",
@@ -124,7 +126,6 @@ internal static partial class NfceParser
         ("392321", "housing"),
         ("392329", "housing"),
         ("401692", "education"),
-        ("2207", "transport"),
         ("2501", "food"),
         ("2710", "transport"),
         ("3303", "shopping"),
@@ -473,7 +474,15 @@ internal static partial class NfceParser
             }
         }
 
-        var suggestedSplits = BuildSuggestedCategorySplits(items, totalCents);
+        IReadOnlyList<SuggestedCategorySplitDto> suggestedSplits;
+        try
+        {
+            suggestedSplits = BuildSuggestedCategorySplits(items, totalCents);
+        }
+        catch (OverflowException)
+        {
+            return (false, "Soma dos itens da NFC-e excede o limite suportado.", null);
+        }
 
         return (true, null, new NfceParseResult(
             accessKey,
@@ -710,8 +719,14 @@ internal static partial class NfceParser
             {
                 for (var i = 0; i < grouped.Count; i++)
                 {
-                    var scaled = checked((decimal)grouped[i].RawTotalCents * targetTotal) / rawSum;
-                    allocated[i] = decimal.ToInt64(Math.Round(scaled, 0, MidpointRounding.AwayFromZero));
+                    var numerator = (BigInteger)grouped[i].RawTotalCents * targetTotal;
+                    var quotient = BigInteger.DivRem(numerator, rawSum, out var remainder);
+                    if (remainder * 2 >= rawSum)
+                    {
+                        quotient += BigInteger.One;
+                    }
+
+                    allocated[i] = checked((long)quotient);
                 }
             }
             else
@@ -850,7 +865,8 @@ internal static partial class NfceParser
 
         return chapter switch
         {
-            >= 1 and <= 22 => "food",
+            >= 1 and <= 21 => "food",
+            22 when !digits.StartsWith("2207", StringComparison.Ordinal) => "food",
             30 => "health",
             49 => "education",
             61 or 62 or 64 => "shopping",
