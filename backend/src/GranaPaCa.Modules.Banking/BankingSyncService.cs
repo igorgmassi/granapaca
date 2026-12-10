@@ -186,6 +186,11 @@ internal sealed class BankingSyncService(
         return classifiedCount;
     }
 
+    internal Task<(int ClassifiedCount, int TransfersLinked)> DetectAndLinkTransfersAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default) =>
+        ReclassifyAndLinkInternalAsync(householdId, cancellationToken);
+
     public async Task<IReadOnlyDictionary<Guid, int>> CountRuleMatchesAsync(
         Guid householdId,
         CancellationToken cancellationToken = default)
@@ -1285,6 +1290,7 @@ internal sealed class BankingSyncService(
                 t.id AS TransactionId,
                 t.account_id AS AccountId,
                 a.kind AS AccountKind,
+                c.institution_name AS InstitutionName,
                 lv.occurred_on AS OccurredOn,
                 lv.description AS Description,
                 lv.merchant_cnpj AS MerchantCnpj,
@@ -1292,6 +1298,7 @@ internal sealed class BankingSyncService(
             FROM banking.transaction t
             JOIN latest lv ON lv.transaction_id = t.id AND lv.is_removed = false
             JOIN banking.account a ON a.id = t.account_id
+            JOIN banking.connection c ON c.id = a.connection_id
             WHERE t.household_id = @HouseholdId
             ORDER BY lv.occurred_on ASC, t.id ASC
             """,
@@ -1403,11 +1410,21 @@ internal sealed class BankingSyncService(
             }
 
             var match = inflows
-                .Where(inflow => !linkedTxIds.Contains(inflow.TransactionId) &&
-                                 inflow.AccountId != outflow.AccountId &&
-                                 inflow.AmountCents == -outflow.AmountCents &&
-                                 Math.Abs(inflow.OccurredOn.DayNumber - outflow.OccurredOn.DayNumber) <= 2)
-                .OrderBy(inflow => Math.Abs(inflow.OccurredOn.DayNumber - outflow.OccurredOn.DayNumber))
+                .Where(inflow =>
+                {
+                    if (linkedTxIds.Contains(inflow.TransactionId) ||
+                        inflow.AccountId == outflow.AccountId ||
+                        inflow.AmountCents != -outflow.AmountCents)
+                    {
+                        return false;
+                    }
+
+                    var dayDiff = Math.Abs(inflow.OccurredOn.DayNumber - outflow.OccurredOn.DayNumber);
+                    var maxDays = MentionsCounterpartyOrOwnAccount(outflow, inflow) ? 3 : 2;
+                    return dayDiff <= maxDays;
+                })
+                .OrderBy(inflow => MentionsCounterpartyOrOwnAccount(outflow, inflow) ? 0 : 1)
+                .ThenBy(inflow => Math.Abs(inflow.OccurredOn.DayNumber - outflow.OccurredOn.DayNumber))
                 .ThenBy(inflow => inflow.TransactionId)
                 .FirstOrDefault();
 
@@ -1690,6 +1707,49 @@ internal sealed class BankingSyncService(
     private static bool IsTransferCandidate(ActiveTransactionRow tx) =>
         IsTransferCandidateDescription(tx.Description);
 
+    private static bool MentionsCounterpartyOrOwnAccount(ActiveTransactionRow outflow, ActiveTransactionRow inflow)
+    {
+        var outDesc = MerchantNormalizer.NormalizeDescription(outflow.Description);
+        var inDesc = MerchantNormalizer.NormalizeDescription(inflow.Description);
+
+        if (outDesc.Contains("mesma titularidade", StringComparison.Ordinal) ||
+            inDesc.Contains("mesma titularidade", StringComparison.Ordinal) ||
+            outDesc.Contains("conta propria", StringComparison.Ordinal) ||
+            inDesc.Contains("conta propria", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return MentionsInstitution(outDesc, inflow.InstitutionName) ||
+               MentionsInstitution(inDesc, outflow.InstitutionName);
+    }
+
+    private static bool MentionsInstitution(string normalizedDescription, string institutionName)
+    {
+        var normInst = MerchantNormalizer.NormalizeDescription(institutionName);
+        if (string.IsNullOrWhiteSpace(normInst))
+        {
+            return false;
+        }
+
+        if (normalizedDescription.Contains(normInst, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        const string bankPrefix = "banco ";
+        if (normInst.StartsWith(bankPrefix, StringComparison.Ordinal))
+        {
+            var shortName = normInst[bankPrefix.Length..].Trim();
+            if (shortName.Length >= 4 && normalizedDescription.Contains(shortName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsExplicitRefundDescription(string norm) =>
         norm.Contains("estorno", StringComparison.Ordinal) ||
         norm.Contains("reembolso", StringComparison.Ordinal) ||
@@ -1843,6 +1903,7 @@ internal sealed class BankingSyncService(
         Guid TransactionId,
         Guid AccountId,
         string AccountKind,
+        string InstitutionName,
         DateOnly OccurredOn,
         string Description,
         string? MerchantCnpj,

@@ -71,3 +71,56 @@ public interface IBankingSplitWriter
         IReadOnlyList<BankingSplitInput> splits,
         CancellationToken cancellationToken = default);
 }
+
+public sealed record BankingCardCycleInsight(
+    Guid AccountId,
+    string AccountName,
+    string InstitutionName,
+    int ClosingDay,
+    int DueDay,
+    int BestPurchaseDay,
+    DateOnly NextClosingOn,
+    DateOnly NextDueOn,
+    bool IsBestPurchaseWindow,
+    long OpenBillCents);
+
+public sealed record BankingFutureMonthCommitment(
+    string Month,
+    long RecordedBillCents,
+    long FutureInstallmentsCents,
+    long ProjectedTotalCents);
+
+public sealed record BankingCardInsightsSnapshot(
+    string BaseMonth,
+    long EstimatedMonthlyIncomeCents,
+    int ActiveInstallmentPlansCount,
+    long TotalRemainingInstallmentsCents,
+    IReadOnlyList<BankingCardCycleInsight> Cards,
+    IReadOnlyList<BankingFutureMonthCommitment> Timeline);
+
+public sealed record BankingIrpfSummaryInsight(
+    int Year,
+    long ConfirmedHealthCents,
+    long ConfirmedEducationCents,
+    long SuggestedProbableCents,
+    long SuggestedReviewNeededCents,
+    int TotalItemsCount,
+    int MissingReceiptCount);
+
+public interface IBankingInsightsReader
+{
+    Task<long> GetSavingsAccountsBalanceCentsAsync(
+        Guid householdId,
+        CancellationToken cancellationToken = default);
+
+    Task<BankingCardInsightsSnapshot> GetCardInsightsAsync(
+        Guid householdId,
+        DateOnly baseMonthStart,
+        int months,
+        CancellationToken cancellationToken = default);
+
+    Task<BankingIrpfSummaryInsight> GetIrpfSummaryAsync(
+        Guid householdId,
+        int year,
+        CancellationToken cancellationToken = default);
+}

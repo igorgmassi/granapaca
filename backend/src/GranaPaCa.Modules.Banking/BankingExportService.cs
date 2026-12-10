@@ -792,7 +792,7 @@ internal sealed class BankingExportService(
         return index < span.Length && span[index] is '=' or '+' or '-' or '@';
     }
 
-    private static string EscapeCsvField(string? value)
+    internal static string EscapeCsvField(string? value)
     {
         if (string.IsNullOrEmpty(value))
         {

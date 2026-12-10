@@ -48,6 +48,52 @@ public interface ITransactionReclassifier
         CancellationToken cancellationToken = default);
 }
 
+public sealed record RepeatedManualCorrectionCandidate(
+    string? MatchCnpj,
+    string MerchantNormalized,
+    string DisplayDescription,
+    string? Category,
+    string? Essentiality,
+    string? Brand,
+    int ManualCorrectionsCount,
+    int MatchingTransactionsCount,
+    IReadOnlyList<Guid> SampleTransactionIds);
+
+public interface IRepeatedCorrectionReader
+{
+    Task<IReadOnlyList<RepeatedManualCorrectionCandidate>> GetRepeatedManualCorrectionsAsync(
+        Guid householdId,
+        int minOccurrences,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record RuleSuggestionItemDto(
+    string SuggestionKey,
+    string SuggestedName,
+    string? MatchCnpj,
+    string? MerchantNormalized,
+    string? Category,
+    string? CategoryLabel,
+    string? Essentiality,
+    string? Brand,
+    int ManualCorrectionsCount,
+    int MatchingTransactionsCount,
+    IReadOnlyList<Guid> SampleTransactionIds,
+    string Explanation);
+
+public sealed record RuleSuggestionsListResponse(
+    int MinOccurrences,
+    int TotalCount,
+    IReadOnlyList<RuleSuggestionItemDto> Items);
+
+public interface ICategorizationRuleSuggestionService
+{
+    Task<(bool Ok, string? Error, RuleSuggestionsListResponse? Data)> GetRuleSuggestionsAsync(
+        Guid householdId,
+        int? minOccurrences,
+        CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 /// Normalizes merchant descriptions and CNPJs deterministically for matching similar transactions (RF-26).
 /// </summary>

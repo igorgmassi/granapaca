@@ -24,6 +24,12 @@ internal sealed class BankingPurgeService : IBankingPurgeService
         var param = new { HouseholdId = householdId };
 
         await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM banking.irpf_deduction WHERE household_id = @HouseholdId",
+            param,
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        await connection.ExecuteAsync(new CommandDefinition(
             """
             DELETE FROM banking.transaction_split s
             USING banking.transaction t
