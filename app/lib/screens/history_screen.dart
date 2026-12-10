@@ -825,7 +825,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       GranaSpacing.sm,
                       GranaSpacing.lg,
                       MediaQuery.sizeOf(context).width < 600
-                          ? GranaSpacing.xxl
+                          ? 96.0
                           : GranaSpacing.lg,
                     ),
                   itemCount:

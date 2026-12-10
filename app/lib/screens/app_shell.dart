@@ -391,7 +391,10 @@ class _AppShellState extends State<AppShell> {
               ),
               label: Text(
                 item.label,
-                style: const TextStyle(fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
         ];
@@ -659,6 +662,16 @@ class _AppShellState extends State<AppShell> {
                                 : Colors.white,
                             indicatorColor: tokens.accentPillEnd,
                             indicatorShape: const StadiumBorder(),
+                            selectedLabelTextStyle: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              color: scheme.onSurface,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            unselectedLabelTextStyle: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              color: scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
                             labelType: state.dockCompactIcons
                                 ? NavigationRailLabelType.none
                                 : (isWide
@@ -715,6 +728,7 @@ class _AppShellState extends State<AppShell> {
         return TocaAmbientBackdrop(
           child: isCompact
               ? _DraggablePacocaOverlay(
+                  selectedTabIndex: selected,
                   showFloatingPacoca:
                       state.floatingPacocaEnabled && selected != 3,
                   pendingCount: state.pendingAssistantSuggestions.length,
@@ -1026,6 +1040,7 @@ class _MagneticFocusBlurState extends State<_MagneticFocusBlur>
 /// glowing `"×"` drop target during drag.
 class _DraggablePacocaOverlay extends StatefulWidget {
   const _DraggablePacocaOverlay({
+    required this.selectedTabIndex,
     required this.showFloatingPacoca,
     required this.pendingCount,
     required this.topParkingClearance,
@@ -1037,6 +1052,7 @@ class _DraggablePacocaOverlay extends StatefulWidget {
     required this.child,
   });
 
+  final int selectedTabIndex;
   final bool showFloatingPacoca;
   final int pendingCount;
   final double topParkingClearance;
@@ -1062,11 +1078,15 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
   late final AnimationController _magnetController;
   late final Animation<double> _magnetCurved;
   bool _onRight = true;
+  bool _userPinnedSide = false;
   double _yFraction = 0.86;
   bool _dragging = false;
   bool _overDismissZone = false;
   Offset? _dragPos;
   Offset _grabOffset = const Offset(_orbSize / 2, _orbSize / 2);
+
+  bool get _effectiveOnRight =>
+      _userPinnedSide ? _onRight : widget.selectedTabIndex != 1;
 
   @override
   void initState() {
@@ -1176,7 +1196,7 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                 .clamp(minY, double.infinity)
                 .toDouble();
 
-        final snappedX = _onRight ? maxX : minX;
+        final snappedX = _effectiveOnRight ? maxX : minX;
         final snappedY = (minY + (maxY - minY) * _yFraction)
             .clamp(minY, maxY)
             .toDouble();
@@ -1323,6 +1343,7 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                   final spanY = maxY - minY;
                   _publishDragState(false, false);
                   setState(() {
+                    _userPinnedSide = true;
                     _onRight = centerX >= maxW / 2;
                     _yFraction = spanY > 0
                         ? ((clampedY - minY) / spanY).clamp(0.0, 1.0)
@@ -1457,6 +1478,7 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                                           child: Text(
                                             '${widget.pendingCount}',
                                             style: const TextStyle(
+                                              fontFamily: granaBrandFontFamily,
                                               fontSize: 9.5,
                                               fontWeight: FontWeight.w800,
                                               color: Colors.white,

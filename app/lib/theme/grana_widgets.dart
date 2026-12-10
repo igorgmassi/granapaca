@@ -112,7 +112,7 @@ class MoneyText extends StatelessWidget {
   }
 }
 
-/// Judgment-free essentiality badge with dot indicator + written label.
+/// Judgment-free essentiality badge with vector dot indicator + written label.
 class EssentialityBadge extends StatelessWidget {
   const EssentialityBadge({
     super.key,
@@ -123,14 +123,14 @@ class EssentialityBadge extends StatelessWidget {
   final Essentiality essentiality;
   final bool compact;
 
-  String get _dots {
+  int get _filledDots {
     switch (essentiality) {
       case Essentiality.essential:
-        return '●●●';
+        return 3;
       case Essentiality.important:
-        return '●●○';
+        return 2;
       case Essentiality.flexible:
-        return '●○○';
+        return 1;
     }
   }
 
@@ -145,24 +145,56 @@ class EssentialityBadge extends StatelessWidget {
             essentiality == Essentiality.flexible
         ? Color.lerp(baseColor, scheme.onSurface, 0.34) ?? baseColor
         : baseColor;
-    final text = compact ? _dots : '$_dots ${essentiality.label}';
+    final filledCount = _filledDots;
 
     return Semantics(
       label: essentiality.label,
       excludeSemantics: compact,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
         decoration: BoxDecoration(
           color: baseColor.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(GranaRadius.pill),
         ),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w600,
-            color: fgColor,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const SizedBox(width: 2.5),
+              Container(
+                width: 5.5,
+                height: 5.5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: i < filledCount
+                      ? fgColor
+                      : fgColor.withValues(alpha: 0.14),
+                  border: i < filledCount
+                      ? null
+                      : Border.all(
+                          color: fgColor.withValues(alpha: 0.62),
+                          width: 1.0,
+                        ),
+                ),
+              ),
+            ],
+            if (!compact) ...[
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  essentiality.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: granaUiFontFamily,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: fgColor,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -279,6 +311,7 @@ class DemoBanner extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
+                    fontFamily: granaUiFontFamily,
                     color: fg,
                     fontSize: 10.8,
                     letterSpacing: -0.1,
@@ -305,11 +338,19 @@ class DemoBanner extends StatelessWidget {
                     ),
                     tapTargetSize: MaterialTapTargetSize.padded,
                     textStyle: const TextStyle(
+                      fontFamily: granaUiFontFamily,
                       fontSize: 10.8,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  child: const Text('Primeiro acesso'),
+                  child: const Text(
+                    'Primeiro acesso',
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ],
             ],
@@ -373,6 +414,7 @@ class OfflineBanner extends StatelessWidget {
                 child: Text(
                   label,
                   style: TextStyle(
+                    fontFamily: granaUiFontFamily,
                     color: tokens.sobreMilho,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -395,8 +437,20 @@ class OfflineBanner extends StatelessWidget {
                       vertical: 8,
                     ),
                     tapTargetSize: MaterialTapTargetSize.padded,
+                    textStyle: const TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                  child: const Text('Reconectar'),
+                  child: const Text(
+                    'Reconectar',
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ],
             ],

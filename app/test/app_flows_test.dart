@@ -662,15 +662,15 @@ void main() {
         await tester.pumpAndSettle();
 
         // Back in Extrato filtered to 'posto estrada' (March has 1 manual Flexível).
-        expect(find.text('●○○ Flexível'), findsOneWidget);
+        expect(find.text('Flexível'), findsOneWidget);
 
         // Clear period filter to check Jan/Feb Posto Estrada Real became Essencial!
         await tester.tap(find.byKey(const Key('filter_period_button')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Todos os meses'));
         await tester.pumpAndSettle();
-        expect(find.text('●●● Essencial'), findsNWidgets(2));
-        expect(find.text('●○○ Flexível'), findsOneWidget);
+        expect(find.text('Essencial'), findsNWidgets(2));
+        expect(find.text('Flexível'), findsOneWidget);
       },
     );
 

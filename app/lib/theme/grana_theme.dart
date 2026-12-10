@@ -968,6 +968,7 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
+          fontFamily: granaUiFontFamily,
           fontSize: 12,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
@@ -980,10 +981,12 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
       selectedIconTheme: IconThemeData(color: scheme.onSecondaryContainer),
       unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
       selectedLabelTextStyle: TextStyle(
+        fontFamily: granaUiFontFamily,
         color: scheme.onSurface,
         fontWeight: FontWeight.w700,
       ),
       unselectedLabelTextStyle: TextStyle(
+        fontFamily: granaUiFontFamily,
         color: scheme.onSurfaceVariant,
         fontWeight: FontWeight.w500,
       ),
