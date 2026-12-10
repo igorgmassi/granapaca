@@ -643,15 +643,17 @@ class _AssistantScreenState extends State<AssistantScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (!msg.isUser) ...[
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                Wrap(
+                                  spacing: GranaSpacing.xs,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     const PacocaClayArtwork(
                                       size: 24,
                                       pose: PacocaClayPose.chat,
                                       fallbackMood: PacocaMood.portrait,
                                     ),
-                                    const SizedBox(width: 6),
+                                    const SizedBox(width: 2),
                                     Text(
                                       'Paçoca',
                                       style: TextStyle(
@@ -662,7 +664,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                       ),
                                     ),
                                     if (msg.periodLabel != null) ...[
-                                      const SizedBox(width: GranaSpacing.sm),
+                                      const SizedBox(width: 4),
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 8,
@@ -680,6 +682,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                         ),
                                         child: Text(
                                           'Período: ${msg.periodLabel}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w600,
