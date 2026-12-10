@@ -338,7 +338,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           child: TocaScrollFadeEdge(
             topHeight: 28,
             bottomHeight: 28,
-            child: ListView(
+            child: SingleChildScrollView(
               controller: _scrollController,
               padding: const EdgeInsets.fromLTRB(
                 GranaSpacing.lg,
@@ -346,7 +346,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 GranaSpacing.lg,
                 26,
               ),
-              children: [
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                 if (state.isLocalDeviceMode || state.isDemoMode) ...[
                   TocaEntrance(
                     delayMs: 65,
@@ -814,7 +816,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
                       ),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

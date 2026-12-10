@@ -452,10 +452,10 @@ class EmptyStateView extends StatelessWidget {
     final accent = positive ? tokens.mata : scheme.primary;
     final compact =
         secondaryActionLabel != null || tertiaryActionLabel != null;
-    final haloSize = compact ? 84.0 : 118.0;
-    final medallionSize = compact ? 66.0 : 88.0;
-    final pacocaSize = compact ? 54.0 : 72.0;
-    final badgeSize = compact ? 28.0 : 34.0;
+    final haloSize = compact ? 68.0 : 118.0;
+    final medallionSize = compact ? 54.0 : 88.0;
+    final pacocaSize = compact ? 44.0 : 72.0;
+    final badgeSize = compact ? 24.0 : 34.0;
     final animDuration = GranaMotion.duration(
       context,
       const Duration(milliseconds: 420),
@@ -463,8 +463,8 @@ class EmptyStateView extends StatelessWidget {
 
     final content = Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 22 : 28,
-        vertical: compact ? 18 : 32,
+        horizontal: compact ? 20 : 28,
+        vertical: compact ? 12 : 32,
       ),
       decoration: BoxDecoration(
         color: isDark ? scheme.surfaceContainerLow : Colors.white,
@@ -641,7 +641,7 @@ class EmptyStateView extends StatelessWidget {
 
     return Center(
       child: SingleChildScrollView(
-        padding: EdgeInsets.all(compact ? GranaSpacing.md : GranaSpacing.xl),
+        padding: EdgeInsets.all(compact ? GranaSpacing.sm : GranaSpacing.xl),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 400),
           child: animDuration == Duration.zero

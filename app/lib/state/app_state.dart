@@ -3617,16 +3617,13 @@ class AppState extends ChangeNotifier {
 
     if (_shouldPersistToServer) {
       final occupations = [
-        for (final o in answers.occupations)
-          if (_occupationApiId(o) case final id?) id,
+        for (final o in answers.occupations) ?_occupationApiId(o),
       ];
       final homeTraits = [
-        for (final h in answers.homeTraits)
-          if (_homeTraitApiId(h) case final id?) id,
+        for (final h in answers.homeTraits) ?_homeTraitApiId(h),
       ];
       final transportModes = [
-        for (final t in answers.transportModes)
-          if (_transportModeApiId(t) case final id?) id,
+        for (final t in answers.transportModes) ?_transportModeApiId(t),
       ];
       final acceptedTemplates = <String>{};
       for (final r in selectedProfileRules) {
