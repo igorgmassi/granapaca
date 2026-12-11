@@ -203,7 +203,16 @@ class VaultTransactionIndex {
     for (final tx in sorted) {
       _byId[tx.id] = tx;
       _byAccountId.putIfAbsent(tx.accountId, () => <Transaction>[]).add(tx);
-      _byCategory.putIfAbsent(tx.category, () => <Transaction>[]).add(tx);
+      if (tx.splits.isNotEmpty) {
+        final distinctCategories = <SpendingCategory?>{
+          for (final split in tx.splits) split.category ?? tx.category,
+        };
+        for (final cat in distinctCategories) {
+          _byCategory.putIfAbsent(cat, () => <Transaction>[]).add(tx);
+        }
+      } else {
+        _byCategory.putIfAbsent(tx.category, () => <Transaction>[]).add(tx);
+      }
       final mKey = merchantKeyFor(tx.description);
       _byMerchantKey.putIfAbsent(mKey, () => <Transaction>[]).add(tx);
     }
@@ -352,6 +361,16 @@ class InMemoryVaultDriver implements VaultDriver {
   @override
   bool get hasUnlockedSession => _unlocked;
 
+  void unlockInMemory() {
+    _unlocked = true;
+  }
+
+  void _ensureUnlocked() {
+    if (!_unlocked) {
+      throw const CacheIntegrityException('O cofre local está bloqueado.');
+    }
+  }
+
   @override
   Future<bool> exists(String namespace) async =>
       _bundles.containsKey(LocalVaultStore.normalizeNamespace(namespace));
@@ -361,8 +380,8 @@ class InMemoryVaultDriver implements VaultDriver {
     String namespace, {
     bool bypassMemoryCache = false,
   }) async {
+    _ensureUnlocked();
     final ns = LocalVaultStore.normalizeNamespace(namespace);
-    _unlocked = true;
     return _bundles[ns];
   }
 
@@ -382,6 +401,7 @@ class InMemoryVaultDriver implements VaultDriver {
     String namespace,
     VaultTransactionQuery query,
   ) async {
+    _ensureUnlocked();
     final ns = LocalVaultStore.normalizeNamespace(namespace);
     final idx =
         _indexes[ns] ??
@@ -396,6 +416,7 @@ class InMemoryVaultDriver implements VaultDriver {
 
   @override
   Future<Transaction?> findTransactionById(String namespace, int id) async {
+    _ensureUnlocked();
     final ns = LocalVaultStore.normalizeNamespace(namespace);
     final idx =
         _indexes[ns] ??
@@ -409,6 +430,7 @@ class InMemoryVaultDriver implements VaultDriver {
 
   @override
   Future<bool> checkIntegrity(String namespace) async {
+    if (!_unlocked) return false;
     final ns = LocalVaultStore.normalizeNamespace(namespace);
     final bundle = _bundles[ns];
     if (bundle == null) return false;

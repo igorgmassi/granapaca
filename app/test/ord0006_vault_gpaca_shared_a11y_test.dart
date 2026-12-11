@@ -123,6 +123,14 @@ Future<void> _captureEvidenceIfRequested(
 
   await tester.pumpAndSettle();
   await tester.runAsync(() async {
+    for (final element in find.byType(Image).evaluate()) {
+      final widget = element.widget as Image;
+      await precacheImage(widget.image, element);
+    }
+  });
+  await tester.pumpAndSettle();
+
+  await tester.runAsync(() async {
     final boundary =
         boundaryKey.currentContext!.findRenderObject()!
             as RenderRepaintBoundary;
@@ -450,6 +458,135 @@ void main() {
         lock.lockNow();
         expect(lock.isLocked, isTrue);
         expect(vault.hasUnlockedSession, isFalse);
+      },
+    );
+
+    test(
+      'indexes split categories without accountId, blocks InMemoryVaultDriver '
+      'queries while locked, and isolates controller RAM across AppLock and namespace switches',
+      () async {
+        // (b) Split category indexing without accountId + (c) InMemoryVaultDriver lock enforcement
+        final memDriver = InMemoryVaultDriver();
+        final memVault = LocalVaultStore(driver: memDriver);
+        const ns = LocalVaultStore.localDeviceNamespace;
+        final splitTx = Transaction(
+          id: 777,
+          accountId: 'acct-checking',
+          date: DateTime(2026, 3, 15),
+          description: 'Hipermercado Misto',
+          amountCents: -15000,
+          kind: TxKind.expense,
+          category: SpendingCategory.food,
+          splits: const [
+            TxSplit(
+              id: 'sp-1',
+              description: 'Alimentos',
+              amountCents: 10000,
+              category: SpendingCategory.food,
+            ),
+            TxSplit(
+              id: 'sp-2',
+              description: 'Farmácia interna',
+              amountCents: 5000,
+              category: SpendingCategory.health,
+            ),
+          ],
+        );
+        await memVault.saveSnapshot(
+          CachedSnapshot(
+            serverUrl: ns,
+            lastSyncedAt: DateTime.utc(2026, 3, 28),
+            banks: const [Bank('b1', 'Banco Fictício')],
+            accounts: const [
+              Account(
+                id: 'acct-checking',
+                bankId: 'b1',
+                name: 'Conta',
+                kind: AccountKind.checking,
+              ),
+            ],
+            transactions: [splitTx],
+          ),
+        );
+
+        final healthHits = await memVault.queryTransactions(
+          ns,
+          const VaultTransactionQuery(
+            category: SpendingCategory.health,
+            filterByCategory: true,
+          ),
+        );
+        expect(healthHits.map((t) => t.id), [777]);
+
+        memVault.lockInMemory();
+        expect(memVault.hasUnlockedSession, isFalse);
+        await expectLater(
+          () => memVault.queryTransactions(ns, const VaultTransactionQuery()),
+          throwsA(isA<CacheIntegrityException>()),
+        );
+        await expectLater(
+          () => memVault.findTransactionById(ns, 777),
+          throwsA(isA<CacheIntegrityException>()),
+        );
+        await expectLater(
+          () => memVault.readExtension(ns, 'sharedExpenses'),
+          throwsA(isA<CacheIntegrityException>()),
+        );
+
+        memDriver.unlockInMemory();
+        expect(
+          (await memVault.findTransactionById(ns, 777))?.description,
+          'Hipermercado Misto',
+        );
+
+        // (a) Namespace switch + AppLock clears _sharedExpenses in RAM and restores on unlock
+        final cache = EncryptedCacheStore(
+          storage: InMemoryCacheStorage(),
+          keyStorage: InMemoryCacheStorage(),
+        );
+        final lock = AppLockController(hashIterations: 1200);
+        final state = AppState(
+          dataset: _buildRichSampleDataset(),
+          preferencesStore: InMemoryPreferencesStore(),
+          encryptedCache: cache,
+          appLock: lock,
+          initialMode: AppMode.localDevice,
+        );
+        addTearDown(state.dispose);
+        final ctrl = VaultAndSharedController(state);
+        addTearDown(ctrl.dispose);
+
+        await ctrl.ensureHydrated();
+        await ctrl.setSharedExpensesEnabled(true);
+        await ctrl.addSharedExpense(
+          description: 'Energia Casa Local',
+          amountCents: 18000,
+          date: DateTime(2026, 3, 11),
+          payerId: sharedParticipantAId,
+        );
+        expect(ctrl.sharedExpenses.enabled, isTrue);
+        expect(ctrl.sharedExpenses.entries, hasLength(1));
+
+        // Lock -> evicts _sharedExpenses from controller RAM immediately
+        await lock.configurePin('135790');
+        lock.lockNow();
+        expect(lock.isLocked, isTrue);
+        expect(ctrl.sharedExpenses.enabled, isFalse);
+        expect(ctrl.sharedExpenses.entries, isEmpty);
+
+        // Unlock -> rehydrates _sharedExpenses from encrypted local_vault.db
+        expect(lock.verifyPin('135790'), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await ctrl.ensureHydrated();
+        expect(ctrl.sharedExpenses.enabled, isTrue);
+        expect(ctrl.sharedExpenses.entries, hasLength(1));
+
+        // Switch mode/namespace (localDevice -> demo) -> never leaks local://device shared state
+        state.enterDemoMode();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(ctrl.activeNamespace, VaultAndSharedController.demoShowcaseNamespace);
+        expect(ctrl.sharedExpenses.enabled, isFalse);
+        expect(ctrl.sharedExpenses.entries, isEmpty);
       },
     );
   });

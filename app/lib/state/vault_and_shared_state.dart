@@ -47,10 +47,12 @@ class VaultAndSharedController extends ChangeNotifier {
            LocalVaultStore.attachedToEncryptedCache(state.encryptedCache),
        _clock = clock ?? DateTime.now {
     _wasLocked = state.appLock.isLocked;
+    _hydratedNamespace = activeNamespace;
     state.appLock.addListener(_handleAppLockChanged);
     state.addListener(_handleAppStateChanged);
   }
 
+  static const String demoShowcaseNamespace = 'demo://showcase';
   static const String _extSharedExpenses = 'sharedExpenses';
   static const String _extVaultMetadata = 'vaultMetadata';
 
@@ -62,6 +64,7 @@ class VaultAndSharedController extends ChangeNotifier {
   bool _disposed = false;
   bool _wasLocked = false;
   bool _hydrated = false;
+  String? _hydratedNamespace;
   bool _liveDemoRemindersEnabled = false;
   Future<void>? _ongoingHydration;
 
@@ -80,6 +83,9 @@ class VaultAndSharedController extends ChangeNotifier {
       Set.unmodifiable(_dismissedReminderIds);
 
   String get activeNamespace {
+    if (state.isDemoMode) {
+      return demoShowcaseNamespace;
+    }
     if (state.isServerMode &&
         state.serverUrl != null &&
         state.serverUrl!.trim().isNotEmpty) {
@@ -110,13 +116,27 @@ class VaultAndSharedController extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  void _clearInMemoryExtensions({String? nextNamespace}) {
+    _sharedExpenses = const SharedExpensesState();
+    _lastGpacaBackupAtUtc = null;
+    _readReminderIds.clear();
+    _dismissedReminderIds.clear();
+    _lastMigrationResult = null;
+    _hydrated = false;
+    _hydratedNamespace = nextNamespace;
+  }
+
   void _handleAppLockChanged() {
     final nowLocked = state.appLock.isLocked;
     if (nowLocked && !_wasLocked) {
       localVaultStore.lockInMemory();
-      _hydrated = false;
+      _clearInMemoryExtensions();
       _safeNotifyListeners();
     } else if (!nowLocked && _wasLocked) {
+      final drv = localVaultStore.driver;
+      if (drv is InMemoryVaultDriver) {
+        drv.unlockInMemory();
+      }
       unawaited(ensureHydrated(force: true));
     }
     _wasLocked = nowLocked;
@@ -124,6 +144,18 @@ class VaultAndSharedController extends ChangeNotifier {
 
   void _handleAppStateChanged() {
     if (_disposed) return;
+    if (!state.appLock.isLocked) {
+      final currentNs = activeNamespace;
+      if (currentNs != _hydratedNamespace) {
+        _clearInMemoryExtensions(nextNamespace: currentNs);
+        _safeNotifyListeners();
+        unawaited(ensureHydrated(force: true));
+        return;
+      }
+      if (!_hydrated) {
+        unawaited(ensureHydrated(force: true));
+      }
+    }
     _safeNotifyListeners();
   }
 
@@ -164,23 +196,43 @@ class VaultAndSharedController extends ChangeNotifier {
 
   Future<void> _performHydration() async {
     if (_disposed || state.appLock.isLocked) return;
-    final ns = activeNamespace;
-    var changed = false;
+    final targetNamespace = activeNamespace;
+    final hadInMemoryData =
+        _sharedExpenses.enabled ||
+        _sharedExpenses.entries.isNotEmpty ||
+        _sharedExpenses.settlements.isNotEmpty ||
+        _lastGpacaBackupAtUtc != null ||
+        _readReminderIds.isNotEmpty ||
+        _dismissedReminderIds.isNotEmpty ||
+        _lastMigrationResult != null;
+    _clearInMemoryExtensions(nextNamespace: targetNamespace);
+    var changed = hadInMemoryData;
+
+    if (targetNamespace == demoShowcaseNamespace) {
+      _hydrated = true;
+      _hydratedNamespace = targetNamespace;
+      if (changed) {
+        _safeNotifyListeners();
+      }
+      return;
+    }
 
     try {
+      final drv = localVaultStore.driver;
+      if (drv is InMemoryVaultDriver && !drv.hasUnlockedSession) {
+        drv.unlockInMemory();
+      }
       final migration = await _migrationService.migrateNamespace(
         legacyCache: state.encryptedCache,
         targetVault: localVaultStore,
-        namespace: ns,
+        namespace: targetNamespace,
       );
-      if (_lastMigrationResult?.status != migration.status ||
-          _lastMigrationResult?.migratedTransactions !=
-              migration.migratedTransactions) {
-        _lastMigrationResult = migration;
+      _lastMigrationResult = migration;
+      if (migration.status != VaultMigrationStatus.noLegacySnapshot) {
         changed = true;
       }
 
-      final bundle = await localVaultStore.loadBundle(ns);
+      final bundle = await localVaultStore.loadBundle(targetNamespace);
       if (bundle != null) {
         final rawShared = bundle.extensions[_extSharedExpenses];
         if (rawShared != null) {
@@ -196,26 +248,26 @@ class VaultAndSharedController extends ChangeNotifier {
           final parsedLast = DateTime.tryParse(
             (rawMeta['lastGpacaBackupAtUtc'] as String?) ?? '',
           )?.toUtc();
-          if (parsedLast != _lastGpacaBackupAtUtc) {
+          if (parsedLast != null) {
             _lastGpacaBackupAtUtc = parsedLast;
             changed = true;
           }
           final rawRead = rawMeta['readReminderIds'];
-          if (rawRead is List) {
-            _readReminderIds
-              ..clear()
-              ..addAll(rawRead.map((e) => e.toString()));
+          if (rawRead is List && rawRead.isNotEmpty) {
+            _readReminderIds.addAll(rawRead.map((e) => e.toString()));
             changed = true;
           }
           final rawDismissed = rawMeta['dismissedReminderIds'];
-          if (rawDismissed is List) {
-            _dismissedReminderIds
-              ..clear()
-              ..addAll(rawDismissed.map((e) => e.toString()));
+          if (rawDismissed is List && rawDismissed.isNotEmpty) {
+            _dismissedReminderIds.addAll(rawDismissed.map((e) => e.toString()));
             changed = true;
           }
         }
       }
+      if (activeNamespace != targetNamespace || state.appLock.isLocked) {
+        return;
+      }
+      _hydratedNamespace = targetNamespace;
       _hydrated = true;
       if (changed) {
         _safeNotifyListeners();
@@ -263,6 +315,9 @@ class VaultAndSharedController extends ChangeNotifier {
   Future<void> _persistExtensionsToVault() async {
     if (state.appLock.isLocked) return;
     final ns = activeNamespace;
+    _hydratedNamespace = ns;
+    _hydrated = true;
+    if (ns == demoShowcaseNamespace) return;
     final fallbackSnapshot = _buildSnapshotFromAppState(ns);
     try {
       VaultRecordBundle? existing;
