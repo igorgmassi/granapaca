@@ -45,6 +45,92 @@ class ReviewQueueScreen extends StatelessWidget {
               lastSyncedAt: state.lastSyncedAt,
               onRetry: state.syncFromServer,
             ),
+          if (state.repeatedCorrectionRuleSuggestions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                GranaSpacing.lg,
+                GranaSpacing.md,
+                GranaSpacing.lg,
+                0,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: GranaSpacing.maxContentWidth,
+                ),
+                child: Card(
+                  key: const Key('repeated_correction_rule_suggestions'),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(GranaRadius.card),
+                    side: BorderSide(
+                      color: tokens.milho.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(GranaSpacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Você já corrigiu ${state.repeatedCorrectionRuleSuggestions.first.suggestedName} '
+                          '${state.repeatedCorrectionRuleSuggestions.first.manualCorrectionsCount}x manualmente',
+                          style: textTheme.labelLarge?.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          state.repeatedCorrectionRuleSuggestions.first.explanation,
+                          style: TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            FilledButton.tonalIcon(
+                              key: Key(
+                                'review_apply_rule_sugg_${state.repeatedCorrectionRuleSuggestions.first.suggestionKey}',
+                              ),
+                              onPressed: () {
+                                final item = state
+                                    .repeatedCorrectionRuleSuggestions
+                                    .first;
+                                state.applyRepeatedCorrectionRuleSuggestion(
+                                  item,
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Regra permanente criada para "${item.suggestedName}".',
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.bolt_rounded, size: 16),
+                              label: const Text('Criar regra em 1 toque'),
+                            ),
+                            TextButton(
+                              onPressed: () => state
+                                  .dismissRepeatedCorrectionRuleSuggestion(
+                                    state
+                                        .repeatedCorrectionRuleSuggestions
+                                        .first
+                                        .suggestionKey,
+                                  ),
+                              child: const Text('Dispensar'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: groups.isEmpty
                 ? const TocaEntrance(

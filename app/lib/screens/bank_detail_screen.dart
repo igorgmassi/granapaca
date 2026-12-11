@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../finance/cards_transfers_engine.dart';
 import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../state/app_state.dart';
@@ -425,6 +426,17 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                         ),
                         const SizedBox(height: GranaSpacing.md),
                       ],
+                      _CardProjectionSection(
+                        report: state.cardProjectionFor(
+                          months: state.cardProjectionMonths,
+                          accountId: cardAccounts.length == 1
+                              ? cardAccounts.first.id
+                              : null,
+                        ),
+                        selectedMonths: state.cardProjectionMonths,
+                        hideValues: state.hideValues,
+                        onSelectMonths: state.setCardProjectionMonths,
+                      ),
                     ],
 
                     // Floating transactions for this bank / all banks
@@ -787,14 +799,19 @@ class _CreditCardSection extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (card.closingDay != null && card.dueDay != null)
-                  Text(
-                    'Fecha dia ${card.closingDay} · Vence dia ${card.dueDay}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: scheme.onSurfaceVariant,
+                if (card.closingDay != null && card.dueDay != null) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Fecha dia ${card.closingDay} · Vence dia ${card.dueDay}',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: GranaSpacing.md),
@@ -806,7 +823,10 @@ class _CreditCardSection extends StatelessWidget {
                 contentPadding: const EdgeInsets.symmetric(
                   vertical: GranaSpacing.xs,
                 ),
-                title: Row(
+                title: Wrap(
+                  spacing: GranaSpacing.sm,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       formatMonthYear(DateTime(bill.year, bill.month)),
@@ -815,7 +835,6 @@ class _CreditCardSection extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(width: GranaSpacing.sm),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
@@ -868,6 +887,313 @@ class _CreditCardSection extends StatelessWidget {
                 onTap: () => onTapBill(bill),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CardProjectionSection extends StatelessWidget {
+  const _CardProjectionSection({
+    required this.report,
+    required this.selectedMonths,
+    required this.hideValues,
+    required this.onSelectMonths,
+  });
+
+  final CardProjectionReport report;
+  final int selectedMonths;
+  final bool hideValues;
+  final ValueChanged<int> onSelectMonths;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      key: const Key('card_projection_section'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: granaLuxuryBorderSide(scheme),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PROJEÇÃO E PARCELAS',
+                        style: granaSectionEyebrowStyle(scheme),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Faturas futuras e melhor dia',
+                        style: textTheme.titleSmall?.copyWith(
+                          fontFamily: granaBrandFontFamily,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final m in const [6, 12])
+                      ChoiceChip(
+                        key: Key('card_projection_toggle_$m'),
+                        label: Text(
+                          '${m}m',
+                          style: const TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        selected: selectedMonths == m,
+                        onSelected: (_) => onSelectMonths(m),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            for (final cardInfo in report.cards)
+              Container(
+                margin: const EdgeInsets.only(bottom: GranaSpacing.sm),
+                padding: const EdgeInsets.all(GranaSpacing.md),
+                decoration: BoxDecoration(
+                  color: cardInfo.isBestPurchaseWindow
+                      ? tokens.mata.withValues(alpha: 0.12)
+                      : scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(GranaRadius.card),
+                  border: Border.all(
+                    color: cardInfo.isBestPurchaseWindow
+                        ? tokens.mata.withValues(alpha: 0.35)
+                        : scheme.outlineVariant.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          cardInfo.accountName,
+                          style: textTheme.labelLarge?.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.mata.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                          ),
+                          child: Text(
+                            'Melhor dia: ${cardInfo.bestPurchaseDay}',
+                            style: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.mata,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      cardInfo.purchaseWindowAdvice,
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: GranaSpacing.xs),
+            Text(
+              'Linha do tempo ($selectedMonths meses)',
+              style: textTheme.labelLarge?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.xs),
+            for (final row in report.timeline)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 68,
+                      child: Text(
+                        row.month,
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurface,
+                          fontFeatures: GranaTokens.tabularFeatures,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: switch (row.commitmentStatus) {
+                              'high' => scheme.errorContainer,
+                              'attention' => tokens.milho.withValues(
+                                alpha: 0.28,
+                              ),
+                              'healthy' => tokens.mata.withValues(alpha: 0.14),
+                              _ => scheme.surfaceContainerHighest,
+                            },
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                          ),
+                          child: Text(
+                            '${row.statusLabel} · ${row.incomeCommitmentPercent.toStringAsFixed(0)}%',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: switch (row.commitmentStatus) {
+                                'high' => scheme.onErrorContainer,
+                                'attention' => tokens.sobreMilho,
+                                'healthy' => tokens.mata,
+                                _ => scheme.onSurfaceVariant,
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    MoneyText(
+                      cents: row.projectedTotalCents,
+                      hideValues: hideValues,
+                      style: tokens.valorLinha.copyWith(fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+            if (report.activeInstallments.isNotEmpty) ...[
+              const Divider(height: 20),
+              Text(
+                'Parcelamentos ativos (${report.activeInstallments.length})',
+                style: textTheme.labelLarge?.copyWith(
+                  fontFamily: granaBrandFontFamily,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final plan in report.activeInstallments)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              plan.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              'Faltam ${plan.remainingInstallments} de '
+                              '${plan.installmentTotal} parcelas · até ${plan.lastInstallmentMonth}',
+                              style: TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      MoneyText(
+                        cents: plan.remainingTotalCents,
+                        hideValues: hideValues,
+                        style: tokens.valorLinha.copyWith(fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            const Divider(height: 20),
+            Row(
+              children: [
+                Icon(
+                  Icons.verified_outlined,
+                  size: 16,
+                  color: tokens.mata,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Conciliação sem dupla contagem: pagamentos de fatura '
+                    '(${report.reconciliation.pairedPaymentsCount + report.reconciliation.unpairedBankPaymentsCount}) '
+                    'não inflam seus gastos.',
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 11.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (report.reconciliation.excludedCardPaymentsCents > 0) ...[
+                  const SizedBox(width: 6),
+                  MoneyText(
+                    cents: report.reconciliation.excludedCardPaymentsCents,
+                    hideValues: hideValues,
+                    style: tokens.valorLinha.copyWith(
+                      fontSize: 12,
+                      color: tokens.mata,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ],
         ),
       ),

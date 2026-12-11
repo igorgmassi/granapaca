@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
+import '../finance/cards_transfers_engine.dart';
 import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
@@ -28,6 +29,8 @@ class ConnectionsScreen extends StatefulWidget {
 class _ConnectionsScreenState extends State<ConnectionsScreen> {
   final _itemIdController = TextEditingController();
   final _institutionController = TextEditingController();
+  final _scrollController = ScrollController();
+  final GlobalKey _emptyChecklistAnchorKey = GlobalKey();
   bool _syncing = false;
   bool _showEmptyChecklist = false;
   String? _feedbackMessage;
@@ -36,6 +39,7 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
   void dispose() {
     _itemIdController.dispose();
     _institutionController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -114,6 +118,17 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
         setState(() {
           _showEmptyChecklist = true;
           _feedbackMessage = null;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final ctx = _emptyChecklistAnchorKey.currentContext;
+          if (ctx != null) {
+            Scrollable.ensureVisible(ctx, alignment: 0.5);
+          } else if (_scrollController.hasClients) {
+            _scrollController.jumpTo(
+              _scrollController.position.maxScrollExtent.clamp(0.0, 240.0),
+            );
+          }
         });
       } else {
         _itemIdController.clear();
@@ -200,6 +215,7 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                     maxWidth: GranaSpacing.maxContentWidth,
                   ),
                   child: ListView(
+                    controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(GranaSpacing.lg),
                     children: [
@@ -527,6 +543,41 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                                     'transações automaticamente.',
                               ),
                               const SizedBox(height: GranaSpacing.lg),
+                              if (_showEmptyChecklist) ...[
+                                Card(
+                                  key: const Key('empty_sync_checklist'),
+                                  color: scheme.surfaceContainer,
+                                  child: Padding(
+                                    key: _emptyChecklistAnchorKey,
+                                    padding: const EdgeInsets.all(
+                                      GranaSpacing.lg,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Ainda não encontramos bancos novos',
+                                          style: textTheme.titleSmall?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: GranaSpacing.sm),
+                                        const Text(
+                                          '• Confira se você concluiu a autorização no '
+                                          'site meu.pluggy.ai.\n'
+                                          '• Verifique se a permissão de leitura da '
+                                          'sua instância está ativa no Meu Pluggy.\n'
+                                          '• Alguns bancos levam alguns minutos após a '
+                                          'primeira conexão — tente tocar em '
+                                          '"Já conectei" novamente.',
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: GranaSpacing.md),
+                              ],
                               FilledButton.icon(
                                 key: const Key(
                                   'connections_already_connected_button',
@@ -546,37 +597,14 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                         ),
                       ),
 
-                      if (_showEmptyChecklist) ...[
-                        const SizedBox(height: GranaSpacing.lg),
-                        Card(
-                          key: const Key('empty_sync_checklist'),
-                          color: scheme.surfaceContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.all(GranaSpacing.lg),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Ainda não encontramos bancos novos',
-                                  style: textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                const SizedBox(height: GranaSpacing.sm),
-                                const Text(
-                                  '• Confira se você concluiu a autorização no '
-                                  'site meu.pluggy.ai.\n'
-                                  '• Verifique se a permissão de leitura da '
-                                  'sua instância está ativa no Meu Pluggy.\n'
-                                  '• Alguns bancos levam alguns minutos após a '
-                                  'primeira conexão — tente tocar em '
-                                  '"Já conectei" novamente.',
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                      const SizedBox(height: GranaSpacing.xl),
+                      _BrBankPresetsCard(
+                        state: state,
+                        onImported: (msg) =>
+                            setState(() => _feedbackMessage = msg),
+                      ),
+                      const SizedBox(height: GranaSpacing.lg),
+                      _InternalTransfersCard(state: state),
                     ],
                   ),
                 ),
@@ -821,6 +849,495 @@ class _GuidedStepTile extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _BrBankPresetsCard extends StatefulWidget {
+  const _BrBankPresetsCard({
+    required this.state,
+    required this.onImported,
+  });
+
+  final AppState state;
+  final ValueChanged<String> onImported;
+
+  @override
+  State<_BrBankPresetsCard> createState() => _BrBankPresetsCardState();
+}
+
+class _BrBankPresetsCardState extends State<_BrBankPresetsCard> {
+  BrBankPreset _selectedPreset = brBankPresets.first;
+
+  Future<void> _openPresetImportDialog({bool preloadSample = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _BrPresetImportDialog(
+        state: widget.state,
+        preset: _selectedPreset,
+        initialText: preloadSample ? _selectedPreset.sampleCsv : '',
+        messenger: messenger,
+        onImported: widget.onImported,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      key: const Key('br_bank_presets_section'),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'IMPORTAÇÃO RÁPIDA · 9 BANCOS BR',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Presets brasileiros (CSV e OFX)',
+              style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Escolha seu banco para importar extratos CSV (`;` ou `,`, '
+              'cabeçalhos institucionais, Crédito/Débito separados ou faturas) '
+              'e arquivos OFX sem configurar colunas manualmente.',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12.5,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final preset in brBankPresets)
+                  ChoiceChip(
+                    key: Key('br_preset_chip_${preset.bankCode}'),
+                    label: Text(
+                      preset.shortLabel,
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: _selectedPreset.bankCode == preset.bankCode,
+                    onSelected: (_) => setState(() => _selectedPreset = preset),
+                  ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Text(
+              '${_selectedPreset.institutionName} (cód. ${_selectedPreset.bankCode}) · '
+              '${_selectedPreset.supportedFormatsLabel}',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Wrap(
+              spacing: GranaSpacing.sm,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const Key('br_preset_open_dialog_button'),
+                  onPressed: () => _openPresetImportDialog(),
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: Text('Colar extrato ${_selectedPreset.shortLabel}'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('br_preset_load_sample_button'),
+                  onPressed: () =>
+                      _openPresetImportDialog(preloadSample: true),
+                  icon: const Icon(Icons.description_outlined, size: 18),
+                  label: const Text('Carregar exemplo'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BrPresetImportDialog extends StatefulWidget {
+  const _BrPresetImportDialog({
+    required this.state,
+    required this.preset,
+    required this.initialText,
+    required this.messenger,
+    required this.onImported,
+  });
+
+  final AppState state;
+  final BrBankPreset preset;
+  final String initialText;
+  final ScaffoldMessengerState messenger;
+  final ValueChanged<String> onImported;
+
+  @override
+  State<_BrPresetImportDialog> createState() => _BrPresetImportDialogState();
+}
+
+class _BrPresetImportDialogState extends State<_BrPresetImportDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
+  bool _importing = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final payload = _controller.text.trim();
+    if (payload.isEmpty) {
+      setState(() {
+        _error =
+            'Cole o conteúdo CSV ou OFX do ${widget.preset.institutionName}.';
+      });
+      return;
+    }
+    setState(() {
+      _importing = true;
+      _error = null;
+    });
+    try {
+      final outcome = await widget.state.importBrBankPresetStatement(
+        preset: widget.preset,
+        content: payload,
+      );
+      if (!mounted) return;
+      if (outcome.parsed.transactions.isEmpty) {
+        setState(() {
+          _error =
+              'Nenhuma linha reconhecida no formato '
+              '${widget.preset.supportedFormatsLabel}.';
+        });
+        return;
+      }
+      final msg =
+          '${outcome.importedCount} lançamento(s) importado(s) em '
+          '${outcome.account.name} (${widget.preset.institutionName}).';
+      Navigator.of(context).pop();
+      widget.onImported(msg);
+      widget.messenger.showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Importar ${widget.preset.institutionName}'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Formato suportado: ${widget.preset.supportedFormatsLabel}',
+              style: const TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12.5,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            TextField(
+              key: const Key('br_preset_statement_field'),
+              controller: _controller,
+              maxLines: 5,
+              decoration: InputDecoration(
+                labelText: 'Conteúdo CSV ou OFX',
+                errorText: _error,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _importing ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton.icon(
+          key: const Key('br_preset_import_button'),
+          onPressed: _importing ? null : _submit,
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: Text(_importing ? 'Importando...' : 'Importar agora'),
+        ),
+      ],
+    );
+  }
+}
+
+class _InternalTransfersCard extends StatelessWidget {
+  const _InternalTransfersCard({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final overview = state.internalTransfersOverview;
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      key: const Key('internal_transfers_section'),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'NEUTRALIZAÇÃO AUTOMÁTICA',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Transferências entre contas próprias',
+              style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Movimentações entre suas próprias contas (janela de ±3 dias e '
+              'sinais opostos) ficam neutras e não inflam receitas nem gastos.',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12.5,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: GranaSpacing.lg,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pares vinculados: ${overview.linkedCount}',
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Saídas neutras: ',
+                          style: TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        MoneyText(
+                          cents: overview.neutralizedOutflowCents,
+                          hideValues: state.hideValues,
+                          style: tokens.valorLinha.copyWith(fontSize: 12.5),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Sugestões (±3 dias): ${overview.candidatesCount}',
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Entradas neutras: ',
+                          style: TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        MoneyText(
+                          cents: overview.neutralizedInflowCents,
+                          hideValues: state.hideValues,
+                          style: tokens.valorLinha.copyWith(fontSize: 12.5),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            if (overview.candidates.isNotEmpty) ...[
+              const Divider(height: 22),
+              Text(
+                'Possíveis transferências detectadas',
+                style: textTheme.labelLarge?.copyWith(
+                  fontFamily: granaBrandFontFamily,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final cand in overview.candidates)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(GranaSpacing.md),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(GranaRadius.card),
+                    border: Border.all(
+                      color: tokens.milho.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              cand.inflow != null
+                                  ? '${cand.outflow.accountName} → ${cand.inflow!.accountName}'
+                                  : cand.outflow.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          MoneyText(
+                            cents: cand.amountCents,
+                            hideValues: state.hideValues,
+                            style: tokens.valorLinha.copyWith(fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        maskCurrencyText(cand.reason, state.hideValues),
+                        semanticsLabel: maskedSemanticsLabel(
+                          cand.reason,
+                          state.hideValues,
+                        ),
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          key: Key('link_transfer_${cand.candidateKey}'),
+                          onPressed: () {
+                            state.linkTransferCandidate(cand);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Transferência entre contas próprias vinculada e neutralizada.',
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.link_rounded, size: 16),
+                          label: Text(
+                            cand.isPair
+                                ? 'Vincular par neutro'
+                                : 'Marcar conta própria',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (overview.linkedPairs.isNotEmpty) ...[
+              const Divider(height: 22),
+              Text(
+                'Pares já neutralizados',
+                style: textTheme.labelLarge?.copyWith(
+                  fontFamily: granaBrandFontFamily,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final pair in overview.linkedPairs.take(5))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${pair.outflow.accountName} → ${pair.inflow.accountName} '
+                          '(${pair.linkedAt})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      MoneyText(
+                        cents: pair.amountCents,
+                        hideValues: state.hideValues,
+                        style: tokens.valorLinha.copyWith(fontSize: 12.5),
+                      ),
+                      IconButton(
+                        key: Key('unlink_transfer_${pair.linkId}'),
+                        tooltip: 'Desvincular par',
+                        onPressed: () => state.unlinkTransferPair(pair.linkId),
+                        icon: const Icon(Icons.link_off_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

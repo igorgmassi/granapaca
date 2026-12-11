@@ -2,7 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
 import '../finance/model.dart';
+import '../finance/planning_pacoca_engine.dart';
+import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
+import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
@@ -168,6 +171,37 @@ class _AssistantScreenState extends State<AssistantScreen> {
       showDragHandle: true,
       builder: (_) =>
           _AiProviderConfigSheet(state: state, messenger: messenger),
+    );
+  }
+
+  Future<void> _triggerMonthlyClosing(AppState state) async {
+    if (state.isAssistantLoading) return;
+    await state.sendMonthlyClosingToPacoca(month: state.selectedMonth);
+    if (!mounted) return;
+    setState(() {
+      _justReplied = true;
+      _pacocaHopSignal++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: GranaMotion.duration(context),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  Future<void> _showPurchaseSimulatorSheet(
+    BuildContext context,
+    AppState state,
+  ) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _PurchaseSimulatorSheet(state: state),
     );
   }
 
@@ -401,6 +435,120 @@ class _AssistantScreenState extends State<AssistantScreen> {
                           ),
                         ],
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: GranaSpacing.md),
+                ],
+
+                // Deterministic Paçoca tools: Monthly Closing & "Cabe no bolso?" Simulator
+                Wrap(
+                  spacing: GranaSpacing.sm,
+                  runSpacing: GranaSpacing.xs,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const Key('pacoca_monthly_closing_button'),
+                      onPressed: state.isAssistantLoading
+                          ? null
+                          : () => _triggerMonthlyClosing(state),
+                      icon: const Icon(Icons.summarize_outlined, size: 17),
+                      label: const Text('Resumo da Toca (Fechamento)'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('pacoca_purchase_simulator_button'),
+                      onPressed: () =>
+                          _showPurchaseSimulatorSheet(context, state),
+                      icon: const Icon(Icons.calculate_outlined, size: 17),
+                      label: const Text('Cabe no bolso?'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: GranaSpacing.md),
+
+                if (state.repeatedCorrectionRuleSuggestions.isNotEmpty) ...[
+                  Container(
+                    key: const Key('repeated_correction_rule_suggestions'),
+                    padding: const EdgeInsets.all(GranaSpacing.md),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? scheme.surfaceContainerLow
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: tokens.milho.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Aprendizado da Toca · Regra sugerida',
+                          style: textTheme.labelLarge?.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        for (final item
+                            in state.repeatedCorrectionRuleSuggestions.take(2))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.explanation,
+                                  style: TextStyle(
+                                    fontFamily: granaUiFontFamily,
+                                    fontSize: 12,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    FilledButton.tonalIcon(
+                                      key: Key(
+                                        'assistant_apply_rule_sugg_${item.suggestionKey}',
+                                      ),
+                                      onPressed: () {
+                                        final created = state
+                                            .applyRepeatedCorrectionRuleSuggestion(
+                                              item,
+                                            );
+                                        if (created != null && mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Regra criada para "${item.suggestedName}".',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.bolt_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Criar regra em 1 toque',
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => state
+                                          .dismissRepeatedCorrectionRuleSuggestion(
+                                            item.suggestionKey,
+                                          ),
+                                      child: const Text('Dispensar'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: GranaSpacing.md),
@@ -1478,6 +1626,242 @@ class _AiProviderConfigSheetState extends State<_AiProviderConfigSheet> {
                 label: const Text('Salvar configuração'),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PurchaseSimulatorSheet extends StatefulWidget {
+  const _PurchaseSimulatorSheet({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_PurchaseSimulatorSheet> createState() =>
+      _PurchaseSimulatorSheetState();
+}
+
+class _PurchaseSimulatorSheetState extends State<_PurchaseSimulatorSheet> {
+  final TextEditingController _descController = TextEditingController(
+    text: 'Geladeira nova',
+  );
+  final TextEditingController _amountController = TextEditingController(
+    text: '2.400,00',
+  );
+  int _installments = 6;
+  SpendingCategory _category = SpendingCategory.shopping;
+  PurchaseSimulationReport? _preview;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _recomputePreview();
+  }
+
+  @override
+  void dispose() {
+    _descController.dispose();
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  void _recomputePreview() {
+    final cents = parseBrlToCents(_amountController.text);
+    if (cents == null || cents <= 0) {
+      setState(() {
+        _preview = null;
+        _error = 'Informe um valor maior que zero.';
+      });
+      return;
+    }
+    final report = simulateInstallmentPurchase(
+      description: _descController.text,
+      totalAmountCents: cents,
+      installments: _installments,
+      dataset: widget.state.originalDataset,
+      effectiveTransactions: widget.state.effectiveTransactions,
+      goals: widget.state.goals,
+      budgets: widget.state.budgets,
+      syncedCardBills: widget.state.syncedCardBillsAsCardBills,
+      firstChargeMonth: widget.state.selectedMonth,
+      category: _category,
+    );
+    setState(() {
+      _preview = report;
+      _error = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final hideValues = widget.state.hideValues;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        GranaSpacing.lg,
+        0,
+        GranaSpacing.lg,
+        MediaQuery.viewInsetsOf(context).bottom + GranaSpacing.xl,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'SIMULADOR DETERMINÍSTICO',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Cabe no bolso?',
+              style: textTheme.titleLarge?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            TextField(
+              key: const Key('pacoca_sim_desc_field'),
+              controller: _descController,
+              onChanged: (_) => _recomputePreview(),
+              decoration: const InputDecoration(
+                labelText: 'O que você planeja comprar?',
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            TextField(
+              key: const Key('pacoca_sim_amount_field'),
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              onChanged: (_) => _recomputePreview(),
+              decoration: InputDecoration(
+                labelText: 'Valor total (R\$)',
+                prefixText: 'R\$ ',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Text(
+              'Parcelamento ($_installments x)',
+              style: textTheme.labelLarge?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final n in const [1, 3, 6, 10, 12, 24, 48])
+                  ChoiceChip(
+                    key: Key('pacoca_sim_inst_$n'),
+                    label: Text(
+                      '${n}x',
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: _installments == n,
+                    onSelected: (_) {
+                      _installments = n;
+                      _recomputePreview();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            DropdownButtonFormField<SpendingCategory>(
+              initialValue: _category,
+              decoration: const InputDecoration(
+                labelText: 'Categoria para checar orçamento',
+                isDense: true,
+              ),
+              items: [
+                for (final c in SpendingCategory.values)
+                  DropdownMenuItem(value: c, child: Text(c.label)),
+              ],
+              onChanged: (val) {
+                if (val != null) {
+                  _category = val;
+                  _recomputePreview();
+                }
+              },
+            ),
+            if (_preview != null) ...[
+              const SizedBox(height: GranaSpacing.md),
+              Container(
+                key: const Key('pacoca_sim_verdict_card'),
+                padding: const EdgeInsets.all(GranaSpacing.md),
+                decoration: BoxDecoration(
+                  color: switch (_preview!.verdict) {
+                    'fits' => tokens.mata.withValues(alpha: 0.14),
+                    'tight' => tokens.milho.withValues(alpha: 0.24),
+                    _ => scheme.errorContainer,
+                  },
+                  borderRadius: BorderRadius.circular(GranaRadius.card),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _preview!.verdictLabel,
+                      style: TextStyle(
+                        fontFamily: granaBrandFontFamily,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: switch (_preview!.verdict) {
+                          'fits' => tokens.mata,
+                          'tight' => tokens.sobreMilho,
+                          _ => scheme.onErrorContainer,
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      maskCurrencyText(_preview!.summaryText, hideValues),
+                      semanticsLabel: maskedSemanticsLabel(
+                        _preview!.summaryText,
+                        hideValues,
+                      ),
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: GranaSpacing.lg),
+            FilledButton.icon(
+              key: const Key('pacoca_simulator_submit_button'),
+              onPressed: _preview == null
+                  ? null
+                  : () async {
+                      final cents = parseBrlToCents(_amountController.text)!;
+                      await widget.state.simulatePurchaseInPacoca(
+                        description: _descController.text,
+                        totalAmountCents: cents,
+                        installments: _installments,
+                        category: _category,
+                      );
+                      if (context.mounted) Navigator.of(context).pop();
+                    },
+              icon: const Icon(Icons.send_rounded, size: 18),
+              label: const Text('Registrar simulação na Paçoca'),
+            ),
           ],
         ),
       ),

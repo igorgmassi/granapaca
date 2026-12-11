@@ -2,7 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
+import '../api/granapaca_api_client.dart';
 import '../demo/demo_data.dart';
+import '../finance/irpf_nfce_engine.dart';
 import '../finance/model.dart';
 import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
@@ -40,6 +42,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   final TextEditingController _nfceController = TextEditingController();
   ReceiptParseResult? _parsedReceipt;
   String? _nfceError;
+  String _selectedSampleUf = 'ES';
   int? _selectedTxId;
   bool _submittingServer = false;
 
@@ -82,10 +85,18 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
           final serverTxUuid = _selectedTxId != null
               ? state.transactionUuidFor(_selectedTxId!)
               : null;
-          await state.apiClient.submitNfceReceipt(
+          final serverJson = await state.apiClient.submitNfceReceipt(
             rawInput: _nfceController.text.trim(),
             transactionId: serverTxUuid,
           );
+          if (mounted && serverJson.isNotEmpty) {
+            setState(() {
+              _parsedReceipt = GranaPaCaApiClient.parseServerNfceResponse(
+                serverJson,
+                sourceType: result.sourceType,
+              );
+            });
+          }
         } on ApiException catch (error) {
           if (mounted) {
             setState(() => _nfceError = error.message);
@@ -125,6 +136,12 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     final targetTx = state.effectiveById(targetId);
     final splits = receiptItemsToSplits(receipt.items, targetTx.amountCents);
     final ok = state.replaceSplits(targetTx.id, splits);
+    if (ok) {
+      state.recordNfceMetadataForTransaction(
+        targetTx.id,
+        issuerCnpj: receipt.issuerCnpj,
+      );
+    }
 
     if (!mounted) return;
     if (!ok) {
@@ -147,6 +164,58 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         ),
       ),
     );
+  }
+
+  void _applyCategorySplits(AppState state) {
+    final receipt = _parsedReceipt;
+    if (receipt == null || receipt.suggestedCategorySplits.isEmpty) return;
+
+    final spendingTxs = state.effectiveTransactions
+        .where((t) => isSpendingKind(t.kind))
+        .toList(growable: false);
+    if (spendingTxs.isEmpty) return;
+
+    final targetId = _selectedTxId ?? spendingTxs.first.id;
+    final targetTx = state.effectiveById(targetId);
+    final scaledCatSplits = buildProportionalNfceCategorySplits(
+      [
+        for (final s in receipt.suggestedCategorySplits)
+          ReceiptItem(
+            description: s.category.label,
+            amountCents: s.totalCents,
+            suggestedCategory: s.category,
+            suggestedEssentiality: s.essentiality,
+          ),
+      ],
+      targetTx.amountCents,
+    );
+    final txSplits = suggestedCategorySplitsToTxSplits(scaledCatSplits);
+    final ok = state.replaceSplits(targetTx.id, txSplits);
+    if (!mounted || !ok) return;
+
+    state.recordNfceMetadataForTransaction(
+      targetTx.id,
+      issuerCnpj: receipt.issuerCnpj,
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Rateio proporcional em ${txSplits.length} categoria(s) aplicado em '
+          '"${targetTx.description}".',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _generateIrpfExport(AppState state, String format) async {
+    final content = await state.generateIrpfExport(format);
+    if (!mounted) return;
+    setState(() {
+      _exportFormatLabel =
+          'Dossiê IRPF ${state.selectedIrpfYear} (${format.toUpperCase()})';
+      _exportPreview = content;
+      _revealExportPreview = false;
+    });
   }
 
   Future<void> _generateCsv(AppState state) async {
@@ -379,12 +448,43 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                           children: [
                             Text(
                               'Cole o XML completo da NFC-e ou a URL do QR Code '
-                              'da SEFAZ (ex.: sefaz.es.gov.br) para extrair os '
-                              'itens e dividir uma transação em centavos exatos.',
+                              'da SEFAZ (suporte nativo a 9 UFs: ES, SP, RJ, MG, '
+                              'PR, RS, BA, SC e DF) para extrair itens e dividir '
+                              'uma transação em centavos exatos.',
                               style: TextStyle(
+                                fontFamily: granaUiFontFamily,
                                 fontSize: 13,
                                 color: scheme.onSurfaceVariant,
                               ),
+                            ),
+                            const SizedBox(height: GranaSpacing.sm),
+                            Wrap(
+                              key: const Key('nfce_multi_uf_badges'),
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final uf in supportedNfceUfs)
+                                  ChoiceChip(
+                                    key: Key('nfce_uf_chip_$uf'),
+                                    label: Text(
+                                      uf,
+                                      style: const TextStyle(
+                                        fontFamily: granaUiFontFamily,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    selected: _selectedSampleUf == uf,
+                                    onSelected: (_) {
+                                      setState(() {
+                                        _selectedSampleUf = uf;
+                                        _nfceController.text =
+                                            buildSampleNfceXmlForUf(uf);
+                                        _nfceError = null;
+                                      });
+                                    },
+                                  ),
+                              ],
                             ),
                             const SizedBox(height: GranaSpacing.md),
                             TextField(
@@ -461,6 +561,34 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                             fontWeight: FontWeight.w700,
                                           ),
                                         ),
+                                        if (_parsedReceipt!.state != null ||
+                                            _parsedReceipt!.issuerCnpj != null)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: 2,
+                                            ),
+                                            child: Text(
+                                              [
+                                                if (_parsedReceipt!.state !=
+                                                    null)
+                                                  'UF: ${_parsedReceipt!.state}',
+                                                if (_parsedReceipt!
+                                                        .issuerCnpj !=
+                                                    null)
+                                                  'CNPJ: ${_parsedReceipt!.issuerCnpj}',
+                                                if (_parsedReceipt!
+                                                        .qrPortalHost !=
+                                                    null)
+                                                  _parsedReceipt!.qrPortalHost!,
+                                              ].join(' · '),
+                                              style: TextStyle(
+                                                fontFamily: granaUiFontFamily,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: scheme.primary,
+                                              ),
+                                            ),
+                                          ),
                                         if (_parsedReceipt!.accessKey != null)
                                           Text(
                                             'Chave: ${_parsedReceipt!.accessKey}',
@@ -506,6 +634,84 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                       hideValues: state.hideValues,
                                     ),
                                   ),
+                              if (_parsedReceipt!
+                                  .suggestedCategorySplits
+                                  .isNotEmpty) ...[
+                                const Divider(height: 22),
+                                Container(
+                                  key: const Key(
+                                    'nfce_category_splits_section',
+                                  ),
+                                  padding: const EdgeInsets.all(
+                                    GranaSpacing.md,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerLow,
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.card,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Text(
+                                        'Rateio proporcional por categoria',
+                                        style: textTheme.labelLarge?.copyWith(
+                                          fontFamily: granaBrandFontFamily,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      for (final sp
+                                          in _parsedReceipt!
+                                              .suggestedCategorySplits)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 2,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  '${sp.category.label} · ${sp.essentiality.label} (${sp.itemCount} item(ns))',
+                                                  style: const TextStyle(
+                                                    fontFamily:
+                                                        granaUiFontFamily,
+                                                    fontSize: 12.5,
+                                                  ),
+                                                ),
+                                              ),
+                                              MoneyText(
+                                                cents: sp.totalCents,
+                                                hideValues: state.hideValues,
+                                                style: tokens.valorLinha
+                                                    .copyWith(fontSize: 13),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      if (spendingTxs.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        FilledButton.tonalIcon(
+                                          key: const Key(
+                                            'nfce_apply_category_splits_button',
+                                          ),
+                                          onPressed: () =>
+                                              _applyCategorySplits(state),
+                                          icon: const Icon(
+                                            Icons.pie_chart_outline_rounded,
+                                            size: 17,
+                                          ),
+                                          label: const Text(
+                                            'Aplicar rateio por categoria',
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
                               if (spendingTxs.isNotEmpty) ...[
                                 const Divider(height: 24),
                                 Text(
@@ -552,6 +758,14 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                         ),
                       ),
                     ],
+
+                    const SizedBox(height: GranaSpacing.xl),
+
+                    // Annual IRPF Dossier section (ORD-0005 Block 6)
+                    _IrpfDossierCard(
+                      state: state,
+                      onExport: (fmt) => _generateIrpfExport(state, fmt),
+                    ),
 
                     const SizedBox(height: GranaSpacing.xl),
 
@@ -1100,6 +1314,313 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
                   );
                 },
           child: const Text('Importar transações'),
+        ),
+      ],
+    );
+  }
+}
+
+class _IrpfDossierCard extends StatelessWidget {
+  const _IrpfDossierCard({required this.state, required this.onExport});
+
+  final AppState state;
+  final ValueChanged<String> onExport;
+
+  @override
+  Widget build(BuildContext context) {
+    final dossier = state.irpfDossierReport;
+    final years = state.availableIrpfYears;
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      key: const Key('irpf_dossier_section'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: granaLuxuryBorderSide(scheme),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'ORGANIZAÇÃO FISCAL ANUAL',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Dossiê anual para IRPF (${dossier.year})',
+              style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Separa despesas de Saúde e Educação entre confirmadas, '
+              'prováveis dedutíveis e itens que exigem revisão fiscal (como '
+              'farmácia ou cursos livres).',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12.5,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final y in years)
+                  ChoiceChip(
+                    key: Key('irpf_year_chip_$y'),
+                    label: Text(
+                      '$y',
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: state.selectedIrpfYear == y,
+                    onSelected: (_) => state.setIrpfYear(y),
+                  ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: GranaSpacing.xl,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                _IrpfSummaryStat(
+                  label: 'Saúde confirmada',
+                  cents: dossier.confirmedHealthCents,
+                  hideValues: state.hideValues,
+                  color: tokens.mata,
+                ),
+                _IrpfSummaryStat(
+                  label: 'Educação confirmada',
+                  cents: dossier.confirmedEducationCents,
+                  hideValues: state.hideValues,
+                  color: tokens.mata,
+                ),
+                _IrpfSummaryStat(
+                  label: 'Prováveis dedutíveis',
+                  cents: dossier.suggestedProbableTotalCents,
+                  hideValues: state.hideValues,
+                ),
+                _IrpfSummaryStat(
+                  label: 'Revisão fiscal',
+                  cents: dossier.suggestedReviewNeededCents,
+                  hideValues: state.hideValues,
+                  color: tokens.sobreMilho,
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Container(
+              padding: const EdgeInsets.all(GranaSpacing.md),
+              decoration: BoxDecoration(
+                color: tokens.milho.withValues(alpha: 0.20),
+                borderRadius: BorderRadius.circular(GranaRadius.card),
+              ),
+              child: Text(
+                maskCurrencyText(
+                  dossier.educationAnnualCapWarningNote,
+                  state.hideValues,
+                ),
+                semanticsLabel: maskedSemanticsLabel(
+                  dossier.educationAnnualCapWarningNote,
+                  state.hideValues,
+                ),
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.sobreMilho,
+                ),
+              ),
+            ),
+            if (dossier.allActiveItems.isNotEmpty) ...[
+              const Divider(height: 22),
+              Text(
+                'Lançamentos do ano (${dossier.allActiveItems.length})',
+                style: textTheme.labelLarge?.copyWith(
+                  fontFamily: granaBrandFontFamily,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final item in dossier.allActiveItems.take(12))
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(GranaSpacing.md),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(GranaRadius.card),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${formatShortDate(item.occurredOn)} · ${item.description}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          MoneyText(
+                            cents: item.amountCents,
+                            hideValues: state.hideValues,
+                            style: tokens.valorLinha.copyWith(fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${item.deductionCategoryLabel} · ${item.beneficiaryLabel} · '
+                        '${item.statusLabel}'
+                        '${item.merchantCnpj != null ? ' · CNPJ ${item.merchantCnpj}' : ' · Sem CNPJ'}'
+                        '${item.hasReceipt ? ' · Com comprovante' : ''}',
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (item.localTxId != null) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (item.eligibilityStatus != 'confirmed')
+                              FilledButton.tonalIcon(
+                                key: Key('irpf_confirm_${item.localTxId}'),
+                                onPressed: () => state.upsertIrpfDeductionMark(
+                                  txId: item.localTxId!,
+                                  isDeductible: true,
+                                  deductionCategory: item.deductionCategory,
+                                  beneficiaryKind: item.beneficiaryKind,
+                                  hasReceipt: true,
+                                ),
+                                icon: const Icon(Icons.check_rounded, size: 15),
+                                label: const Text('Confirmar dedutível'),
+                              ),
+                            OutlinedButton(
+                              key: Key('irpf_beneficiary_${item.localTxId}'),
+                              onPressed: () => state.upsertIrpfDeductionMark(
+                                txId: item.localTxId!,
+                                isDeductible: true,
+                                deductionCategory: item.deductionCategory,
+                                beneficiaryKind:
+                                    item.beneficiaryKind == 'titular'
+                                    ? 'dependent'
+                                    : 'titular',
+                                hasReceipt: item.hasReceipt,
+                              ),
+                              child: Text(
+                                item.beneficiaryKind == 'titular'
+                                    ? 'Mudar p/ Dependente'
+                                    : 'Mudar p/ Titular',
+                              ),
+                            ),
+                            TextButton(
+                              key: Key('irpf_exclude_${item.localTxId}'),
+                              onPressed: () => state.upsertIrpfDeductionMark(
+                                txId: item.localTxId!,
+                                isDeductible: false,
+                                deductionCategory: item.deductionCategory,
+                              ),
+                              child: const Text('Descartar'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: GranaSpacing.sm,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const Key('irpf_export_csv_button'),
+                  onPressed: () => onExport('csv'),
+                  icon: const Icon(Icons.table_view_outlined, size: 17),
+                  label: const Text('Exportar IRPF CSV'),
+                ),
+                FilledButton.tonalIcon(
+                  key: const Key('irpf_export_html_button'),
+                  onPressed: () => onExport('html'),
+                  icon: const Icon(Icons.print_outlined, size: 17),
+                  label: const Text('Relatório HTML'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('irpf_export_json_button'),
+                  onPressed: () => onExport('json'),
+                  icon: const Icon(Icons.data_object_rounded, size: 17),
+                  label: const Text('Dossiê JSON'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IrpfSummaryStat extends StatelessWidget {
+  const _IrpfSummaryStat({
+    required this.label,
+    required this.cents,
+    required this.hideValues,
+    this.color,
+  });
+
+  final String label;
+  final int cents;
+  final bool hideValues;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontFamily: granaUiFontFamily,
+            fontSize: 11.5,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 2),
+        MoneyText(
+          cents: cents,
+          hideValues: hideValues,
+          colorOverride: color,
+          style: tokens.valorLinha.copyWith(
+            fontFamily: granaBrandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ],
     );

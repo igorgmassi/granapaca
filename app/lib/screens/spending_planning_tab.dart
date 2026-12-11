@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../finance/model.dart';
+import '../finance/planning_pacoca_engine.dart';
 import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
@@ -103,11 +104,11 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
       month,
       data.today,
     );
-    final subscriptions = detectSubscriptions(data.transactions);
-    final subsTotalMonthly = subscriptions.fold(
-      0,
-      (sum, s) => sum + s.averageCents,
-    );
+    final radar = state.subscriptionsRadar;
+    final reserve = state.emergencyReserveReport;
+    final horizonByGoalId = {
+      for (final plan in state.goalHorizonPlans) plan.goal.id: plan,
+    };
 
     final isDark = scheme.brightness == Brightness.dark;
 
@@ -618,7 +619,11 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
         ),
         const SizedBox(height: GranaSpacing.lg),
 
-        // 3. Financial Goals
+        // 2b. Guided Emergency Reserve (3 / 6 / 12 months strictly Essential)
+        _EmergencyReserveCard(reserve: reserve, state: state),
+        const SizedBox(height: GranaSpacing.lg),
+
+        // 3. Financial Goals ("Caixinhas por prazo")
         TocaEntrance(
           delayMs: 40,
           durationMs: 360,
@@ -682,11 +687,102 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                               ),
                               const SizedBox(width: 10),
                               Expanded(
-                                child: Text(
-                                  goal.name,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      goal.name,
+                                      style: const TextStyle(
+                                        fontFamily: granaBrandFontFamily,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (horizonByGoalId[goal.id] != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 2,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 1.5,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: scheme
+                                                    .surfaceContainerHighest,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      GranaRadius.pill,
+                                                    ),
+                                              ),
+                                              child: Text(
+                                                horizonByGoalId[goal.id]!
+                                                    .horizon
+                                                    .label,
+                                                style: TextStyle(
+                                                  fontFamily: granaUiFontFamily,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ),
+                                            if (!goal.isCompleted &&
+                                                horizonByGoalId[goal.id]!
+                                                        .suggestedMonthlyCents >
+                                                    0)
+                                              Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    'Ritmo: ',
+                                                    style: TextStyle(
+                                                      fontFamily:
+                                                          granaUiFontFamily,
+                                                      fontSize: 11,
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                  MoneyText(
+                                                    cents:
+                                                        horizonByGoalId[goal
+                                                                .id]!
+                                                            .suggestedMonthlyCents,
+                                                    hideValues:
+                                                        state.hideValues,
+                                                    style: TextStyle(
+                                                      fontFamily:
+                                                          granaUiFontFamily,
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                  Text(
+                                                    '/mês',
+                                                    style: TextStyle(
+                                                      fontFamily:
+                                                          granaUiFontFamily,
+                                                      fontSize: 11,
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
                               if (goal.isCompleted)
@@ -790,76 +886,251 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
         ),
         const SizedBox(height: GranaSpacing.lg),
 
-        // 4. Detected Recurring Subscriptions
+        // 4. Evolved Subscriptions Radar (silent price increases + due calendar)
         TocaEntrance(
           delayMs: 40,
           durationMs: 360,
           slideY: 14,
           child: Card(
             key: const Key('planning_subscriptions_card'),
-          child: Padding(
-            padding: const EdgeInsets.all(GranaSpacing.xl),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Assinaturas e recorrências detectadas',
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+            child: Padding(
+              key: const Key('subscriptions_radar_section'),
+              padding: const EdgeInsets.all(GranaSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Assinaturas e recorrências detectadas',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                    ),
-                    if (subscriptions.isNotEmpty)
-                      MoneyText(
-                        cents: subsTotalMonthly,
-                        hideValues: state.hideValues,
-                        style: tokens.valorLinha,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Cobranças identificadas automaticamente em 2 ou mais meses.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onSurfaceVariant,
+                      if (radar.subscriptions.isNotEmpty)
+                        MoneyText(
+                          cents: radar.monthlyTotalCents,
+                          hideValues: state.hideValues,
+                          style: tokens.valorLinha,
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: GranaSpacing.md),
-                if (subscriptions.isEmpty)
+                  const SizedBox(height: 4),
                   Text(
-                    'Nenhuma recorrência detectada ainda.',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  )
-                else
-                  for (final sub in subscriptions)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        iconForOptionalCategory(sub.category),
-                        color: tokens.colorForOptionalCategory(sub.category),
+                    'Cobranças identificadas automaticamente em 2 ou mais meses, '
+                    'com radar de aumentos silenciosos e calendário de vencimentos.',
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (radar.priceIncreases.isNotEmpty) ...[
+                    const SizedBox(height: GranaSpacing.md),
+                    Container(
+                      key: const Key('subscriptions_price_increase_banner'),
+                      padding: const EdgeInsets.all(GranaSpacing.md),
+                      decoration: BoxDecoration(
+                        color: tokens.milho.withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(GranaRadius.card),
+                        border: Border.all(
+                          color: tokens.milho.withValues(alpha: 0.5),
+                        ),
                       ),
-                      title: Text(
-                        sub.displayName,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        'Dia típico ${sub.typicalDayOfMonth} · '
-                        '${sub.monthsCount} meses detectados',
-                      ),
-                      trailing: MoneyText(
-                        cents: sub.averageCents,
-                        hideValues: state.hideValues,
-                        style: tokens.valorLinha.copyWith(fontSize: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Aumento silencioso detectado (${radar.priceIncreases.length})',
+                            style: TextStyle(
+                              fontFamily: granaBrandFontFamily,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.sobreMilho,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          for (final inc in radar.priceIncreases)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${inc.displayName} (+${inc.increasePercent.toStringAsFixed(1)}%)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: granaUiFontFamily,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.sobreMilho,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  MoneyText(
+                                    cents: inc.increaseCents,
+                                    hideValues: state.hideValues,
+                                    showPlusSign: true,
+                                    style: tokens.valorLinha.copyWith(
+                                      fontSize: 12.5,
+                                      color: tokens.sobreMilho,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-              ],
+                  ],
+                  if (radar.dueCalendar.isNotEmpty) ...[
+                    const SizedBox(height: GranaSpacing.md),
+                    Text(
+                      'Próximos vencimentos',
+                      style: textTheme.labelLarge?.copyWith(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final cal in radar.dueCalendar.take(4))
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(
+                                GranaRadius.pill,
+                              ),
+                              border: Border.all(
+                                color: scheme.outlineVariant.withValues(
+                                  alpha: 0.6,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '${cal.displayName} · em ${cal.daysUntilDue}d · ',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: granaUiFontFamily,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                MoneyText(
+                                  cents: cal.expectedAmountCents,
+                                  hideValues: state.hideValues,
+                                  style: tokens.valorLinha.copyWith(
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: GranaSpacing.md),
+                  if (radar.subscriptions.isEmpty)
+                    Text(
+                      'Nenhuma recorrência detectada ainda.',
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    )
+                  else
+                    for (final sub in radar.subscriptions)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                iconForOptionalCategory(sub.category),
+                                color: tokens.colorForOptionalCategory(
+                                  sub.category,
+                                ),
+                              ),
+                              title: Text(
+                                sub.displayName,
+                                style: const TextStyle(
+                                  fontFamily: granaUiFontFamily,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                'Dia típico ${sub.averageDayOfMonth} · '
+                                '${sub.monthsDetected} meses detectados'
+                                '${sub.preferenceStatus == 'confirmed' ? ' · Confirmada' : ''}',
+                              ),
+                              trailing: MoneyText(
+                                cents: sub.estimatedMonthlyCents,
+                                hideValues: state.hideValues,
+                                style: tokens.valorLinha.copyWith(fontSize: 14),
+                              ),
+                            ),
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                if (sub.preferenceStatus != 'confirmed')
+                                  TextButton.icon(
+                                    key: Key(
+                                      'sub_confirm_${sub.merchantNormalized}',
+                                    ),
+                                    onPressed: () =>
+                                        state.setSubscriptionPreference(
+                                          merchantNormalized:
+                                              sub.merchantNormalized,
+                                          status: 'confirmed',
+                                          expectedDay: sub.averageDayOfMonth,
+                                        ),
+                                    icon: const Icon(
+                                      Icons.check_circle_outline_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Confirmar uso'),
+                                  ),
+                                TextButton.icon(
+                                  key: Key(
+                                    'sub_ignore_${sub.merchantNormalized}',
+                                  ),
+                                  onPressed: () =>
+                                      state.setSubscriptionPreference(
+                                        merchantNormalized:
+                                            sub.merchantNormalized,
+                                        status: 'ignored',
+                                      ),
+                                  icon: const Icon(
+                                    Icons.notifications_off_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Silenciar'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
             ),
-          ),
           ),
         ),
         const SizedBox(height: GranaSpacing.lg),
@@ -1296,6 +1567,195 @@ class _ContributeGoalDialogState extends State<_ContributeGoalDialog> {
           child: const Text('Registrar aporte'),
         ),
       ],
+    );
+  }
+}
+
+class _EmergencyReserveCard extends StatelessWidget {
+  const _EmergencyReserveCard({required this.reserve, required this.state});
+
+  final EmergencyReserveReport reserve;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final progressRatio = (reserve.progressPercent / 100.0).clamp(0.0, 1.0);
+
+    return Card(
+      key: const Key('emergency_reserve_section'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: granaLuxuryBorderSide(scheme),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'SEGURANÇA DA TOCA',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Reserva de emergência guiada',
+              style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Calculada estritamente sobre suas despesas Essenciais '
+              '(sem inflar a meta com desejos flexíveis).',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final m in const [3, 6, 12])
+                  ChoiceChip(
+                    key: Key('reserve_tier_$m'),
+                    label: Text(
+                      '$m meses',
+                      style: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: reserve.selectedTargetMonths == m,
+                    onSelected: (_) =>
+                        state.configureEmergencyReserve(targetMonths: m),
+                  ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: GranaSpacing.xl,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Base mensal Essencial',
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    MoneyText(
+                      cents: reserve.monthlyEssentialBaselineCents,
+                      hideValues: state.hideValues,
+                      style: tokens.valorLinha.copyWith(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Guardado / Alvo (${reserve.selectedTargetMonths}m)',
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MoneyText(
+                          cents: reserve.currentReserveCents,
+                          hideValues: state.hideValues,
+                          style: tokens.valorLinha.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.mata,
+                          ),
+                        ),
+                        Text(
+                          ' / ',
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        ),
+                        MoneyText(
+                          cents: reserve.targetCents,
+                          hideValues: state.hideValues,
+                          style: tokens.valorLinha.copyWith(fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(GranaRadius.pill),
+              child: LinearProgressIndicator(
+                value: progressRatio,
+                minHeight: 10,
+                color: tokens.mata,
+                backgroundColor: scheme.surfaceContainerHighest,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Cobertura atual: ${reserve.coveredMonths.toStringAsFixed(1)} '
+              'mês(es) de despesas essenciais '
+              '(${reserve.progressPercent.toStringAsFixed(0)}%).',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.xs),
+            SwitchListTile.adaptive(
+              key: const Key('reserve_include_savings_switch'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Somar saldo positivo de contas poupança',
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              value: reserve.includeSavingsAccounts,
+              onChanged: (val) =>
+                  state.configureEmergencyReserve(includeSavingsAccounts: val),
+            ),
+            if (reserve.linkedGoalId == null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  key: const Key('reserve_create_goal_button'),
+                  onPressed: () => state.configureEmergencyReserve(
+                    createGoalIfMissing: true,
+                  ),
+                  icon: const Icon(Icons.shield_outlined, size: 17),
+                  label: const Text('Criar caixinha da reserva'),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

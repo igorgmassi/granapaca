@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../finance/model.dart';
+import '../finance/planning_pacoca_engine.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
@@ -21,6 +22,7 @@ class RulesScreen extends StatelessWidget {
     final profileRules = state.rules
         .where((r) => r.layer == RuleLayer.profile)
         .toList(growable: false);
+    final ruleSuggestions = state.repeatedCorrectionRuleSuggestions;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -36,7 +38,7 @@ class RulesScreen extends StatelessWidget {
               onRetry: state.syncFromServer,
             ),
           Expanded(
-            child: state.rules.isEmpty
+            child: (state.rules.isEmpty && ruleSuggestions.isEmpty)
                 ? EmptyStateView(
                     eyebrow: 'REGRAS AUTOMÁTICAS',
                     icon: Icons.rule_outlined,
@@ -63,6 +65,13 @@ class RulesScreen extends StatelessWidget {
                         child: ListView(
                         padding: const EdgeInsets.all(GranaSpacing.lg),
                         children: [
+                          if (ruleSuggestions.isNotEmpty) ...[
+                            _RepeatedCorrectionSuggestionsCard(
+                              suggestions: ruleSuggestions,
+                              state: state,
+                            ),
+                            const SizedBox(height: GranaSpacing.lg),
+                          ],
                           if (userRules.isNotEmpty) ...[
                             Text(
                               'CRIADAS POR VOCÊ',
@@ -272,6 +281,111 @@ class _RuleCard extends StatelessWidget {
                 ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RepeatedCorrectionSuggestionsCard extends StatelessWidget {
+  const _RepeatedCorrectionSuggestionsCard({
+    required this.suggestions,
+    required this.state,
+  });
+
+  final List<RuleSuggestionItem> suggestions;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      key: const Key('repeated_correction_rule_suggestions'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: BorderSide(color: tokens.milho.withValues(alpha: 0.45)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'APRENDIZADO DETERMINÍSTICO',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Sugestões após correções repetidas',
+              style: textTheme.titleSmall?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            for (final item in suggestions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: GranaSpacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.suggestedName,
+                      style: const TextStyle(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.explanation,
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: GranaSpacing.sm,
+                      runSpacing: 4,
+                      children: [
+                        FilledButton.tonalIcon(
+                          key: Key('apply_rule_sugg_${item.suggestionKey}'),
+                          onPressed: () {
+                            final created = state
+                                .applyRepeatedCorrectionRuleSuggestion(item);
+                            if (created != null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Regra permanente criada para "${item.suggestedName}".',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.bolt_rounded, size: 16),
+                          label: const Text('Criar regra em 1 toque'),
+                        ),
+                        TextButton(
+                          key: Key('dismiss_rule_sugg_${item.suggestionKey}'),
+                          onPressed: () =>
+                              state.dismissRepeatedCorrectionRuleSuggestion(
+                                item.suggestionKey,
+                              ),
+                          child: const Text('Agora não'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
