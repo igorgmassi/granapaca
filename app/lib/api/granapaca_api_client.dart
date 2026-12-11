@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import '../finance/cards_transfers_engine.dart';
+import '../finance/irpf_nfce_engine.dart';
 import '../finance/model.dart';
+import '../finance/planning_pacoca_engine.dart';
 import '../finance/taxonomy.dart';
 import 'api_models.dart';
 import 'http_transport.dart';
@@ -1480,6 +1483,469 @@ class GranaPaCaApiClient {
     _throwIfError(
       response,
       defaultMessage: 'Não foi possível registrar sua decisão na sugestão.',
+    );
+  }
+
+  // ---- ORD-0005 / Waves 1–3 REST v1 Contracts (planning-cards-pacoca-v1) ----
+
+  /// Fetches 6–12 month credit card bill & installment projections
+  /// (`GET /api/v1/cards/projection`).
+  Future<CardProjectionReport> fetchCardProjection({
+    int months = 6,
+    DateTime? month,
+    String? accountId,
+  }) async {
+    final clamped = months.clamp(1, 12);
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/cards/projection',
+      queryParameters: {
+        'months': clamped.toString(),
+        if (month != null)
+          'month': '${month.year}-${month.month.toString().padLeft(2, '0')}',
+        if (accountId != null && accountId.trim().isNotEmpty)
+          'accountId': accountId.trim(),
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar a projeção de faturas e parcelas.',
+    );
+    return CardProjectionReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Lists linked internal transfer pairs and +/-3d pairing candidates
+  /// (`GET /api/v1/transfers`).
+  Future<InternalTransfersOverview> fetchInternalTransfers({
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/transfers',
+      queryParameters: {
+        if (from != null) 'from': from.toIso8601String().substring(0, 10),
+        if (to != null) 'to': to.toIso8601String().substring(0, 10),
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar as transferências entre contas próprias.',
+    );
+    return InternalTransfersOverview.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Runs automatic internal transfer pairing on the server
+  /// (`POST /api/v1/transfers/detect`).
+  Future<Map<String, dynamic>> detectInternalTransfers() async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/transfers/detect',
+      body: const <String, dynamic>{},
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível detectar transferências internas no servidor.',
+    );
+    return _decodeJsonMap(response.body);
+  }
+
+  /// Explicitly links two opposite-sign transactions as an internal transfer
+  /// (`POST /api/v1/transfers/link`).
+  Future<LinkedTransferPair> linkInternalTransfer({
+    required String outflowTransactionId,
+    required String inflowTransactionId,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/transfers/link',
+      body: {
+        'outflowTransactionId': outflowTransactionId.trim(),
+        'inflowTransactionId': inflowTransactionId.trim(),
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível vincular a transferência entre contas.',
+    );
+    return LinkedTransferPair.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Unlinks an internal transfer pair (`DELETE /api/v1/transfers/links/{id}`).
+  Future<void> unlinkInternalTransfer(String linkId) async {
+    final encoded = _encodePathSegment(linkId);
+    final response = await _sendAuthorized(
+      method: 'DELETE',
+      path: '/api/v1/transfers/links/$encoded',
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) return;
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível desvincular a transferência interna.',
+    );
+  }
+
+  /// Marks or unmarks a single transaction leg as `own_transfer`
+  /// (`POST /api/v1/transfers/mark-own`).
+  Future<void> markOwnTransfer({
+    required String transactionId,
+    required bool isOwnTransfer,
+    String? reason,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/transfers/mark-own',
+      body: {
+        'transactionId': transactionId.trim(),
+        'isOwnTransfer': isOwnTransfer,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) return;
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível atualizar a marcação de transferência própria.',
+    );
+  }
+
+  /// Fetches the evolved Subscriptions Radar with silent price increases and
+  /// due calendar (`GET /api/v1/planning/subscriptions`).
+  Future<SubscriptionsRadarReport> fetchSubscriptionsRadar({
+    DateTime? month,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/planning/subscriptions',
+      queryParameters: {
+        if (month != null)
+          'month': '${month.year}-${month.month.toString().padLeft(2, '0')}',
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar o radar de assinaturas.',
+    );
+    return SubscriptionsRadarReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Persists a user preference (`confirmed`, `ignored`, `canceled`) for a
+  /// recurring merchant (`PUT /api/v1/planning/subscriptions/preferences`).
+  Future<void> updateSubscriptionPreference(SubscriptionPreference pref) async {
+    final response = await _sendAuthorized(
+      method: 'PUT',
+      path: '/api/v1/planning/subscriptions/preferences',
+      body: pref.toJson(),
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) return;
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível salvar sua preferência para esta assinatura.',
+    );
+  }
+
+  /// Fetches the Guided Emergency Reserve (`GET /api/v1/planning/emergency-reserve`).
+  Future<EmergencyReserveReport> fetchEmergencyReserve() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/planning/emergency-reserve',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar a reserva de emergência.',
+    );
+    return EmergencyReserveReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Saves Guided Emergency Reserve settings (`3/6/12` months, savings toggle,
+  /// linked goal) (`PUT /api/v1/planning/emergency-reserve`).
+  Future<EmergencyReserveReport> updateEmergencyReserve({
+    required int targetMonths,
+    String? goalId,
+    bool createGoalIfMissing = false,
+    required bool includeSavingsAccounts,
+    int? monthlyContributionCents,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'PUT',
+      path: '/api/v1/planning/emergency-reserve',
+      body: {
+        'targetMonths': targetMonths,
+        if (goalId != null && goalId.trim().isNotEmpty) 'goalId': goalId.trim(),
+        'createGoalIfMissing': createGoalIfMissing,
+        'includeSavingsAccounts': includeSavingsAccounts,
+        'monthlyContributionCents': ?monthlyContributionCents,
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível atualizar a configuração da reserva de emergência.',
+    );
+    return EmergencyReserveReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Fetches the deterministic Paçoca Monthly Closing ("Resumo da Toca")
+  /// (`GET /api/v1/assistant/monthly-closing`).
+  Future<MonthlyClosingReport> fetchMonthlyClosing({DateTime? month}) async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/assistant/monthly-closing',
+      queryParameters: {
+        if (month != null)
+          'month': '${month.year}-${month.month.toString().padLeft(2, '0')}',
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar o fechamento mensal comentado.',
+    );
+    return MonthlyClosingReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Runs the deterministic "Cabe no bolso?" purchase simulator on the server
+  /// (`POST /api/v1/assistant/simulate-purchase`).
+  Future<PurchaseSimulationReport> simulatePurchase({
+    required String description,
+    required int totalAmountCents,
+    required int installments,
+    String? firstChargeMonth,
+    SpendingCategory? category,
+    Essentiality? essentiality,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/assistant/simulate-purchase',
+      body: {
+        'description': description.trim(),
+        'totalAmountCents': totalAmountCents,
+        'installments': installments.clamp(1, 48),
+        if (firstChargeMonth != null && firstChargeMonth.trim().isNotEmpty)
+          'firstChargeMonth': firstChargeMonth.trim(),
+        if (category != null) 'category': category.name,
+        if (essentiality != null) 'essentiality': essentiality.name,
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível simular esta compra no servidor.',
+    );
+    return PurchaseSimulationReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Lists rule suggestions derived from `>= 2` repeated manual corrections
+  /// (`GET /api/v1/rules/suggestions`).
+  Future<List<RuleSuggestionItem>> fetchRuleSuggestions({
+    int minOccurrences = 2,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/rules/suggestions',
+      queryParameters: {'minOccurrences': minOccurrences.toString()},
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar as sugestões de regras automáticas.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final items = (map['items'] as List<dynamic>?) ?? const [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(RuleSuggestionItem.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Applies a repeated-correction rule suggestion in 1 tap
+  /// (`POST /api/v1/rules/suggestions/apply`).
+  Future<UserRule> applyRuleSuggestion({
+    String? matchCnpj,
+    String? merchantNormalized,
+    SpendingCategory? category,
+    Essentiality? essentiality,
+    String? brand,
+    String? name,
+    int priority = 100,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/rules/suggestions/apply',
+      body: {
+        if (matchCnpj != null && matchCnpj.trim().isNotEmpty)
+          'matchCnpj': matchCnpj.trim(),
+        if (merchantNormalized != null && merchantNormalized.trim().isNotEmpty)
+          'merchantNormalized': merchantNormalized.trim(),
+        if (category != null) 'category': category.name,
+        if (essentiality != null) 'essentiality': essentiality.name,
+        if (brand != null && brand.trim().isNotEmpty) 'brand': brand.trim(),
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+        'priority': priority,
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível criar a regra automática no servidor.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final ruleMap = map['rule'] is Map<String, dynamic>
+        ? map['rule'] as Map<String, dynamic>
+        : map;
+    return userRuleFromJson(ruleMap);
+  }
+
+  /// Fetches the annual IRPF dossier (`GET /api/v1/irpf/dossier`).
+  Future<IrpfDossierReport> fetchIrpfDossier({int? year}) async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/irpf/dossier',
+      queryParameters: {if (year != null) 'year': year.toString()},
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar o dossiê anual de IRPF.',
+    );
+    return IrpfDossierReport.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Upserts a manual IRPF deduction mark on a transaction
+  /// (`PUT /api/v1/irpf/deductions/{transactionId}`).
+  Future<void> upsertIrpfDeduction({
+    required String transactionId,
+    required bool isDeductible,
+    required String deductionCategory,
+    String beneficiaryKind = 'titular',
+    bool hasReceipt = false,
+    String? notes,
+  }) async {
+    final encoded = _encodePathSegment(transactionId);
+    final response = await _sendAuthorized(
+      method: 'PUT',
+      path: '/api/v1/irpf/deductions/$encoded',
+      body: {
+        'isDeductible': isDeductible,
+        'deductionCategory': deductionCategory,
+        'beneficiaryKind': beneficiaryKind,
+        'hasReceipt': hasReceipt,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) return;
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível salvar a marcação de dedução para o IRPF.',
+    );
+  }
+
+  /// Removes a manual IRPF deduction override (`DELETE /api/v1/irpf/deductions/{transactionId}`).
+  Future<void> deleteIrpfDeduction(String transactionId) async {
+    final encoded = _encodePathSegment(transactionId);
+    final response = await _sendAuthorized(
+      method: 'DELETE',
+      path: '/api/v1/irpf/deductions/$encoded',
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) return;
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível remover a marcação manual do IRPF.',
+    );
+  }
+
+  /// Downloads the annual IRPF dossier in `json`, `csv`, or `html` format
+  /// (`GET /api/v1/export/irpf.{json|csv|html}`).
+  Future<String> exportIrpfDossier({
+    required String format,
+    int? year,
+  }) async {
+    final normalized = switch (format.trim().toLowerCase()) {
+      'csv' => 'csv',
+      'html' => 'html',
+      _ => 'json',
+    };
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/export/irpf.$normalized',
+      queryParameters: {if (year != null) 'year': year.toString()},
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível exportar o dossiê IRPF em ${normalized.toUpperCase()}.',
+    );
+    return response.body;
+  }
+
+  /// Converts a server `POST /api/v1/receipts/nfce/parse` payload into a typed
+  /// [ReceiptParseResult] preserving `state`, `issuerCnpj`, `qrPortalHost`, and
+  /// proportional `suggestedCategorySplits`.
+  static ReceiptParseResult parseServerNfceResponse(
+    Map<String, dynamic> json, {
+    String sourceType = 'nfce_xml',
+  }) {
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+    final items = rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (i) => ReceiptItem(
+            description: (i['description'] ?? 'Item').toString(),
+            amountCents:
+                ((i['totalCents'] ?? i['amountCents']) as num?)?.toInt() ?? 0,
+            quantity: (i['quantity'] as num?)?.toDouble() ?? 1.0,
+            suggestedCategory: parseSpendingCategory(
+              (i['suggestedCategory'] ?? i['category']) as String?,
+            ),
+            suggestedEssentiality: parseEssentiality(
+              (i['suggestedEssentiality'] ?? i['essentiality']) as String?,
+            ),
+          ),
+        )
+        .toList(growable: false);
+
+    final rawSplits =
+        (json['suggestedCategorySplits'] as List<dynamic>?) ?? const [];
+    final splits = <SuggestedCategorySplit>[];
+    for (final s in rawSplits.whereType<Map<String, dynamic>>()) {
+      final cat =
+          parseSpendingCategory(s['category'] as String?) ??
+          SpendingCategory.shopping;
+      final ess =
+          parseEssentiality(s['essentiality'] as String?) ??
+          Essentiality.important;
+      final cents = (s['totalCents'] as num?)?.toInt() ?? 0;
+      if (cents <= 0) continue;
+      splits.add(
+        SuggestedCategorySplit(
+          category: cat,
+          essentiality: ess,
+          totalCents: cents,
+          itemCount: (s['itemCount'] as num?)?.toInt() ?? 1,
+        ),
+      );
+    }
+
+    final totalCents = (json['totalCents'] as num?)?.toInt() ?? 0;
+    final rawDate = (json['issuedOn'] ?? json['issuedAt'])?.toString();
+    final issuedAt = rawDate == null ? null : DateTime.tryParse(rawDate);
+
+    return ReceiptParseResult(
+      sourceType: sourceType,
+      issuerName: (json['issuerName'] ?? 'Estabelecimento (NFC-e)').toString(),
+      totalCents: totalCents,
+      items: List.unmodifiable(items),
+      accessKey: json['accessKey'] as String?,
+      issuedAt: issuedAt,
+      state: json['state'] as String?,
+      issuerCnpj: json['issuerCnpj'] as String?,
+      qrPortalHost: json['qrPortalHost'] as String?,
+      notice: json['notice'] as String?,
+      suggestedCategorySplits: splits.isNotEmpty
+          ? List.unmodifiable(splits)
+          : buildProportionalNfceCategorySplits(items, totalCents),
     );
   }
 

@@ -697,6 +697,21 @@ class ReceiptItem {
   final Essentiality? suggestedEssentiality;
 }
 
+/// Suggested proportional category breakdown for an NFC-e receipt (`ORD-0005`).
+class SuggestedCategorySplit {
+  const SuggestedCategorySplit({
+    required this.category,
+    required this.essentiality,
+    required this.totalCents,
+    required this.itemCount,
+  });
+
+  final SpendingCategory category;
+  final Essentiality essentiality;
+  final int totalCents;
+  final int itemCount;
+}
+
 /// Parsed NFC-e receipt metadata and item breakdown.
 class ReceiptParseResult {
   const ReceiptParseResult({
@@ -707,6 +722,11 @@ class ReceiptParseResult {
     this.accessKey,
     this.issuedAt,
     this.sourceUrl,
+    this.state,
+    this.issuerCnpj,
+    this.qrPortalHost,
+    this.notice,
+    this.suggestedCategorySplits = const [],
   });
 
   /// `'nfce_xml'` or `'nfce_qr_url'`.
@@ -717,6 +737,11 @@ class ReceiptParseResult {
   final String? accessKey;
   final DateTime? issuedAt;
   final String? sourceUrl;
+  final String? state;
+  final String? issuerCnpj;
+  final String? qrPortalHost;
+  final String? notice;
+  final List<SuggestedCategorySplit> suggestedCategorySplits;
 }
 
 /// Offline outbox mutation queued for later replay when connectivity returns
