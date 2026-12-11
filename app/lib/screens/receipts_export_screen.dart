@@ -1415,7 +1415,9 @@ class _IrpfDossierCard extends StatelessWidget {
                   label: 'Revisão fiscal',
                   cents: dossier.suggestedReviewNeededCents,
                   hideValues: state.hideValues,
-                  color: tokens.sobreMilho,
+                  color: scheme.brightness == Brightness.dark
+                      ? tokens.milho
+                      : tokens.sobreMilho,
                 ),
               ],
             ),
@@ -1439,7 +1441,9 @@ class _IrpfDossierCard extends StatelessWidget {
                   fontFamily: granaUiFontFamily,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
-                  color: tokens.sobreMilho,
+                  color: scheme.brightness == Brightness.dark
+                      ? tokens.milho
+                      : tokens.sobreMilho,
                 ),
               ),
             ),

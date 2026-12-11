@@ -948,7 +948,9 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                               fontFamily: granaBrandFontFamily,
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: tokens.sobreMilho,
+                              color: scheme.brightness == Brightness.dark
+                                  ? tokens.milho
+                                  : tokens.sobreMilho,
                             ),
                           ),
                           const SizedBox(height: 4),
@@ -966,7 +968,10 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                         fontFamily: granaUiFontFamily,
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
-                                        color: tokens.sobreMilho,
+                                        color:
+                                            scheme.brightness == Brightness.dark
+                                            ? tokens.milho
+                                            : tokens.sobreMilho,
                                       ),
                                     ),
                                   ),
@@ -977,7 +982,10 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                     showPlusSign: true,
                                     style: tokens.valorLinha.copyWith(
                                       fontSize: 12.5,
-                                      color: tokens.sobreMilho,
+                                      color:
+                                          scheme.brightness == Brightness.dark
+                                          ? tokens.milho
+                                          : tokens.sobreMilho,
                                     ),
                                   ),
                                 ],

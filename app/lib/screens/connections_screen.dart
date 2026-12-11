@@ -1232,7 +1232,7 @@ class _InternalTransfersCard extends StatelessWidget {
                           Expanded(
                             child: Text(
                               cand.inflow != null
-                                  ? '${cand.outflow.accountName} → ${cand.inflow!.accountName}'
+                                  ? '${cand.outflow.accountName} · ${cand.inflow!.accountName}'
                                   : cand.outflow.description,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1308,7 +1308,7 @@ class _InternalTransfersCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          '${pair.outflow.accountName} → ${pair.inflow.accountName} '
+                          '${pair.outflow.accountName} · ${pair.inflow.accountName} '
                           '(${pair.linkedAt})',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

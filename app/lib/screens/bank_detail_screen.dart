@@ -1091,7 +1091,10 @@ class _CardProjectionSection extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                               color: switch (row.commitmentStatus) {
                                 'high' => scheme.onErrorContainer,
-                                'attention' => tokens.sobreMilho,
+                                'attention' =>
+                                  scheme.brightness == Brightness.dark
+                                      ? tokens.milho
+                                      : tokens.sobreMilho,
                                 'healthy' => tokens.mata,
                                 _ => scheme.onSurfaceVariant,
                               },

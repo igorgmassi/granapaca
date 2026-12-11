@@ -1479,7 +1479,9 @@ class _AiProviderConfigSheetState extends State<_AiProviderConfigSheet> {
                         Icon(
                           Icons.privacy_tip_outlined,
                           size: 18,
-                          color: tokens.sobreMilho,
+                          color: scheme.brightness == Brightness.dark
+                              ? tokens.milho
+                              : tokens.sobreMilho,
                         ),
                         const SizedBox(width: GranaSpacing.sm),
                         Expanded(
@@ -1495,7 +1497,9 @@ class _AiProviderConfigSheetState extends State<_AiProviderConfigSheet> {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: tokens.sobreMilho,
+                              color: scheme.brightness == Brightness.dark
+                                  ? tokens.milho
+                                  : tokens.sobreMilho,
                             ),
                           ),
                         ),
@@ -1823,7 +1827,10 @@ class _PurchaseSimulatorSheetState extends State<_PurchaseSimulatorSheet> {
                         fontWeight: FontWeight.w700,
                         color: switch (_preview!.verdict) {
                           'fits' => tokens.mata,
-                          'tight' => tokens.sobreMilho,
+                          'tight' =>
+                            scheme.brightness == Brightness.dark
+                                ? tokens.milho
+                                : tokens.sobreMilho,
                           _ => scheme.onErrorContainer,
                         },
                       ),
