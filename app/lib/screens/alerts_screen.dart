@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../finance/queries.dart';
 import '../state/app_state.dart';
+import '../state/vault_and_shared_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../widgets/toca_clay_art.dart';
@@ -53,6 +54,26 @@ class _AlertsScreenState extends State<AlertsScreen> {
           actionLabel: 'Revisar conexão',
         );
       case AlertTarget.spending:
+        if (lowerTitle.contains('assinatura') ||
+            lowerTitle.contains('renovação') ||
+            lowerTitle.contains('renova')) {
+          return (
+            icon: Icons.autorenew_rounded,
+            clayAsset: 'assets/clay/clay_piggy_bank.png',
+            accent: tokens.rio,
+            categoryLabel: 'Assinatura recorrente',
+            actionLabel: 'Abrir Gastos',
+          );
+        }
+        if (lowerTitle.contains('orçamento')) {
+          return (
+            icon: Icons.pie_chart_outline_rounded,
+            clayAsset: 'assets/clay/clay_piggy_bank.png',
+            accent: scheme.primary,
+            categoryLabel: 'Orçamento do mês',
+            actionLabel: 'Abrir Gastos',
+          );
+        }
         return (
           icon: Icons.trending_up_rounded,
           clayAsset: 'assets/clay/clay_piggy_bank.png',
@@ -61,6 +82,16 @@ class _AlertsScreenState extends State<AlertsScreen> {
           actionLabel: 'Abrir Gastos',
         );
       case AlertTarget.settings:
+        if (lowerTitle.contains('.gpaca') ||
+            lowerTitle.contains('cópia cifrada')) {
+          return (
+            icon: Icons.enhanced_encryption_outlined,
+            clayAsset: 'assets/clay/clay_no_spend.png',
+            accent: tokens.mata,
+            categoryLabel: 'Backup cifrado (.gpaca)',
+            actionLabel: 'Abrir Ajustes',
+          );
+        }
         return (
           icon: Icons.shield_outlined,
           clayAsset: 'assets/clay/clay_no_spend.png',
@@ -71,8 +102,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
     }
   }
 
-  void _openAlertTarget(BuildContext context, AppState state, AppAlert alert) {
-    state.markAlertRead(alert.id);
+  void _openAlertTarget(
+    BuildContext context,
+    AppState state,
+    VaultAndSharedController vaultController,
+    AppAlert alert,
+  ) {
+    vaultController.markAlertOrReminderRead(alert.id);
     switch (alert.target) {
       case AlertTarget.bankAurora:
         Navigator.of(context).push(
@@ -90,21 +126,37 @@ class _AlertsScreenState extends State<AlertsScreen> {
         );
       case AlertTarget.spending:
         state.selectTab(2);
-        Navigator.of(context).pop();
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
       case AlertTarget.settings:
         state.selectTab(4);
-        Navigator.of(context).pop();
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final vaultController = VaultAndSharedScope.forState(state);
+    return ListenableBuilder(
+      listenable: vaultController,
+      builder: (context, _) => _buildContent(context, state, vaultController),
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    AppState state,
+    VaultAndSharedController vaultController,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
-    final allAlerts = state.alerts;
+    final allAlerts = vaultController.mergedAlerts();
     final unreadCount = allAlerts.where((a) => !a.isRead).length;
     final readCount = allAlerts.length - unreadCount;
     final visibleAlerts = switch (_filter) {
@@ -174,6 +226,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
           scrolledUnderElevation: 0,
           title: Text(
             'Alertas e notificações',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontFamily: granaBrandFontFamily,
               fontSize: 18,
@@ -188,7 +242,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                 padding: const EdgeInsets.only(right: 12),
                 child: TextButton.icon(
                   key: const Key('alerts_mark_all_read'),
-                  onPressed: state.markAllAlertsRead,
+                  onPressed: vaultController.markAllAlertsAndRemindersRead,
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     foregroundColor: scheme.primary,
@@ -425,6 +479,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                       onTap: () => _openAlertTarget(
                                         context,
                                         state,
+                                        vaultController,
                                         alert,
                                       ),
                                       child: IntrinsicHeight(
@@ -516,35 +571,35 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                                 CrossAxisAlignment
                                                                     .start,
                                                             children: [
-                                                              Row(
+                                                              Wrap(
+                                                                spacing: 6,
+                                                                runSpacing: 2,
+                                                                crossAxisAlignment:
+                                                                    WrapCrossAlignment
+                                                                        .center,
                                                                 children: [
-                                                                  Flexible(
-                                                                    child: Text(
-                                                                      meta.categoryLabel
-                                                                          .toUpperCase(),
-                                                                      maxLines:
-                                                                          1,
-                                                                      overflow:
-                                                                          TextOverflow
-                                                                              .ellipsis,
-                                                                      style: TextStyle(
-                                                                        fontFamily:
-                                                                            granaBrandFontFamily,
-                                                                        fontSize:
-                                                                            10.5,
-                                                                        fontWeight:
-                                                                            FontWeight
-                                                                                .w800,
-                                                                        letterSpacing:
-                                                                            0.7,
-                                                                        color: isUnread
-                                                                            ? meta.accent
-                                                                            : scheme.onSurfaceVariant,
-                                                                      ),
+                                                                  Text(
+                                                                    meta.categoryLabel
+                                                                        .toUpperCase(),
+                                                                    maxLines: 2,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style: TextStyle(
+                                                                      fontFamily:
+                                                                          granaBrandFontFamily,
+                                                                      fontSize:
+                                                                          10.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w800,
+                                                                      letterSpacing:
+                                                                          0.7,
+                                                                      color: isUnread
+                                                                          ? meta.accent
+                                                                          : scheme
+                                                                                .onSurfaceVariant,
                                                                     ),
-                                                                  ),
-                                                                  const SizedBox(
-                                                                    width: 6,
                                                                   ),
                                                                   Text(
                                                                     '· ${alert.dateLabel}',
@@ -597,6 +652,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                             width: 6,
                                                           ),
                                                           IconButton(
+                                                            key: Key(
+                                                              'alert_mark_read_${alert.id}',
+                                                            ),
                                                             tooltip:
                                                                 'Marcar como lido',
                                                             constraints:
@@ -609,9 +667,10 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                                           .alvoDeToque,
                                                                 ),
                                                             onPressed: () =>
-                                                                state.markAlertRead(
-                                                                  alert.id,
-                                                                ),
+                                                                vaultController
+                                                                    .markAlertOrReminderRead(
+                                                                      alert.id,
+                                                                    ),
                                                             icon: Icon(
                                                               Icons
                                                                   .check_circle_outline_rounded,
@@ -642,94 +701,109 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                       ),
                                                     ),
                                                     const SizedBox(height: 12),
-                                                    Row(
-                                                      children: [
-                                                        Container(
-                                                          padding:
-                                                              const EdgeInsets.symmetric(
-                                                                horizontal: 9,
-                                                                vertical: 3.5,
-                                                              ),
-                                                          decoration: BoxDecoration(
-                                                            color: isUnread
-                                                                ? meta.accent
-                                                                      .withValues(
-                                                                        alpha: isDark
-                                                                            ? 0.18
-                                                                            : 0.12,
-                                                                      )
-                                                                : (isDark
-                                                                      ? Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.06,
-                                                                            )
-                                                                      : Colors
-                                                                            .black
-                                                                            .withValues(
-                                                                              alpha: 0.045,
-                                                                            )),
-                                                            borderRadius:
-                                                                BorderRadius.circular(
-                                                                  GranaRadius
-                                                                      .pill,
+                                                    SizedBox(
+                                                      width: double.infinity,
+                                                      child: Wrap(
+                                                        alignment: WrapAlignment
+                                                            .spaceBetween,
+                                                        crossAxisAlignment:
+                                                            WrapCrossAlignment
+                                                                .center,
+                                                        spacing: 8,
+                                                        runSpacing: 8,
+                                                        children: [
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets.symmetric(
+                                                                  horizontal: 9,
+                                                                  vertical: 3.5,
                                                                 ),
-                                                          ),
-                                                          child: Text(
-                                                            isUnread
-                                                                ? 'Não lido'
-                                                                : 'Lido',
-                                                            style: TextStyle(
-                                                              fontFamily:
-                                                                  granaBrandFontFamily,
-                                                              fontSize: 11,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w700,
+                                                            decoration: BoxDecoration(
                                                               color: isUnread
                                                                   ? meta.accent
-                                                                  : scheme
-                                                                        .onSurfaceVariant,
+                                                                        .withValues(
+                                                                          alpha: isDark
+                                                                              ? 0.18
+                                                                              : 0.12,
+                                                                        )
+                                                                  : (isDark
+                                                                        ? Colors
+                                                                              .white
+                                                                              .withValues(
+                                                                                alpha: 0.06,
+                                                                              )
+                                                                        : Colors
+                                                                              .black
+                                                                              .withValues(
+                                                                                alpha: 0.045,
+                                                                              )),
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    GranaRadius
+                                                                        .pill,
+                                                                  ),
                                                             ),
-                                                          ),
-                                                        ),
-                                                        const Spacer(),
-                                                        Row(
-                                                          mainAxisSize:
-                                                              MainAxisSize.min,
-                                                          children: [
-                                                            Text(
-                                                              meta.actionLabel,
+                                                            child: Text(
+                                                              isUnread
+                                                                  ? 'Não lido'
+                                                                  : 'Lido',
                                                               style: TextStyle(
                                                                 fontFamily:
                                                                     granaBrandFontFamily,
-                                                                fontSize: 12.5,
+                                                                fontSize: 11,
                                                                 fontWeight:
                                                                     FontWeight
                                                                         .w700,
+                                                                color: isUnread
+                                                                    ? meta.accent
+                                                                    : scheme
+                                                                          .onSurfaceVariant,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          Row(
+                                                            mainAxisSize:
+                                                                MainAxisSize.min,
+                                                            children: [
+                                                              Flexible(
+                                                                child: Text(
+                                                                  meta.actionLabel,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: TextStyle(
+                                                                    fontFamily:
+                                                                        granaBrandFontFamily,
+                                                                    fontSize:
+                                                                        12.5,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                    color: isUnread
+                                                                        ? scheme
+                                                                              .primary
+                                                                        : scheme
+                                                                              .onSurfaceVariant,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 2,
+                                                              ),
+                                                              Icon(
+                                                                Icons
+                                                                    .chevron_right_rounded,
+                                                                size: 18,
                                                                 color: isUnread
                                                                     ? scheme
                                                                           .primary
                                                                     : scheme
                                                                           .onSurfaceVariant,
                                                               ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 2,
-                                                            ),
-                                                            Icon(
-                                                              Icons
-                                                                  .chevron_right_rounded,
-                                                              size: 18,
-                                                              color: isUnread
-                                                                  ? scheme
-                                                                        .primary
-                                                                  : scheme
-                                                                        .onSurfaceVariant,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                      ],
+                                                            ],
+                                                          ),
+                                                        ],
+                                                      ),
                                                     ),
                                                   ],
                                                 ),
