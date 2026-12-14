@@ -1034,7 +1034,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
             );
 
             final summaryColumn = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
@@ -1050,22 +1050,42 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                       ),
                     ),
                     if (widget.onOpenCard != null)
-                      TextButton(
-                        onPressed: widget.onOpenCard,
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
+                      Flexible(
+                        flex: 0,
+                        child: TextButton(
+                          onPressed: widget.onOpenCard,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(
+                              GranaSpacing.alvoDeToque,
+                              GranaSpacing.alvoDeToque,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            textStyle: TextStyle(
+                              fontFamily: tokens.uiFontFamily,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          child: Text(
+                            'Gerenciar',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: tokens.uiFontFamily,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
-                        child: const Text('Gerenciar'),
                       ),
                   ],
                 ),
                 const SizedBox(height: GranaSpacing.sm),
                 Container(
+                  key: const Key('wallet_summary_accounts_card'),
+                  width: double.infinity,
                   padding: const EdgeInsets.all(GranaSpacing.md),
                   decoration: BoxDecoration(
                     color: isDark
@@ -1085,6 +1105,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                       Text(
                         'Saldo em contas',
                         style: TextStyle(
+                          fontFamily: tokens.uiFontFamily,
                           fontSize: 12.5,
                           color: scheme.onSurfaceVariant,
                           fontWeight: FontWeight.w600,
@@ -1106,6 +1127,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                       Text(
                         'Corrente + poupança (fatura separada)',
                         style: TextStyle(
+                          fontFamily: tokens.uiFontFamily,
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
                         ),
@@ -1123,6 +1145,11 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                     onTap: widget.onOpenCard,
                     borderRadius: BorderRadius.circular(18),
                     child: Container(
+                      key: const Key('wallet_summary_card_bill_card'),
+                      width: double.infinity,
+                      constraints: const BoxConstraints(
+                        minHeight: GranaSpacing.alvoDeToque,
+                      ),
                       padding: const EdgeInsets.all(GranaSpacing.md),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
@@ -1146,6 +1173,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                       child: Text(
                                         'Fatura aberta do cartão',
                                         style: TextStyle(
+                                          fontFamily: tokens.uiFontFamily,
                                           fontSize: 12.5,
                                           color: scheme.primary,
                                           fontWeight: FontWeight.w600,
@@ -1176,6 +1204,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                 Text(
                                   widget.cardSubtitle,
                                   style: TextStyle(
+                                    fontFamily: tokens.uiFontFamily,
                                     fontSize: 11.5,
                                     color: scheme.onSurfaceVariant,
                                   ),
