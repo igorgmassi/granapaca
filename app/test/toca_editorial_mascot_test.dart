@@ -423,6 +423,13 @@ void main() {
       expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
       expect(find.byType(GranaPacaLogo), findsOneWidget);
 
+      await _scrollIntoView(
+        tester,
+        find.byKey(const Key('onboarding_mode_self_hosted')),
+      );
+      await tester.tap(find.byKey(const Key('onboarding_mode_self_hosted')));
+      await tester.pumpAndSettle();
+
       // Advance to Server (step 2) and Login (step 3)
       await tester.tap(find.byKey(const Key('onboarding_continue_button')));
       await tester.pumpAndSettle();
@@ -852,6 +859,13 @@ void main() {
         expect(find.byKey(const Key('onboarding_pacoca_mascot')), findsOneWidget);
         expect(find.text('Boas-vindas ao GranaPaCá'), findsOneWidget);
         expect(find.text('Vamos lá'), findsOneWidget);
+        await _scrollIntoView(
+          tester,
+          find.byKey(const Key('onboarding_mode_self_hosted')),
+        );
+        await tester.tap(find.byKey(const Key('onboarding_mode_self_hosted')));
+        await tester.pumpAndSettle();
+        expect(find.text('Etapa 1 de 9'), findsOneWidget);
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 

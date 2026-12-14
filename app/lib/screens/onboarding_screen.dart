@@ -39,7 +39,23 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  late final List<_OnboardingStep> _steps;
+  static const List<_OnboardingStep> _profileOnlySteps = [
+    _OnboardingStep.occupation,
+    _OnboardingStep.home,
+    _OnboardingStep.transport,
+    _OnboardingStep.reviewRules,
+  ];
+
+  static const List<_OnboardingStep> _localFirstSteps = [
+    _OnboardingStep.welcome,
+    _OnboardingStep.occupation,
+    _OnboardingStep.home,
+    _OnboardingStep.transport,
+    _OnboardingStep.reviewRules,
+    _OnboardingStep.connectBanks,
+  ];
+
+  bool _isLocalFirstMode = true;
   int _index = 0;
   int _direction = 1;
 
@@ -50,17 +66,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   bool _demoPasswordPeek = false;
   bool _initialized = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _steps = widget.profileOnly
-        ? const [
-            _OnboardingStep.occupation,
-            _OnboardingStep.home,
-            _OnboardingStep.transport,
-            _OnboardingStep.reviewRules,
-          ]
-        : _OnboardingStep.values;
+  List<_OnboardingStep> get _steps {
+    if (widget.profileOnly) return _profileOnlySteps;
+    if (_isLocalFirstMode) return _localFirstSteps;
+    return _OnboardingStep.values;
+  }
+
+  void _selectTrailMode({required bool localFirst}) {
+    if (_isLocalFirstMode == localFirst) return;
+    setState(() {
+      _isLocalFirstMode = localFirst;
+      if (_index >= _steps.length) {
+        _index = _steps.length - 1;
+      }
+    });
   }
 
   @override
@@ -98,7 +117,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
-  _OnboardingStep get _currentStep => _steps[_index];
+  _OnboardingStep get _currentStep =>
+      _steps[_index.clamp(0, _steps.length - 1)];
 
   ProfileAnswers get _answers => ProfileAnswers(
     occupations: _occupations,
@@ -300,44 +320,52 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       14,
                       isShortViewport ? 4 : 8,
                     ),
-                    child: Semantics(
-                      label: 'Etapa $stepNumber de $totalSteps',
-                      child: Row(
-                        children: [
-                          IconButton(
-                            onPressed: _back,
-                            tooltip: _index == 0 ? 'Fechar' : 'Voltar',
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              _index == 0
-                                  ? Icons.close_rounded
-                                  : Icons.arrow_back_rounded,
-                              size: 23,
-                              color: scheme.onSurface,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          onPressed: _back,
+                          tooltip: _index == 0 ? 'Fechar' : 'Voltar',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            _index == 0
+                                ? Icons.close_rounded
+                                : Icons.arrow_back_rounded,
+                            size: 23,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Semantics(
+                            container: true,
+                            excludeSemantics: true,
+                            label: 'Etapa $stepNumber de $totalSteps',
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _ThickProgressBar(
+                                    progress: progress,
+                                    isDark: isDark,
+                                    startColor: tokens.accentPillStart,
+                                    endColor: scheme.primary,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  'Etapa $stepNumber de $totalSteps',
+                                  key: const Key('onboarding_step_label'),
+                                  style: TextStyle(
+                                    fontFamily: granaBrandFontFamily,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: _ThickProgressBar(
-                              progress: progress,
-                              isDark: isDark,
-                              startColor: tokens.accentPillStart,
-                              endColor: scheme.primary,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Text(
-                            'Etapa $stepNumber de $totalSteps',
-                            key: const Key('onboarding_step_label'),
-                            style: TextStyle(
-                              fontFamily: granaBrandFontFamily,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -601,61 +629,262 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         color: scheme.onSurface,
                       ),
                     ),
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.32,
+                     const SizedBox(height: 1),
+                     Text(
+                       subtitle,
+                       style: TextStyle(
+                         fontFamily: granaUiFontFamily,
+                         fontSize: 13,
+                         color: scheme.onSurfaceVariant,
+                         height: 1.32,
+                       ),
+                     ),
+                   ],
+                 ),
+               ),
+             ],
+           ),
+         ),
+       );
+     }
+
+    Widget modeOptionCard({
+      required Key optionKey,
+      required bool selected,
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required VoidCallback onTap,
+      String? badgeLabel,
+    }) {
+      return Semantics(
+        button: true,
+        selected: selected,
+        child: TocaPressScale(
+          pressedScale: 0.985,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: optionKey,
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(18),
+              child: AnimatedContainer(
+                duration: GranaMotion.duration(context, GranaMotion.fast),
+                constraints: const BoxConstraints(
+                  minHeight: GranaSpacing.alvoDeToque,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 13,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? scheme.primary.withValues(alpha: isDark ? 0.14 : 0.08)
+                      : (isDark ? const Color(0xFF17171B) : Colors.white),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: selected
+                        ? scheme.primary.withValues(alpha: 0.85)
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.12)
+                              : Colors.black.withValues(alpha: 0.09)),
+                    width: selected ? 1.6 : 1.0,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected
+                            ? scheme.primary.withValues(
+                                alpha: isDark ? 0.22 : 0.14,
+                              )
+                            : (isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.05)),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 19,
+                        color: selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                title,
+                                style: TextStyle(
+                                  fontFamily: granaBrandFontFamily,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                              if (badgeLabel != null)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: tokens.mata.withValues(
+                                      alpha: isDark ? 0.18 : 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.pill,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    badgeLabel,
+                                    style: TextStyle(
+                                      fontFamily: granaBrandFontFamily,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.mata,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            subtitle,
+                            style: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 12.8,
+                              color: scheme.onSurfaceVariant,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: AnimatedContainer(
+                        duration: GranaMotion.duration(
+                          context,
+                          GranaMotion.fast,
+                        ),
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: selected ? scheme.primary : Colors.transparent,
+                          border: Border.all(
+                            color: selected
+                                ? scheme.primary
+                                : (isDark
+                                      ? Colors.white.withValues(alpha: 0.34)
+                                      : Colors.black.withValues(alpha: 0.28)),
+                            width: 1.8,
+                          ),
+                        ),
+                        child: selected
+                            ? const Icon(
+                                Icons.check_rounded,
+                                size: 14,
+                                color: Colors.white,
+                              )
+                            : null,
                       ),
                     ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SizedBox(height: compact ? 2 : 10),
-        _FreeStandingPacoca(
-          mascotKey: const Key('onboarding_pacoca_mascot'),
-          mood: PacocaMood.welcome,
-          size: compact ? 104 : 148,
-          glowColor: scheme.primary,
-        ),
-        SizedBox(height: compact ? 6 : 12),
-        const GranaPacaLogo(compact: true),
-        SizedBox(height: compact ? 10 : 16),
-        Text(
-          'Boas-vindas ao GranaPaCá',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontFamily: granaBrandFontFamily,
-            fontSize: compact ? 23 : 27,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
-            height: 1.15,
-            color: scheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Sua grana organizada no seu controle, na sua própria máquina e sem julgamentos.',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            color: scheme.onSurfaceVariant,
-            height: 1.45,
-          ),
-        ),
-        SizedBox(height: compact ? 14 : 24),
-        highlightRow(
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.center,
+       children: [
+         SizedBox(height: compact ? 2 : 10),
+         _FreeStandingPacoca(
+           mascotKey: const Key('onboarding_pacoca_mascot'),
+           mood: PacocaMood.welcome,
+           size: compact ? 104 : 148,
+           glowColor: scheme.primary,
+         ),
+         SizedBox(height: compact ? 6 : 12),
+         const GranaPacaLogo(compact: true),
+         SizedBox(height: compact ? 10 : 16),
+         Text(
+           'Boas-vindas ao GranaPaCá',
+           textAlign: TextAlign.center,
+           style: TextStyle(
+             fontFamily: granaBrandFontFamily,
+             fontSize: compact ? 23 : 27,
+             fontWeight: FontWeight.w800,
+             letterSpacing: -0.5,
+             height: 1.15,
+             color: scheme.onSurface,
+           ),
+         ),
+         const SizedBox(height: 8),
+         Text(
+           'Sua grana organizada no seu controle, na sua própria máquina e sem julgamentos.',
+           textAlign: TextAlign.center,
+           style: TextStyle(
+             fontFamily: granaUiFontFamily,
+             fontSize: 14,
+             color: scheme.onSurfaceVariant,
+             height: 1.45,
+           ),
+         ),
+         if (!widget.profileOnly) ...[
+           SizedBox(height: compact ? 14 : 20),
+           Align(
+             alignment: Alignment.centerLeft,
+             child: Text(
+               'COMO VOCÊ QUER COMEÇAR?',
+               style: granaSectionEyebrowStyle(
+                 scheme,
+                 fontFamily: granaUiFontFamily,
+               ),
+             ),
+           ),
+           const SizedBox(height: 8),
+           modeOptionCard(
+             optionKey: const Key('onboarding_mode_local'),
+             selected: _isLocalFirstMode,
+             icon: Icons.smartphone_rounded,
+             title: 'Só neste celular',
+             badgeLabel: 'Recomendado',
+             subtitle:
+                 'Sem servidor, sem Docker, sem login remoto nem 2FA. Seus dados ficam cifrados só neste aparelho.',
+             onTap: () => _selectTrailMode(localFirst: true),
+           ),
+           const SizedBox(height: 10),
+           modeOptionCard(
+             optionKey: const Key('onboarding_mode_self_hosted'),
+             selected: !_isLocalFirstMode,
+             icon: Icons.dns_outlined,
+             title: 'Conectar a uma instância própria',
+             subtitle:
+                 'Configure endereço do servidor, login e 2FA para sincronizar com sua própria instância.',
+             onTap: () => _selectTrailMode(localFirst: false),
+           ),
+         ],
+         SizedBox(height: compact ? 14 : 22),
+         highlightRow(
           icon: Icons.visibility_outlined,
           accent: tokens.mata,
           title: '100% somente leitura',
@@ -1429,8 +1658,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         .length;
 
     Widget bankTile({
+      Key? tileKey,
+      IconData icon = Icons.account_balance_rounded,
       required String name,
       required String accounts,
+      String badgeLabel = 'Pronto',
       required Color accent,
       required int delayMs,
     }) {
@@ -1439,6 +1671,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         durationMs: 360,
         slideY: 14,
         child: Container(
+          key: tileKey,
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF17171B) : Colors.white,
@@ -1461,8 +1694,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(
-                  Icons.account_balance_rounded,
+                child: Icon(
+                  icon,
                   size: 19,
                   color: Colors.white,
                 ),
@@ -1485,6 +1718,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     Text(
                       accounts,
                       style: TextStyle(
+                        fontFamily: granaUiFontFamily,
                         fontSize: 12.5,
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1492,6 +1726,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -1499,7 +1734,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   borderRadius: BorderRadius.circular(GranaRadius.pill),
                 ),
                 child: Text(
-                  'Pronto',
+                  badgeLabel,
                   style: TextStyle(
                     fontFamily: granaBrandFontFamily,
                     fontSize: 11,
@@ -1511,6 +1746,121 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ],
           ),
         ),
+      );
+    }
+
+    if (_isLocalFirstMode) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(height: compact ? 2 : 10),
+          _PacocaSpeechBubble(
+            text: 'Toca pronta neste celular! Seus dados ficam cifrados só com você.',
+            isDark: isDark,
+          ),
+          const SizedBox(height: 10),
+          _FreeStandingPacoca(
+            mascotKey: const Key('onboarding_pacoca_mascot'),
+            mood: PacocaMood.celebrating,
+            securityProgress: 1.0,
+            size: compact ? 102 : 144,
+            glowColor: tokens.mata,
+          ),
+          SizedBox(height: compact ? 10 : 16),
+          Text(
+            'Começar neste celular',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: granaBrandFontFamily,
+              fontSize: compact ? 23 : 27,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.45,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Cadastre contas e cartões ou importe extratos CSV e OFX dos bancos brasileiros. Tudo fica salvo com criptografia só neste aparelho.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: granaUiFontFamily,
+              fontSize: 13.5,
+              color: scheme.onSurfaceVariant,
+              height: 1.42,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.mata.withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(GranaRadius.pill),
+                ),
+                child: Text(
+                  'Cifrado só neste celular',
+                  style: TextStyle(
+                    fontFamily: granaBrandFontFamily,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.mata,
+                  ),
+                ),
+              ),
+              if (activeRulesCount > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(
+                      alpha: isDark ? 0.16 : 0.10,
+                    ),
+                    borderRadius: BorderRadius.circular(GranaRadius.pill),
+                  ),
+                  child: Text(
+                    '$activeRulesCount regra(s) ativa(s)',
+                    style: TextStyle(
+                      fontFamily: granaBrandFontFamily,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          SizedBox(height: compact ? 14 : 20),
+          bankTile(
+            tileKey: const Key('onboarding_local_import_card'),
+            icon: Icons.upload_file_rounded,
+            name: 'Extratos CSV / OFX e contas locais',
+            accounts:
+                'Importe extratos de bancos brasileiros ou lance gastos em segundos',
+            badgeLabel: 'Local',
+            accent: scheme.primary,
+            delayMs: 60,
+          ),
+          const SizedBox(height: 10),
+          bankTile(
+            tileKey: const Key('onboarding_local_migration_notice'),
+            icon: Icons.dns_outlined,
+            name: 'Instância própria opcional',
+            accounts:
+                'Conecte ou migre quando quiser em Configurações > Instância e bancos',
+            badgeLabel: 'Opcional',
+            accent: tokens.mata,
+            delayMs: 120,
+          ),
+        ],
       );
     }
 
@@ -1547,6 +1897,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           'Na demonstração, dois bancos fictícios já chegam conectados. Na sua instância, você conecta via Open Finance somente leitura.',
           textAlign: TextAlign.center,
           style: TextStyle(
+            fontFamily: granaUiFontFamily,
             fontSize: 13.5,
             color: scheme.onSurfaceVariant,
             height: 1.42,
@@ -1669,6 +2020,46 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
+  void _showLocalMigrationInfoDialog(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          'Instância própria quando quiser',
+          style: TextStyle(
+            fontFamily: granaBrandFontFamily,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSurface,
+          ),
+        ),
+        content: Text(
+          'Você pode começar agora 100% neste celular sem servidor nem Docker. '
+          'Se decidir subir uma instância própria depois, basta abrir '
+          'Configurações > Instância e bancos > Migrar para servidor próprio.',
+          style: TextStyle(
+            fontFamily: granaUiFontFamily,
+            fontSize: 14,
+            height: 1.42,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text(
+              'Entendi',
+              style: TextStyle(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFooter(
     BuildContext context,
     AppState state, {
@@ -1692,11 +2083,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           key: key,
           onPressed: onPressed,
           style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+            tapTargetSize: MaterialTapTargetSize.padded,
             foregroundColor: scheme.onSurfaceVariant,
           ),
           child: Text(
             label,
+            textAlign: TextAlign.center,
             style: const TextStyle(
               fontFamily: granaBrandFontFamily,
               fontSize: 13.5,
@@ -1736,11 +2132,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             label: 'Entrar no app',
             onPressed: () => Navigator.of(context).pop(),
           ),
-          secondaryLink(
-            label: 'Como conectar meus bancos reais',
-            onPressed: () =>
-                showServerOnlyDialog(context, 'Conectar banco via Meu Pluggy'),
-          ),
+          if (_isLocalFirstMode)
+            secondaryLink(
+              key: const Key('onboarding_local_migration_link'),
+              label: 'Como conectar instância própria depois',
+              onPressed: () => _showLocalMigrationInfoDialog(context),
+            )
+          else
+            secondaryLink(
+              label: 'Como conectar meus bancos reais',
+              onPressed: () =>
+                  showServerOnlyDialog(context, 'Conectar banco via Meu Pluggy'),
+            ),
         ],
       );
     }

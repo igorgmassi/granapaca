@@ -585,9 +585,20 @@ void main() {
         await tester.tap(find.text('Primeiro acesso'));
         await tester.pumpAndSettle();
 
-        // Step 1: Welcome
-        expect(find.text('Etapa 1 de 9'), findsOneWidget);
+        // Step 1: Welcome (switch from default 6-step local trail to 9-step self-hosted trail)
+        expect(find.text('Etapa 1 de 6'), findsOneWidget);
         expect(find.text('Boas-vindas ao GranaPaCá'), findsOneWidget);
+        final selfHostedOption = find.byKey(
+          const Key('onboarding_mode_self_hosted'),
+        );
+        await _scrollTo(
+          tester,
+          selfHostedOption,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(selfHostedOption);
+        await tester.pumpAndSettle();
+        expect(find.text('Etapa 1 de 9'), findsOneWidget);
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 
@@ -683,6 +694,16 @@ void main() {
 
         // Full trail: reach reviewRules (step 8) and skip without applying.
         await tester.tap(find.text('Primeiro acesso'));
+        await tester.pumpAndSettle();
+        final selfHostedMode = find.byKey(
+          const Key('onboarding_mode_self_hosted'),
+        );
+        await _scrollTo(
+          tester,
+          selfHostedMode,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(selfHostedMode);
         await tester.pumpAndSettle();
         for (var i = 0; i < 4; i++) {
           await tester.tap(find.byKey(const Key('onboarding_continue_button')));
