@@ -32,8 +32,10 @@ enum PacocaMood {
   portrait,
 }
 
-/// Option B ("Paca Deitada Evoluída") wordmark + lineless resting spotted paca
-/// rendered natively in Flutter with crisp Light & Dark contrast.
+/// Official GranaPaCá brand lockup (Option 1 — Geometric "G" Monogram + Paca):
+/// Flame Orange squircle badge embracing the negative-space paca profile with
+/// its eye and 3 spots, paired with the continuous horizontal `GranaPaCá`
+/// wordmark in crisp Light & Dark contrast.
 class GranaPacaLogo extends StatelessWidget {
   const GranaPacaLogo({
     super.key,
@@ -48,11 +50,9 @@ class GranaPacaLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final brandFamily = GranaTokens.of(context).brandFontFamily;
-    final fontSize = compact ? 22.0 : 30.0;
-    final pacaW = compact ? 42.0 : 58.0;
-    final pacaH = compact ? 25.0 : 34.0;
-    final pacaFill = scheme.primary;
-    final spotCutout = scheme.surface;
+    final badgeSize = compact ? 30.0 : 46.0;
+    final gap = compact ? 9.0 : 13.5;
+    final fontSize = compact ? 21.5 : 31.0;
 
     return Semantics(
       label: showTagline
@@ -62,24 +62,18 @@ class GranaPacaLogo extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.bottomLeft,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Padding(
-                padding: EdgeInsets.only(top: pacaH * 0.62),
+              RestingPacaMark(size: badgeSize),
+              SizedBox(width: gap),
+              Flexible(
                 child: Text.rich(
                   TextSpan(
-                    style: TextStyle(
-                      fontFamily: brandFamily,
-                      fontSize: fontSize,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.8,
-                      height: 1.0,
-                    ),
                     children: [
                       TextSpan(
-                        text: 'Grana ',
+                        text: 'Grana',
                         style: TextStyle(color: scheme.onSurface),
                       ),
                       TextSpan(
@@ -88,28 +82,24 @@ class GranaPacaLogo extends StatelessWidget {
                       ),
                     ],
                   ),
-                ),
-              ),
-              Positioned(
-                right: compact ? 8 : 12,
-                top: 0,
-                child: SizedBox(
-                  width: pacaW,
-                  height: pacaH,
-                  child: CustomPaint(
-                    painter: _RestingPacaPainter(
-                      bodyColor: pacaFill,
-                      detailColor: spotCutout,
-                    ),
+                  style: TextStyle(
+                    fontFamily: brandFamily,
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: compact ? -0.6 : -0.85,
+                    height: 1.05,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
           ),
           if (showTagline) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               'Toda a sua grana, pra cá.',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: compact ? 12 : 14,
                 fontWeight: FontWeight.w500,
@@ -123,7 +113,23 @@ class GranaPacaLogo extends StatelessWidget {
   }
 }
 
-/// Standalone Option B resting-paca app mark inside a rounded squircle.
+/// Container silhouette modes for rasterizing the GranaPaCá monogram across UI
+/// widgets and native platform app icons.
+enum GranaPacaIconShape {
+  /// Rounded squircle filling the entire square bounds (UI badge & Web icons).
+  squircle,
+
+  /// Rounded squircle inset by [GranaPacaMonogramPainter.insetFraction] on a
+  /// transparent canvas (Android launcher mipmaps & macOS HIG icons).
+  paddedSquircle,
+
+  /// 100% opaque full-bleed square gradient without alpha corners (iOS AppIcon
+  /// & Web PWA maskable icons).
+  fullBleedOpaque,
+}
+
+/// Standalone GranaPaCá squircle badge featuring the geometric "G" monogram
+/// embracing the negative-space spotted paca profile.
 class RestingPacaMark extends StatelessWidget {
   const RestingPacaMark({super.key, this.size = 48});
 
@@ -131,115 +137,171 @@ class RestingPacaMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    final bg = isDark ? scheme.surfaceContainerLow : scheme.primary;
-    final fg = isDark ? scheme.primary : scheme.surface;
-
-    return Container(
+    return SizedBox(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(size * 0.26),
-        border: isDark ? Border.all(color: scheme.outlineVariant) : null,
-      ),
-      padding: EdgeInsets.all(size * 0.14),
-      child: CustomPaint(
-        painter: _RestingPacaPainter(bodyColor: fg, detailColor: bg),
+      child: const CustomPaint(
+        painter: GranaPacaMonogramPainter(),
       ),
     );
   }
 }
 
-class _RestingPacaPainter extends CustomPainter {
-  const _RestingPacaPainter({
-    required this.bodyColor,
-    required this.detailColor,
+/// Vector painter for the official Option 1 "G + Paca" monogram on a master
+/// `256 x 256` coordinate grid, shared identically with `gerar-logo.mjs`.
+class GranaPacaMonogramPainter extends CustomPainter {
+  const GranaPacaMonogramPainter({
+    this.shape = GranaPacaIconShape.squircle,
+    this.insetFraction = 0.0,
+    this.monogramScale = 1.0,
+    this.gradientTopRight = flameTopRight,
+    this.gradientBottomLeft = terracotaBottomLeft,
+    this.monogramColor = creamAlabaster,
   });
 
-  final Color bodyColor;
-  final Color detailColor;
+  static const Color flameTopRight = Color(0xFFF25C19);
+  static const Color terracotaBottomLeft = Color(0xFFA84C19);
+  static const Color creamAlabaster = Color(0xFFFAF8F5);
+
+  final GranaPacaIconShape shape;
+  final double insetFraction;
+  final double monogramScale;
+  final Color gradientTopRight;
+  final Color gradientBottomLeft;
+  final Color monogramColor;
+
+  /// Builds the positive geometric "G" path (whose inner wall forms the
+  /// negative-space paca profile) on the `256 x 256` master grid.
+  static Path buildMonogramGPath() {
+    return Path()
+      ..moveTo(218.95, 125.0)
+      // Outer circular arc (R = 91 around 128,128) split into two <180-deg arcs
+      // for tight Bezier/conic bounds across Skia and SVG rasterizers.
+      ..arcToPoint(
+        const Offset(37.0, 128.0),
+        radius: const Radius.circular(91.0),
+        largeArc: false,
+        clockwise: true,
+      )
+      ..arcToPoint(
+        const Offset(198.72, 70.73),
+        radius: const Radius.circular(91.0),
+        largeArc: false,
+        clockwise: true,
+      )
+      // Clean radial cut inward at -39 deg to inner radius (r = 63.0).
+      ..lineTo(176.96, 88.35)
+      // Upper-right inner arc counter-clockwise to the back base of the ear.
+      ..arcToPoint(
+        const Offset(160.45, 74.02),
+        radius: const Radius.circular(63.0),
+        largeArc: false,
+        clockwise: false,
+      )
+      // Rounded paca ear dome tilted gently up-right directly above the spots.
+      ..cubicTo(163.2, 64.5, 158.4, 55.2, 149.8, 55.0)
+      ..cubicTo(142.0, 54.8, 137.2, 60.0, 135.6, 65.8)
+      // Smooth convex forehead, nasal bridge, and soft rounded snout facing left.
+      ..cubicTo(113.5, 65.5, 85.0, 77.5, 67.2, 98.2)
+      ..cubicTo(59.6, 107.2, 60.0, 120.2, 69.2, 127.0)
+      // Jawline under snout and front neck/chest sweeping down to inner bottom arc.
+      ..cubicTo(77.8, 133.0, 91.2, 131.8, 99.4, 137.4)
+      ..cubicTo(109.4, 144.4, 109.0, 167.2, 97.5, 183.13)
+      // Lower-right inner circular arc (r = 63.0) up to the crossbar underside.
+      ..arcToPoint(
+        const Offset(187.22, 149.5),
+        radius: const Radius.circular(63.0),
+        largeArc: false,
+        clockwise: false,
+      )
+      // Horizontal G crossbar underside, left vertical face, and top edge.
+      ..lineTo(153.0, 149.5)
+      ..lineTo(153.0, 125.0)
+      ..close();
+  }
+
+  /// Positive circular dots inside the negative-space paca silhouette:
+  /// 1 eye `(103.5, 97.5)` + 3 spots `(147.5, 108.5)`, `(132.5, 134.5)`,
+  /// `(144.5, 159.0)` on the `256 x 256` master grid.
+  static const List<(double, double, double)> pacaEyeAndThreeSpots = [
+    (103.5, 97.5, 6.6),
+    (147.5, 108.5, 6.3),
+    (132.5, 134.5, 6.3),
+    (144.5, 159.0, 6.3),
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
-    final sx = size.width / 200;
-    final sy = size.height / 132;
-    canvas.save();
-    canvas.scale(sx, sy);
+    final side = math.min(size.width, size.height);
+    if (side <= 0) return;
 
-    final bodyPaint = Paint()
-      ..color = bodyColor
+    final dx = (size.width - side) / 2;
+    final dy = (size.height - side) / 2;
+    final outerRect = Rect.fromLTWH(dx, dy, side, side);
+
+    final inset = shape == GranaPacaIconShape.paddedSquircle
+        ? side * insetFraction.clamp(0.0, 0.25)
+        : 0.0;
+    final badgeRect = outerRect.deflate(inset);
+
+    final bgPaint = Paint()
+      ..isAntiAlias = true
       ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
+      ..shader = LinearGradient(
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        colors: [gradientTopRight, gradientBottomLeft],
+      ).createShader(badgeRect);
 
-    // Lineless curled resting spotted paca matching docs/design/logo/gerar-logo.mjs.
-    final path = Path()
-      ..moveTo(14, 96)
-      ..cubicTo(9, 66, 30, 36, 76, 32)
-      ..cubicTo(93, 30, 107, 29, 116, 22)
-      ..cubicTo(114, 11, 121, 4, 129, 7)
-      ..cubicTo(133, 9, 135, 13, 136, 17)
-      ..cubicTo(141, 10, 148, 8, 154, 14)
-      ..cubicTo(157, 18, 156, 24, 153, 28)
-      ..cubicTo(172, 32, 191, 44, 192, 59)
-      ..cubicTo(193, 73, 181, 81, 165, 81)
-      ..cubicTo(154, 81, 146, 78, 137, 76)
-      ..cubicTo(142, 84, 142, 95, 133, 103)
-      ..cubicTo(122, 113, 101, 116, 74, 116)
-      ..cubicTo(39, 116, 18, 109, 14, 96)
-      ..close();
-    canvas.drawPath(path, bodyPaint);
-
-    final spotPaint = Paint()
-      ..color = detailColor
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-
-    const spots = [
-      (48.0, 61.0, 7.2, 4.2, -0.31),
-      (71.0, 53.0, 7.8, 4.4, -0.21),
-      (95.0, 51.0, 7.2, 4.1, -0.10),
-      (42.0, 79.0, 7.6, 4.4, -0.24),
-      (67.0, 73.0, 8.2, 4.6, -0.17),
-    ];
-    for (final (x, y, rx, ry, rot) in spots) {
-      canvas.save();
-      canvas.translate(x, y);
-      canvas.rotate(rot);
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset.zero, width: rx * 2, height: ry * 2),
-        spotPaint,
+    if (shape == GranaPacaIconShape.fullBleedOpaque) {
+      // Solid base fill guarantees 100% alpha=255 across all edge pixels.
+      canvas.drawRect(
+        outerRect,
+        Paint()
+          ..color = gradientBottomLeft
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = false,
       );
-      canvas.restore();
+      canvas.drawRect(outerRect, bgPaint..isAntiAlias = false);
+    } else {
+      final cornerRadius = Radius.circular(badgeRect.width * 0.235);
+      canvas.drawRRect(RRect.fromRectAndRadius(badgeRect, cornerRadius), bgPaint);
     }
 
-    final strokePaint = Paint()
-      ..color = detailColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 5.0
-      ..strokeCap = StrokeCap.round
+    final effectiveBox = shape == GranaPacaIconShape.fullBleedOpaque
+        ? outerRect
+        : badgeRect;
+    final glyphSide = effectiveBox.width * monogramScale;
+    final scale = glyphSide / 256.0;
+
+    canvas.save();
+    canvas.translate(
+      effectiveBox.center.dx - glyphSide / 2,
+      effectiveBox.center.dy - glyphSide / 2,
+    );
+    canvas.scale(scale, scale);
+
+    final fgPaint = Paint()
+      ..color = monogramColor
+      ..style = PaintingStyle.fill
       ..isAntiAlias = true;
 
-    // Peaceful closed eye arc
-    final eye = Path()
-      ..moveTo(145, 50)
-      ..quadraticBezierTo(154, 57, 163, 50);
-    canvas.drawPath(eye, strokePaint);
-
-    // Subtle tucked front paw fold
-    final pawFold = Path()
-      ..moveTo(96, 99)
-      ..cubicTo(110, 99, 124, 93, 131, 82);
-    canvas.drawPath(pawFold, strokePaint..strokeWidth = 4.5);
+    canvas.drawPath(buildMonogramGPath(), fgPaint);
+    for (final (cx, cy, r) in pacaEyeAndThreeSpots) {
+      canvas.drawCircle(Offset(cx, cy), r, fgPaint);
+    }
 
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _RestingPacaPainter oldDelegate) =>
-      oldDelegate.bodyColor != bodyColor ||
-      oldDelegate.detailColor != detailColor;
+  bool shouldRepaint(covariant GranaPacaMonogramPainter oldDelegate) =>
+      oldDelegate.shape != shape ||
+      oldDelegate.insetFraction != insetFraction ||
+      oldDelegate.monogramScale != monogramScale ||
+      oldDelegate.gradientTopRight != gradientTopRight ||
+      oldDelegate.gradientBottomLeft != gradientBottomLeft ||
+      oldDelegate.monogramColor != monogramColor;
 }
 
 /// Interactive animated widget for the 3D Clay Paçoca mascot across onboarding,
