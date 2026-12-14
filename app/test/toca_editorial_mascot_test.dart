@@ -1,5 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,7 +46,7 @@ Future<void> _scrollIntoView(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  group('Toca Editorial theme tokens & Option B brand mark', () {
+  group('Toca Editorial theme tokens & Option 1 brand mark', () {
     test('light and dark schemes and typography match Toca Editorial tokens', () {
       expect(granaLightColorScheme.surface, const Color(0xFFF6F6F8));
       expect(granaLightColorScheme.primary, const Color(0xFFE84E10));
@@ -93,26 +98,164 @@ void main() {
       tester,
     ) async {
       for (final theme in [granaLightTheme(), granaDarkTheme()]) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: theme,
-            home: const Scaffold(
-              body: Column(
-                children: [
-                  GranaPacaLogo(showTagline: true),
-                  RestingPacaMark(size: 56),
-                  EditorialStepDots(total: 5, currentIndex: 2),
-                ],
+        final semanticsHandle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: const Scaffold(
+                body: Column(
+                  children: [
+                    GranaPacaLogo(showTagline: true),
+                    GranaPacaLogo(compact: true),
+                    RestingPacaMark(size: 56),
+                    EditorialStepDots(total: 5, currentIndex: 2),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byType(GranaPacaLogo), findsOneWidget);
-        expect(find.byType(RestingPacaMark), findsOneWidget);
-        expect(find.byType(EditorialStepDots), findsOneWidget);
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(GranaPacaLogo), findsNWidgets(2));
+          expect(find.byType(RestingPacaMark), findsNWidgets(3));
+          expect(find.byType(EditorialStepDots), findsOneWidget);
+          expect(
+            find.bySemanticsLabel('Grana PaCá. Toda a sua grana, pra cá.'),
+            findsOneWidget,
+          );
+          expect(find.bySemanticsLabel('Grana PaCá'), findsOneWidget);
+
+          final richTexts = tester
+              .widgetList<RichText>(
+                find.descendant(
+                  of: find.byType(GranaPacaLogo).first,
+                  matching: find.byType(RichText),
+                ),
+              )
+              .toList();
+          final wordmarkRich = richTexts.firstWhere(
+            (rt) => rt.text.toPlainText() == 'GranaPaCá',
+          );
+          final rootSpan = wordmarkRich.text as TextSpan;
+          expect(rootSpan.style?.fontFamily, 'Outfit');
+          expect(rootSpan.style?.fontWeight, FontWeight.w800);
+          final innerSpan =
+              (rootSpan.children!.length == 1 &&
+                  (rootSpan.children!.first as TextSpan).children != null)
+              ? rootSpan.children!.first as TextSpan
+              : rootSpan;
+          final spans = innerSpan.children!.cast<TextSpan>();
+          expect(spans[0].text, 'Grana');
+          expect(spans[0].style?.color, theme.colorScheme.onSurface);
+          expect(spans[1].text, 'PaCá');
+          expect(spans[1].style?.color, theme.colorScheme.primary);
+        } finally {
+          semanticsHandle.dispose();
+        }
       }
     });
+
+    testWidgets(
+      'GranaPacaLogo handles narrow 390px AppBar and TextScaler 2.0x without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        for (final theme in [granaLightTheme(), granaDarkTheme()]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(2.0),
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                appBar: AppBar(
+                  title: const GranaPacaLogo(compact: true),
+                  actions: const [
+                    Icon(Icons.notifications_none_rounded),
+                    SizedBox(width: 12),
+                    Icon(Icons.lock_outline_rounded),
+                    SizedBox(width: 12),
+                  ],
+                ),
+                body: const Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: GranaPacaLogo(showTagline: true),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.byType(GranaPacaLogo), findsNWidgets(2));
+        }
+      },
+    );
+
+    test(
+      'GranaPacaMonogramPainter enforces opaque corners for fullBleedOpaque and transparent corners for squircle',
+      () async {
+        expect(GranaPacaMonogramPainter.pacaEyeAndThreeSpots.length, 4);
+        final gPath = GranaPacaMonogramPainter.buildMonogramGPath();
+        // Outer G left wall is filled; outside canvas margin and inner negative-space paca are empty.
+        expect(gPath.contains(const Offset(46, 128)), isTrue);
+        expect(gPath.contains(const Offset(18, 128)), isFalse);
+        expect(gPath.contains(const Offset(118, 112)), isFalse);
+        expect(gPath.contains(const Offset(170, 136)), isTrue); // G crossbar
+
+        final opaqueRgba = await _rasterizeMonogramRgba(
+          64,
+          const GranaPacaMonogramPainter(
+            shape: GranaPacaIconShape.fullBleedOpaque,
+          ),
+        );
+        // Check all 4 extreme corner pixels (alpha must be 255).
+        for (final idx in [
+          0,
+          (64 - 1) * 4,
+          (64 * (64 - 1)) * 4,
+          (64 * 64 - 1) * 4,
+        ]) {
+          expect(opaqueRgba[idx + 3], 255);
+        }
+
+        final squircleRgba = await _rasterizeMonogramRgba(
+          64,
+          const GranaPacaMonogramPainter(shape: GranaPacaIconShape.squircle),
+        );
+        expect(squircleRgba[3], 0); // top-left outer corner is transparent
+        final centerIdx = ((32 * 64) + 32) * 4;
+        expect(squircleRgba[centerIdx + 3], 255); // center is opaque
+      },
+    );
+
+    test(
+      'Multi-platform icon rasterizer generates all 33 platform icons when GRANAPACA_REGEN_ICONS=1',
+      () async {
+        if (Platform.environment['GRANAPACA_REGEN_ICONS'] != '1') {
+          return;
+        }
+        await _regenerateAllPlatformIcons();
+      },
+    );
+
+    testWidgets(
+      'Visual PNG evidence generator captures brand showcase when GRANAPACA_EVIDENCE_DIR is set',
+      (tester) async {
+        final outDir = Platform.environment['GRANAPACA_EVIDENCE_DIR'];
+        if (outDir == null || outDir.trim().isEmpty) {
+          return;
+        }
+        await _captureBrandEvidenceSheets(tester, Directory(outDir.trim()));
+      },
+    );
   });
 
   group('AnimatedPacocaMascot — all 5 account creation animations', () {
@@ -1188,4 +1331,805 @@ void main() {
       },
     );
   });
+}
+
+Future<ui.Image> _renderMonogramImage(
+  int size,
+  GranaPacaMonogramPainter painter,
+) async {
+  // Supersample small icons (< 128px) at 4x for crisp anti-aliased edges while
+  // keeping fullBleedOpaque 100% alpha=255 on every pixel.
+  final factor = size < 128 ? 4 : 1;
+  final hiSize = size * factor;
+
+  final hiRecorder = ui.PictureRecorder();
+  final hiCanvas = Canvas(hiRecorder);
+  painter.paint(hiCanvas, Size(hiSize.toDouble(), hiSize.toDouble()));
+  final hiPicture = hiRecorder.endRecording();
+  final hiImage = await hiPicture.toImage(hiSize, hiSize);
+  hiPicture.dispose();
+
+  if (factor == 1) {
+    return hiImage;
+  }
+
+  final outRecorder = ui.PictureRecorder();
+  final outCanvas = Canvas(outRecorder);
+  if (painter.shape == GranaPacaIconShape.fullBleedOpaque) {
+    outCanvas.drawRect(
+      Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+      Paint()
+        ..color = painter.gradientBottomLeft
+        ..isAntiAlias = false,
+    );
+  }
+  outCanvas.drawImageRect(
+    hiImage,
+    Rect.fromLTWH(0, 0, hiSize.toDouble(), hiSize.toDouble()),
+    Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+    Paint()
+      ..filterQuality = FilterQuality.medium
+      ..isAntiAlias = painter.shape != GranaPacaIconShape.fullBleedOpaque,
+  );
+  final outPicture = outRecorder.endRecording();
+  final outImage = await outPicture.toImage(size, size);
+  outPicture.dispose();
+  hiImage.dispose();
+  return outImage;
+}
+
+Future<Uint8List> _rasterizeMonogramRgba(
+  int size,
+  GranaPacaMonogramPainter painter,
+) async {
+  final image = await _renderMonogramImage(size, painter);
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+  image.dispose();
+  return data!.buffer.asUint8List();
+}
+
+Future<Uint8List> _rasterizeMonogramPng(
+  int size,
+  GranaPacaMonogramPainter painter, {
+  bool verifyFullOpaque = false,
+}) async {
+  final image = await _renderMonogramImage(size, painter);
+  if (verifyFullOpaque) {
+    final raw = await image.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    );
+    final bytes = raw!.buffer.asUint8List();
+    for (var i = 3; i < bytes.length; i += 4) {
+      if (bytes[i] != 255) {
+        image.dispose();
+        throw StateError('Expected 100% opaque pixel at byte $i, got ${bytes[i]}');
+      }
+    }
+  }
+  final pngData = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return pngData!.buffer.asUint8List();
+}
+
+Uint8List _encodeBmpDibFrameForIco(int size, Uint8List straightRgba) {
+  final xorLength = size * size * 4;
+  final andRowStride = ((size + 31) ~/ 32) * 4;
+  final andLength = andRowStride * size;
+  final total = 40 + xorLength + andLength;
+  final out = Uint8List(total);
+  final bd = ByteData.sublistView(out);
+
+  // BITMAPINFOHEADER (40 bytes)
+  bd.setUint32(0, 40, Endian.little);
+  bd.setInt32(4, size, Endian.little);
+  bd.setInt32(8, size * 2, Endian.little); // XOR + AND height
+  bd.setUint16(12, 1, Endian.little); // planes
+  bd.setUint16(14, 32, Endian.little); // 32-bit BGRA
+  bd.setUint32(16, 0, Endian.little); // BI_RGB
+  bd.setUint32(20, xorLength + andLength, Endian.little);
+
+  var dst = 40;
+  final andOffset = 40 + xorLength;
+  for (var row = 0; row < size; row++) {
+    final srcY = size - 1 - row;
+    final andRowStart = andOffset + row * andRowStride;
+    for (var x = 0; x < size; x++) {
+      final srcIdx = (srcY * size + x) * 4;
+      final r = straightRgba[srcIdx];
+      final g = straightRgba[srcIdx + 1];
+      final b = straightRgba[srcIdx + 2];
+      final a = straightRgba[srcIdx + 3];
+      out[dst++] = b;
+      out[dst++] = g;
+      out[dst++] = r;
+      out[dst++] = a;
+      if (a == 0) {
+        out[andRowStart + (x >> 3)] |= 1 << (7 - (x & 7));
+      }
+    }
+  }
+  return out;
+}
+
+Uint8List _packWindowsIco(List<(int, Uint8List)> frames) {
+  final count = frames.length;
+  final headerBytes = 6 + count * 16;
+  var totalBytes = headerBytes;
+  for (final (_, payload) in frames) {
+    totalBytes += payload.length;
+  }
+
+  final out = Uint8List(totalBytes);
+  final bd = ByteData.sublistView(out);
+  bd.setUint16(0, 0, Endian.little);
+  bd.setUint16(2, 1, Endian.little); // ICO type
+  bd.setUint16(4, count, Endian.little);
+
+  var offset = headerBytes;
+  for (var i = 0; i < count; i++) {
+    final (size, payload) = frames[i];
+    final entry = 6 + i * 16;
+    out[entry] = size >= 256 ? 0 : size;
+    out[entry + 1] = size >= 256 ? 0 : size;
+    out[entry + 2] = 0;
+    out[entry + 3] = 0;
+    bd.setUint16(entry + 4, 1, Endian.little);
+    bd.setUint16(entry + 6, 32, Endian.little);
+    bd.setUint32(entry + 8, payload.length, Endian.little);
+    bd.setUint32(entry + 12, offset, Endian.little);
+    out.setRange(offset, offset + payload.length, payload);
+    offset += payload.length;
+  }
+  return out;
+}
+
+Future<void> _regenerateAllPlatformIcons() async {
+  final appRoot = File('pubspec.yaml').existsSync()
+      ? Directory.current
+      : Directory('app');
+
+  Future<void> writeIcon(
+    String relativePath,
+    int size,
+    GranaPacaMonogramPainter painter, {
+    bool verifyFullOpaque = false,
+  }) async {
+    final bytes = await _rasterizeMonogramPng(
+      size,
+      painter,
+      verifyFullOpaque: verifyFullOpaque,
+    );
+    final file = File('${appRoot.path}/$relativePath');
+    file.parent.createSync(recursive: true);
+    file.writeAsBytesSync(bytes, flush: true);
+
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    expect(frame.image.width, size, reason: relativePath);
+    expect(frame.image.height, size, reason: relativePath);
+    frame.image.dispose();
+  }
+
+  // 1. Web (5 files)
+  const webSquircle = GranaPacaMonogramPainter(
+    shape: GranaPacaIconShape.squircle,
+  );
+  const webMaskable = GranaPacaMonogramPainter(
+    shape: GranaPacaIconShape.fullBleedOpaque,
+    monogramScale: 0.80,
+  );
+  await writeIcon('web/favicon.png', 32, webSquircle);
+  await writeIcon('web/icons/Icon-192.png', 192, webSquircle);
+  await writeIcon('web/icons/Icon-512.png', 512, webSquircle);
+  await writeIcon(
+    'web/icons/Icon-maskable-192.png',
+    192,
+    webMaskable,
+    verifyFullOpaque: true,
+  );
+  await writeIcon(
+    'web/icons/Icon-maskable-512.png',
+    512,
+    webMaskable,
+    verifyFullOpaque: true,
+  );
+
+  // 2. Android launcher mipmaps (5 files)
+  const androidPainter = GranaPacaMonogramPainter(
+    shape: GranaPacaIconShape.paddedSquircle,
+    insetFraction: 0.06,
+  );
+  const androidTargets = <(String, int)>[
+    ('android/app/src/main/res/mipmap-mdpi/ic_launcher.png', 48),
+    ('android/app/src/main/res/mipmap-hdpi/ic_launcher.png', 72),
+    ('android/app/src/main/res/mipmap-xhdpi/ic_launcher.png', 96),
+    ('android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png', 144),
+    ('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', 192),
+  ];
+  for (final (rel, px) in androidTargets) {
+    await writeIcon(rel, px, androidPainter);
+  }
+
+  // 3. iOS AppIcon.appiconset (15 files, 100% opaque full-bleed)
+  const iosPainter = GranaPacaMonogramPainter(
+    shape: GranaPacaIconShape.fullBleedOpaque,
+  );
+  const iosTargets = <(String, int)>[
+    ('Icon-App-20x20@1x.png', 20),
+    ('Icon-App-20x20@2x.png', 40),
+    ('Icon-App-20x20@3x.png', 60),
+    ('Icon-App-29x29@1x.png', 29),
+    ('Icon-App-29x29@2x.png', 58),
+    ('Icon-App-29x29@3x.png', 87),
+    ('Icon-App-40x40@1x.png', 40),
+    ('Icon-App-40x40@2x.png', 80),
+    ('Icon-App-40x40@3x.png', 120),
+    ('Icon-App-60x60@2x.png', 120),
+    ('Icon-App-60x60@3x.png', 180),
+    ('Icon-App-76x76@1x.png', 76),
+    ('Icon-App-76x76@2x.png', 152),
+    ('Icon-App-83.5x83.5@2x.png', 167),
+    ('Icon-App-1024x1024@1x.png', 1024),
+  ];
+  for (final (name, px) in iosTargets) {
+    await writeIcon(
+      'ios/Runner/Assets.xcassets/AppIcon.appiconset/$name',
+      px,
+      iosPainter,
+      verifyFullOpaque: true,
+    );
+  }
+
+  // 4. macOS AppIcon.appiconset (7 files, HIG padded squircle)
+  const macosPainter = GranaPacaMonogramPainter(
+    shape: GranaPacaIconShape.paddedSquircle,
+    insetFraction: 0.095,
+  );
+  for (final px in [16, 32, 64, 128, 256, 512, 1024]) {
+    await writeIcon(
+      'macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$px.png',
+      px,
+      macosPainter,
+    );
+  }
+
+  // 5. Windows multi-frame ICO (16, 32, 48, 64 DIB + 256 PNG)
+  const winPainter = GranaPacaMonogramPainter(
+    shape: GranaPacaIconShape.squircle,
+  );
+  final icoFrames = <(int, Uint8List)>[];
+  for (final px in [16, 32, 48, 64]) {
+    final rgba = await _rasterizeMonogramRgba(px, winPainter);
+    icoFrames.add((px, _encodeBmpDibFrameForIco(px, rgba)));
+  }
+  final png256 = await _rasterizeMonogramPng(256, winPainter);
+  icoFrames.add((256, png256));
+  final icoBytes = _packWindowsIco(icoFrames);
+  final icoFile = File('${appRoot.path}/windows/runner/resources/app_icon.ico');
+  icoFile.writeAsBytesSync(icoBytes, flush: true);
+  expect(icoBytes.length, greaterThan(4096));
+}
+
+Future<void> _loadRealBrandFonts() async {
+  const fontMap = <String, List<String>>{
+    'Outfit': [
+      'assets/fonts/Outfit-Medium.ttf',
+      'assets/fonts/Outfit-SemiBold.ttf',
+      'assets/fonts/Outfit-Bold.ttf',
+      'assets/fonts/Outfit-ExtraBold.ttf',
+    ],
+    'Nunito Sans': [
+      'assets/fonts/NunitoSans-Regular.ttf',
+      'assets/fonts/NunitoSans-Medium.ttf',
+      'assets/fonts/NunitoSans-SemiBold.ttf',
+      'assets/fonts/NunitoSans-Bold.ttf',
+    ],
+  };
+
+  for (final entry in fontMap.entries) {
+    final loader = FontLoader(entry.key);
+    for (final asset in entry.value) {
+      loader.addFont(rootBundle.load(asset));
+    }
+    await loader.load();
+  }
+}
+
+Future<void> _captureRepaintPng(
+  WidgetTester tester,
+  GlobalKey boundaryKey,
+  File outFile, {
+  double pixelRatio = 2.0,
+}) async {
+  await tester.pumpAndSettle();
+  final boundary =
+      boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  final image = await tester.runAsync(
+    () => boundary.toImage(pixelRatio: pixelRatio),
+  );
+  final byteData = await tester.runAsync(
+    () => image!.toByteData(format: ui.ImageByteFormat.png),
+  );
+  image!.dispose();
+  outFile.parent.createSync(recursive: true);
+  outFile.writeAsBytesSync(byteData!.buffer.asUint8List(), flush: true);
+}
+
+Future<void> _captureBrandEvidenceSheets(
+  WidgetTester tester,
+  Directory outDir,
+) async {
+  await tester.runAsync(_loadRealBrandFonts);
+
+  tester.view.physicalSize = const Size(1280, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  // Sheet 1: Full Option 1 Showcase (Dark Hero matching reference + Standalone Dark/Light Cards + Light Full Lockup)
+  final key1 = GlobalKey();
+  await tester.pumpWidget(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: granaDarkTheme(),
+      home: Scaffold(
+        backgroundColor: const Color(0xFF14110F),
+        body: RepaintBoundary(
+          key: key1,
+          child: Container(
+            width: 1280,
+            height: 900,
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(0.0, -0.05),
+                radius: 0.72,
+                colors: [Color(0xFF3E2215), Color(0xFF14110F)],
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 48),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // Hero horizontal lockup (scaled 2.8x for crisp visual comparison with reference)
+                Expanded(
+                  child: Center(
+                    child: Transform.scale(
+                      scale: 2.8,
+                      child: const GranaPacaLogo(),
+                    ),
+                  ),
+                ),
+                // Standalone Dark & Light icon cards + Light surface lockup card
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 210,
+                      height: 210,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF171412),
+                        borderRadius: BorderRadius.circular(32),
+                        border: Border.all(
+                          color: const Color(0xFF2D2723),
+                          width: 2,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: const RestingPacaMark(size: 126),
+                    ),
+                    const SizedBox(width: 36),
+                    Container(
+                      width: 210,
+                      height: 210,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFAF8F5),
+                        borderRadius: BorderRadius.circular(32),
+                      ),
+                      alignment: Alignment.center,
+                      child: const RestingPacaMark(size: 126),
+                    ),
+                    const SizedBox(width: 36),
+                    Theme(
+                      data: granaLightTheme(),
+                      child: Container(
+                        height: 210,
+                        padding: const EdgeInsets.symmetric(horizontal: 40),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFAF8F5),
+                          borderRadius: BorderRadius.circular(32),
+                        ),
+                        alignment: Alignment.center,
+                        child: Transform.scale(
+                          scale: 1.25,
+                          child: const GranaPacaLogo(showTagline: true),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await _captureRepaintPng(
+    tester,
+    key1,
+    File('${outDir.path}/01_logo_full_dark_and_light.png'),
+  );
+
+  // Sheet 2: Compact AppBar in Light & Dark + Tagline + TextScaler 2.0x (390px)
+  final key2 = GlobalKey();
+  await tester.pumpWidget(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: granaDarkTheme(),
+      home: Scaffold(
+        backgroundColor: const Color(0xFF0E0D0F),
+        body: RepaintBoundary(
+          key: key2,
+          child: Container(
+            width: 1280,
+            height: 900,
+            color: const Color(0xFF14110F),
+            padding: const EdgeInsets.all(40),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _AppBarPreviewColumn(
+                    label: 'Dark Theme — AppBar Compact & 2.0x TextScaler',
+                    theme: granaDarkTheme(),
+                  ),
+                ),
+                const SizedBox(width: 32),
+                Expanded(
+                  child: _AppBarPreviewColumn(
+                    label: 'Light Theme — AppBar Compact & 2.0x TextScaler',
+                    theme: granaLightTheme(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await _captureRepaintPng(
+    tester,
+    key2,
+    File('${outDir.path}/02_logo_compact_appbar_light_dark.png'),
+  );
+
+  // Sheet 3: Multi-platform icon shapes preview (Web, Maskable 80%, iOS Opaque, Android, macOS, Favicon)
+  final key3 = GlobalKey();
+  await tester.pumpWidget(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: granaDarkTheme(),
+      home: Scaffold(
+        backgroundColor: const Color(0xFF14110F),
+        body: RepaintBoundary(
+          key: key3,
+          child: Container(
+            width: 1280,
+            height: 900,
+            color: const Color(0xFF14110F),
+            padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 40),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'GranaPaCá — Matriz de Ícones Multiplataforma (Opção 1: Monograma G + Paca)',
+                  style: TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFFAF8F5),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Squircle UI/Web · PWA Maskable (safe-zone 80%) · iOS 1024 Opaque (alpha=255) · Android Launcher · macOS HIG · Favicon 32',
+                  style: TextStyle(
+                    fontFamily: 'Nunito Sans',
+                    fontSize: 15,
+                    color: Color(0xFFC4B8AE),
+                  ),
+                ),
+                const SizedBox(height: 36),
+                Expanded(
+                  child: GridView.count(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 24,
+                    crossAxisSpacing: 24,
+                    childAspectRatio: 1.15,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: const [
+                      _IconSpecTile(
+                        title: 'Web / Windows Squircle (512px)',
+                        subtitle: 'rx = 23.5% · #F25C19 -> #A84C19',
+                        painter: GranaPacaMonogramPainter(
+                          shape: GranaPacaIconShape.squircle,
+                        ),
+                      ),
+                      _IconSpecTile(
+                        title: 'Web PWA Maskable (512px)',
+                        subtitle: 'Full-bleed opaque · safe-zone 80%',
+                        painter: GranaPacaMonogramPainter(
+                          shape: GranaPacaIconShape.fullBleedOpaque,
+                          monogramScale: 0.80,
+                        ),
+                        showMaskableGuide: true,
+                      ),
+                      _IconSpecTile(
+                        title: 'iOS AppIcon (1024px)',
+                        subtitle: '100% opaque square (alpha = 255)',
+                        painter: GranaPacaMonogramPainter(
+                          shape: GranaPacaIconShape.fullBleedOpaque,
+                        ),
+                      ),
+                      _IconSpecTile(
+                        title: 'Android ic_launcher (192px)',
+                        subtitle: 'Padded squircle (6% inset)',
+                        painter: GranaPacaMonogramPainter(
+                          shape: GranaPacaIconShape.paddedSquircle,
+                          insetFraction: 0.06,
+                        ),
+                      ),
+                      _IconSpecTile(
+                        title: 'macOS AppIcon (1024px)',
+                        subtitle: 'HIG padded squircle (9.5% inset)',
+                        painter: GranaPacaMonogramPainter(
+                          shape: GranaPacaIconShape.paddedSquircle,
+                          insetFraction: 0.095,
+                        ),
+                      ),
+                      _IconSpecTile(
+                        title: 'Favicon 32x32 & 16x16',
+                        subtitle: 'Legibilidade em tamanho reduzido',
+                        painter: GranaPacaMonogramPainter(
+                          shape: GranaPacaIconShape.squircle,
+                        ),
+                        previewSize: 48,
+                        showTiny16: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await _captureRepaintPng(
+    tester,
+    key3,
+    File('${outDir.path}/03_platform_icons_preview.png'),
+  );
+}
+
+class _AppBarPreviewColumn extends StatelessWidget {
+  const _AppBarPreviewColumn({required this.label, required this.theme});
+
+  final String label;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = theme.colorScheme;
+    return Theme(
+      data: theme,
+      child: Container(
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Outfit',
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
+              ),
+            ),
+            // 1. Standard 390px AppBar with compact: true
+            Center(
+              child: Container(
+                width: 390,
+                height: 64,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: GranaPacaLogo(compact: true),
+                      ),
+                    ),
+                    Text(
+                      'Ativa',
+                      style: TextStyle(
+                        fontFamily: 'Nunito Sans',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // 2. Full lockup with tagline
+            const Center(child: GranaPacaLogo(showTagline: true)),
+            // 3. Narrow 390px AppBar under TextScaler 2.0x accessibility stress
+            Center(
+              child: MediaQuery(
+                data: const MediaQueryData(
+                  textScaler: TextScaler.linear(2.0),
+                ),
+                child: Container(
+                  width: 390,
+                  height: 76,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: GranaPacaLogo(compact: true),
+                        ),
+                      ),
+                      Text(
+                        '2.0x',
+                        style: TextStyle(
+                          fontFamily: 'Nunito Sans',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IconSpecTile extends StatelessWidget {
+  const _IconSpecTile({
+    required this.title,
+    required this.subtitle,
+    required this.painter,
+    this.showMaskableGuide = false,
+    this.previewSize = 164,
+    this.showTiny16 = false,
+  });
+
+  final String title;
+  final String subtitle;
+  final GranaPacaMonogramPainter painter;
+  final bool showMaskableGuide;
+  final double previewSize;
+  final bool showTiny16;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1D1917),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFF332B27)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: previewSize,
+                    height: previewSize,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        // Checkerboard subtle frame to show transparency vs opaque corners
+                        Container(
+                          width: previewSize,
+                          height: previewSize,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2A2421),
+                            border: Border.all(
+                              color: const Color(0xFF473D38),
+                              width: 1,
+                            ),
+                          ),
+                        ),
+                        CustomPaint(
+                          size: Size(previewSize, previewSize),
+                          painter: painter,
+                        ),
+                        if (showMaskableGuide)
+                          Container(
+                            width: previewSize * 0.80,
+                            height: previewSize * 0.80,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0xCCFFFFFF),
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (showTiny16) ...[
+                    const SizedBox(width: 20),
+                    CustomPaint(
+                      size: const Size(32, 32),
+                      painter: painter,
+                    ),
+                    const SizedBox(width: 16),
+                    CustomPaint(
+                      size: const Size(16, 16),
+                      painter: painter,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: 'Outfit',
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFFAF8F5),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontFamily: 'Nunito Sans',
+              fontSize: 12.5,
+              color: Color(0xFFB8ACA2),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

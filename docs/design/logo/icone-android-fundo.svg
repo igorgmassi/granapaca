@@ -1,1 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t"><title id="t">Fundo do ícone adaptativo</title><rect width="256" height="256" fill="#A84C19"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t"><title id="t">Fundo do ícone adaptativo</title><defs><linearGradient id="gAndroidFundo" x1="1" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F25C19"/><stop offset="100%" stop-color="#A84C19"/></linearGradient></defs><rect width="256" height="256" fill="url(#gAndroidFundo)"/></svg>
