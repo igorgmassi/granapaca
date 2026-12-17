@@ -19,6 +19,21 @@ double normalizeTextScaleFactor(double? value) {
   return best;
 }
 
+/// Normalizes persisted checklist step identifiers by trimming whitespace and
+/// removing duplicates while keeping a stable iteration order.
+List<String> normalizeChecklistStepIds(Iterable<Object?> raw) {
+  final seen = <String>{};
+  final result = <String>[];
+  for (final item in raw) {
+    if (item is! String) continue;
+    final cleaned = item.trim();
+    if (cleaned.isNotEmpty && seen.add(cleaned)) {
+      result.add(cleaned);
+    }
+  }
+  return result;
+}
+
 /// Visual style for the centerpiece "+" quick-actions button on the mobile
 /// floating navigation dock.
 enum DockActionStyle {
@@ -125,6 +140,18 @@ abstract class PreferencesStore {
 
   double readTextScaleFactor();
   Future<void> writeTextScaleFactor(double value);
+
+  bool readGuideTourCompleted();
+  Future<void> writeGuideTourCompleted(bool value);
+
+  bool readHomeChecklistDismissed();
+  Future<void> writeHomeChecklistDismissed(bool value);
+
+  List<String> readGuideChecklistSteps();
+  Future<void> writeGuideChecklistSteps(List<String> steps);
+
+  List<String> readGuideChecklistSuppressedSteps();
+  Future<void> writeGuideChecklistSuppressedSteps(List<String> steps);
 }
 
 /// In-memory store used for deterministic restart tests and non-IO/non-web
@@ -144,7 +171,15 @@ class InMemoryPreferencesStore implements PreferencesStore {
     this._reduceAnimations = false,
     this._highContrast = false,
     double textScaleFactor = 1.0,
-  }) : _textScaleFactor = normalizeTextScaleFactor(textScaleFactor);
+    this._guideTourCompleted = false,
+    this._homeChecklistDismissed = false,
+    List<String> guideChecklistSteps = const [],
+    List<String> guideChecklistSuppressedSteps = const [],
+  }) : _textScaleFactor = normalizeTextScaleFactor(textScaleFactor),
+       _guideChecklistSteps = normalizeChecklistStepIds(guideChecklistSteps),
+       _guideChecklistSuppressedSteps = normalizeChecklistStepIds(
+         guideChecklistSuppressedSteps,
+       );
 
   bool _hideValues;
   ThemeMode _themeMode;
@@ -159,6 +194,10 @@ class InMemoryPreferencesStore implements PreferencesStore {
   bool _reduceAnimations;
   bool _highContrast;
   double _textScaleFactor;
+  bool _guideTourCompleted;
+  bool _homeChecklistDismissed;
+  List<String> _guideChecklistSteps;
+  List<String> _guideChecklistSuppressedSteps;
 
   @override
   bool get hasLoadError => false;
@@ -265,5 +304,39 @@ class InMemoryPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeTextScaleFactor(double value) async {
     _textScaleFactor = normalizeTextScaleFactor(value);
+  }
+
+  @override
+  bool readGuideTourCompleted() => _guideTourCompleted;
+
+  @override
+  Future<void> writeGuideTourCompleted(bool value) async {
+    _guideTourCompleted = value;
+  }
+
+  @override
+  bool readHomeChecklistDismissed() => _homeChecklistDismissed;
+
+  @override
+  Future<void> writeHomeChecklistDismissed(bool value) async {
+    _homeChecklistDismissed = value;
+  }
+
+  @override
+  List<String> readGuideChecklistSteps() =>
+      List<String>.unmodifiable(_guideChecklistSteps);
+
+  @override
+  Future<void> writeGuideChecklistSteps(List<String> steps) async {
+    _guideChecklistSteps = normalizeChecklistStepIds(steps);
+  }
+
+  @override
+  List<String> readGuideChecklistSuppressedSteps() =>
+      List<String>.unmodifiable(_guideChecklistSuppressedSteps);
+
+  @override
+  Future<void> writeGuideChecklistSuppressedSteps(List<String> steps) async {
+    _guideChecklistSuppressedSteps = normalizeChecklistStepIds(steps);
   }
 }
