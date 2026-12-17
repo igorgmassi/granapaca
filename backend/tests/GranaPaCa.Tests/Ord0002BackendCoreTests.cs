@@ -581,24 +581,23 @@ public sealed class Ord0002BackendCoreTests
 
 public sealed class Ord0002BackendCoreIntegrationTests(ApiFactory api) : IClassFixture<ApiFactory>
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    [Fact]
+    [Fact(Timeout = 90_000)]
     public async Task Cards_transfers_subscriptions_emergency_reserve_pacoca_and_irpf_work_end_to_end()
     {
-        var client = await CreateAuthenticatedClientAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var client = await CreateAuthenticatedClientAsync(ct);
 
-        var syncResp = await client.PostAsync("/api/v1/connections/sync", null, Ct);
+        var syncResp = await client.PostAsync("/api/v1/connections/sync", null, ct);
         syncResp.EnsureSuccessStatusCode();
 
-        var cardProj = await client.GetFromJsonAsync<JsonElement>("/api/v1/cards/projection?month=2026-03&months=6", Ct);
+        var cardProj = await client.GetFromJsonAsync<JsonElement>("/api/v1/cards/projection?month=2026-03&months=6", ct);
         Assert.Equal("2026-03", cardProj.GetProperty("baseMonth").GetString());
         Assert.Equal(1, cardProj.GetProperty("activeInstallments").GetArrayLength());
 
-        var transfers = await client.GetFromJsonAsync<JsonElement>("/api/v1/transfers", Ct);
+        var transfers = await client.GetFromJsonAsync<JsonElement>("/api/v1/transfers", ct);
         Assert.True(transfers.GetProperty("linkedCount").GetInt32() >= 3);
 
-        var subs = await client.GetFromJsonAsync<JsonElement>("/api/v1/planning/subscriptions?month=2026-03", Ct);
+        var subs = await client.GetFromJsonAsync<JsonElement>("/api/v1/planning/subscriptions?month=2026-03", ct);
         Assert.Equal("2026-03", subs.GetProperty("month").GetString());
         Assert.True(subs.GetProperty("activeCount").GetInt32() >= 1);
 
@@ -608,12 +607,12 @@ public sealed class Ord0002BackendCoreIntegrationTests(ApiFactory api) : IClassF
             createGoalIfMissing = true,
             includeSavingsAccounts = true,
             monthlyContributionCents = 40_000L
-        }, Ct);
+        }, ct);
         Assert.Equal(HttpStatusCode.OK, reservePut.StatusCode);
-        var reserveJson = await reservePut.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var reserveJson = await reservePut.Content.ReadFromJsonAsync<JsonElement>(ct);
         Assert.NotEqual(JsonValueKind.Null, reserveJson.GetProperty("linkedGoalId").ValueKind);
 
-        var closing = await client.GetFromJsonAsync<JsonElement>("/api/v1/assistant/monthly-closing?month=2026-03", Ct);
+        var closing = await client.GetFromJsonAsync<JsonElement>("/api/v1/assistant/monthly-closing?month=2026-03", ct);
         Assert.Equal("2026-03", closing.GetProperty("month").GetString());
         Assert.Contains("Resumo da Toca", closing.GetProperty("summaryText").GetString()!, StringComparison.Ordinal);
 
@@ -623,27 +622,30 @@ public sealed class Ord0002BackendCoreIntegrationTests(ApiFactory api) : IClassF
             totalAmountCents = 100_000L,
             installments = 3,
             firstChargeMonth = "2026-04"
-        }, Ct);
+        }, ct);
         Assert.Equal(HttpStatusCode.OK, simResp.StatusCode);
-        var simJson = await simResp.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var simJson = await simResp.Content.ReadFromJsonAsync<JsonElement>(ct);
         Assert.Equal(100_000L, simJson.GetProperty("exactInstallmentsSumCents").GetInt64());
 
-        var queue = await client.GetFromJsonAsync<JsonElement>("/api/v1/transactions/review-queue", Ct);
-        var queueItems = queue.GetProperty("items").EnumerateArray().ToList();
-        Assert.True(queueItems.Count >= 2);
+        var queue = await client.GetFromJsonAsync<JsonElement>("/api/v1/transactions/review-queue", ct);
+        var armarinhoGroup = queue.GetProperty("groups").EnumerateArray()
+            .First(g => g.GetProperty("merchantNormalized").GetString()!.Contains("armarinho", StringComparison.Ordinal));
+        var sampleIds = armarinhoGroup.GetProperty("sampleTransactionIds").EnumerateArray()
+            .Select(el => el.GetGuid())
+            .ToList();
+        Assert.True(sampleIds.Count >= 2);
 
-        foreach (var item in queueItems.Take(2))
+        foreach (var id in sampleIds.Take(2))
         {
-            var id = item.GetProperty("id").GetGuid();
             var adj = await client.PostAsJsonAsync($"/api/v1/transactions/{id}/adjustments", new
             {
                 category = "shopping",
                 essentiality = "flexible"
-            }, Ct);
+            }, ct);
             adj.EnsureSuccessStatusCode();
         }
 
-        var ruleSug = await client.GetFromJsonAsync<JsonElement>("/api/v1/rules/suggestions?minOccurrences=2", Ct);
+        var ruleSug = await client.GetFromJsonAsync<JsonElement>("/api/v1/rules/suggestions?minOccurrences=2", ct);
         Assert.True(ruleSug.GetProperty("totalCount").GetInt32() >= 1);
 
         var applySug = await client.PostAsJsonAsync("/api/v1/rules/suggestions/apply", new
@@ -652,20 +654,20 @@ public sealed class Ord0002BackendCoreIntegrationTests(ApiFactory api) : IClassF
             merchantNormalized = "armarinho estrela",
             category = "shopping",
             essentiality = "flexible"
-        }, Ct);
+        }, ct);
         Assert.Equal(HttpStatusCode.Created, applySug.StatusCode);
 
-        var irpf = await client.GetFromJsonAsync<JsonElement>("/api/v1/irpf/dossier?year=2026", Ct);
+        var irpf = await client.GetFromJsonAsync<JsonElement>("/api/v1/irpf/dossier?year=2026", ct);
         Assert.Equal(2026, irpf.GetProperty("year").GetInt32());
 
-        var csvResp = await client.GetAsync("/api/v1/export/irpf.csv?year=2026", Ct);
+        var csvResp = await client.GetAsync("/api/v1/export/irpf.csv?year=2026", ct);
         Assert.Equal(HttpStatusCode.OK, csvResp.StatusCode);
 
-        var htmlResp = await client.GetAsync("/api/v1/export/irpf.html?year=2026", Ct);
+        var htmlResp = await client.GetAsync("/api/v1/export/irpf.html?year=2026", ct);
         Assert.Equal(HttpStatusCode.OK, htmlResp.StatusCode);
     }
 
-    private async Task<HttpClient> CreateAuthenticatedClientAsync()
+    private async Task<HttpClient> CreateAuthenticatedClientAsync(CancellationToken ct)
     {
         var client = api.CreateClient();
         var email = $"ord0002-{Guid.NewGuid():N}@demo.local";
@@ -676,26 +678,26 @@ public sealed class Ord0002BackendCoreIntegrationTests(ApiFactory api) : IClassF
             email,
             displayName = "Pessoa Demo",
             password
-        }, Ct);
+        }, ct);
         setupResp.EnsureSuccessStatusCode();
 
-        var loginResp = await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password }, Ct);
+        var loginResp = await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password }, ct);
         loginResp.EnsureSuccessStatusCode();
-        var pendingToken = (await loginResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+        var pendingToken = (await loginResp.Content.ReadFromJsonAsync<JsonElement>(ct))
             .GetProperty("pendingToken").GetString()!;
 
-        var totpSetupResp = await client.PostAsJsonAsync("/api/v1/auth/totp/setup", new { pendingToken }, Ct);
+        var totpSetupResp = await client.PostAsJsonAsync("/api/v1/auth/totp/setup", new { pendingToken }, ct);
         totpSetupResp.EnsureSuccessStatusCode();
-        var manualKey = (await totpSetupResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+        var manualKey = (await totpSetupResp.Content.ReadFromJsonAsync<JsonElement>(ct))
             .GetProperty("manualKey").GetString()!;
 
         var confirmResp = await client.PostAsJsonAsync("/api/v1/auth/totp/confirm", new
         {
             pendingToken,
             totpCode = KeyringAndIdentityTests.ComputeTotp(manualKey)
-        }, Ct);
+        }, ct);
         confirmResp.EnsureSuccessStatusCode();
-        var accessToken = (await confirmResp.Content.ReadFromJsonAsync<JsonElement>(Ct))
+        var accessToken = (await confirmResp.Content.ReadFromJsonAsync<JsonElement>(ct))
             .GetProperty("accessToken").GetString()!;
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
