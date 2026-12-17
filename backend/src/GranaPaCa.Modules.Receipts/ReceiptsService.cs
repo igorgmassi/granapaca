@@ -653,7 +653,8 @@ internal sealed class ReceiptsService(
             parsed.TotalCents,
             parsed.QrPortalHost,
             parsed.Notice,
-            parsed.Items));
+            parsed.Items,
+            parsed.SuggestedSplits));
     }
 
     internal static bool TryNormalizeAllowedContentType(
@@ -1123,13 +1124,8 @@ internal sealed class ReceiptsService(
         return splits;
     }
 
-    private static string? SuggestEssentiality(string? category) => category switch
-    {
-        "housing" or "health" => "essential",
-        "food" or "transport" or "education" or "services" => "important",
-        "leisure" or "shopping" or "other" => "flexible",
-        _ => null
-    };
+    private static string? SuggestEssentiality(string? category) =>
+        NfceParser.SuggestEssentiality(category);
 
     internal static string SanitizeFileName(string? fileName)
     {

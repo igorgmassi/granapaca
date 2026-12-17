@@ -55,7 +55,14 @@ internal sealed record ParsedNfceItemDto(
     decimal Quantity,
     long UnitPriceCents,
     long TotalCents,
-    string? SuggestedCategory);
+    string? SuggestedCategory,
+    string? Ncm = null);
+
+internal sealed record SuggestedCategorySplitDto(
+    string Category,
+    string Essentiality,
+    long TotalCents,
+    int ItemCount);
 
 internal sealed record ParseNfceResponse(
     Guid? Id,
@@ -69,7 +76,8 @@ internal sealed record ParseNfceResponse(
     long? TotalCents,
     string? QrPortalHost,
     string? Notice,
-    IReadOnlyList<ParsedNfceItemDto> Items);
+    IReadOnlyList<ParsedNfceItemDto> Items,
+    IReadOnlyList<SuggestedCategorySplitDto>? SuggestedCategorySplits = null);
 
 internal sealed record ApplyReceiptSplitsRequest(Guid? TransactionId);
 
