@@ -23,7 +23,10 @@ internal sealed partial class AssistantService(
     ICategorizationEngine categorizationEngine,
     IAssistantIdentityReader identityReader,
     ExternalAiProviderClient externalClient,
-    IConfiguration configuration) : IAssistantPurgeService
+    IConfiguration configuration,
+    IBankingInsightsReader? bankingInsights = null,
+    IPlanningInsightsReader? planningInsights = null,
+    ICategorizationRuleSuggestionService? ruleSuggestionService = null) : IAssistantPurgeService
 {
     private const string ApiKeyPurpose = "assistant.api_key";
     private const string ApiKeyTable = "assistant.provider_config";
@@ -396,15 +399,21 @@ internal sealed partial class AssistantService(
             cancellationToken);
         var planningSnapshot = await planningReader.GetSnapshotAsync(householdId, monthStart, cancellationToken);
 
-        var (localAnswer, numbersCited) = BuildDeterministicAnswer(
-            userMessage,
-            monthStart,
-            periodUsed,
-            metrics,
-            prevMetrics,
-            monthTransactions,
-            prevMonthTransactions,
-            planningSnapshot);
+        var (localAnswer, numbersCited) = await TryBuildExtendedDeterministicAnswerAsync(
+                householdId,
+                userMessage,
+                monthStart,
+                periodUsed,
+                cancellationToken)
+            ?? BuildDeterministicAnswer(
+                userMessage,
+                monthStart,
+                periodUsed,
+                metrics,
+                prevMetrics,
+                monthTransactions,
+                prevMonthTransactions,
+                planningSnapshot);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var providerRow = await LoadProviderRowAsync(connection, householdId, cancellationToken);
@@ -844,6 +853,401 @@ internal sealed partial class AssistantService(
         }
 
         return (200, null, new DecideSuggestionResponse(dto, rulePayload));
+    }
+
+    public async Task<(bool Ok, string? Error, MonthlyClosingResponse? Data)> GetMonthlyClosingAsync(
+        Guid householdId,
+        string? month,
+        CancellationToken cancellationToken)
+    {
+        DateOnly monthStart;
+        if (string.IsNullOrWhiteSpace(month))
+        {
+            monthStart = await ResolveBestAvailableMonthAsync(householdId, cancellationToken);
+        }
+        else if (!DateOnly.TryParseExact(
+            month.Trim() + "-01",
+            "yyyy-MM-dd",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out monthStart) ||
+            monthStart.Year is < 1900 or > 2100)
+        {
+            return (false, "Mês inválido; use o formato YYYY-MM.", null);
+        }
+
+        var current = await bankingReader.GetMonthMetricsAsync(householdId, monthStart, cancellationToken);
+        var prior = new List<BankingMonthMetrics>(3);
+        for (var i = 1; i <= 3; i++)
+        {
+            prior.Add(await bankingReader.GetMonthMetricsAsync(householdId, monthStart.AddMonths(-i), cancellationToken));
+        }
+
+        var closing = PacocaDeterministicEngine.BuildMonthlyClosing(monthStart, current, prior);
+        return (true, null, closing);
+    }
+
+    public async Task<(bool Ok, string? Error, PurchaseSimulationResponse? Data)> SimulatePurchaseAsync(
+        Guid householdId,
+        SimulatePurchaseRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            return (false, "Informe os dados da compra a simular.", null);
+        }
+
+        if (request.TotalAmountCents is <= 0 or > 10_000_000_000L)
+        {
+            return (false, "O valor total da compra em centavos deve ser maior que zero e dentro do limite suportado.", null);
+        }
+
+        var installments = request.Installments ?? 1;
+        if (installments is < 1 or > 48)
+        {
+            return (false, "O número de parcelas deve estar entre 1 e 48.", null);
+        }
+
+        var description = string.IsNullOrWhiteSpace(request.Description)
+            ? "Compra simulada"
+            : request.Description.Trim();
+        if (description.Length > 200)
+        {
+            return (false, "A descrição da compra deve ter no máximo 200 caracteres.", null);
+        }
+
+        string? normalizedCategory = null;
+        if (!string.IsNullOrWhiteSpace(request.Category))
+        {
+            normalizedCategory = request.Category.Trim().ToLowerInvariant();
+            if (!PacocaDeterministicEngine.AllowedCategories.Contains(normalizedCategory))
+            {
+                return (false, "Categoria inválida para a simulação.", null);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Essentiality))
+        {
+            var normEss = request.Essentiality.Trim().ToLowerInvariant();
+            if (!PacocaDeterministicEngine.AllowedEssentialities.Contains(normEss))
+            {
+                return (false, "Essencialidade inválida; use essential, important ou flexible.", null);
+            }
+        }
+
+        var anchorMonth = await ResolveBestAvailableMonthAsync(householdId, cancellationToken);
+        DateOnly firstChargeMonth;
+        if (string.IsNullOrWhiteSpace(request.FirstChargeMonth))
+        {
+            firstChargeMonth = anchorMonth.AddMonths(1);
+        }
+        else if (!DateOnly.TryParseExact(
+            request.FirstChargeMonth.Trim() + "-01",
+            "yyyy-MM-dd",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out firstChargeMonth) ||
+            firstChargeMonth.Year is < 1900 or > 2100)
+        {
+            return (false, "Mês da primeira cobrança inválido; use o formato YYYY-MM.", null);
+        }
+
+        var recentMetrics = new List<BankingMonthMetrics>(3);
+        for (var offset = 0; offset < 3; offset++)
+        {
+            var m = await bankingReader.GetMonthMetricsAsync(householdId, anchorMonth.AddMonths(-offset), cancellationToken);
+            if (m.SpentCents > 0 || m.ReceivedCents > 0)
+            {
+                recentMetrics.Add(m);
+            }
+        }
+
+        var incomeSamples = recentMetrics.Where(m => m.ReceivedCents > 0).Select(m => m.ReceivedCents).ToList();
+        var estimatedIncome = incomeSamples.Count > 0
+            ? decimal.ToInt64(Math.Round(incomeSamples.Average(v => (decimal)v), 0, MidpointRounding.AwayFromZero))
+            : 0L;
+
+        var avgRegularSpent = recentMetrics.Count > 0
+            ? decimal.ToInt64(Math.Round(
+                recentMetrics.Average(m => (decimal)Math.Max(0L, m.SpentCents - m.AtypicalSpentCents)),
+                0,
+                MidpointRounding.AwayFromZero))
+            : 0L;
+
+        var existingCardCommitments = new Dictionary<string, long>(StringComparer.Ordinal);
+        long currentInstallmentLoad = 0;
+
+        if (bankingInsights is not null)
+        {
+            var cardSnap = await bankingInsights.GetCardInsightsAsync(householdId, firstChargeMonth, 12, cancellationToken);
+            if (estimatedIncome == 0 && cardSnap.EstimatedMonthlyIncomeCents > 0)
+            {
+                estimatedIncome = cardSnap.EstimatedMonthlyIncomeCents;
+            }
+
+            foreach (var item in cardSnap.Timeline)
+            {
+                var commitment = item.FutureInstallmentsCents > 0
+                    ? item.FutureInstallmentsCents
+                    : 0L;
+                existingCardCommitments[item.Month] = commitment;
+            }
+
+            currentInstallmentLoad = cardSnap.Timeline.FirstOrDefault()?.FutureInstallmentsCents ?? 0L;
+        }
+
+        var nonInstallmentBaselineExpenses = Math.Max(0L, avgRegularSpent - currentInstallmentLoad);
+
+        long activeGoalsMonthly = 0;
+        long? categoryBudgetLimit = null;
+        if (planningInsights is not null)
+        {
+            var commitments = await planningInsights.GetCommitmentsSnapshotAsync(householdId, cancellationToken);
+            activeGoalsMonthly = commitments.ActiveGoalsMonthlyCommitmentCents;
+            if (normalizedCategory is not null &&
+                commitments.ActiveBudgetsByCategoryCents.TryGetValue(normalizedCategory, out var limit))
+            {
+                categoryBudgetLimit = limit;
+            }
+        }
+
+        long baselineCategorySpent = 0;
+        if (normalizedCategory is not null && recentMetrics.Count > 0)
+        {
+            baselineCategorySpent = decimal.ToInt64(Math.Round(
+                recentMetrics.Average(m => (decimal)m.SpentByCategoryCents.GetValueOrDefault(normalizedCategory, 0L)),
+                0,
+                MidpointRounding.AwayFromZero));
+        }
+
+        var simulation = PacocaDeterministicEngine.SimulatePurchase(
+            description,
+            request.TotalAmountCents,
+            installments,
+            firstChargeMonth,
+            estimatedIncome,
+            nonInstallmentBaselineExpenses,
+            existingCardCommitments,
+            activeGoalsMonthly,
+            categoryBudgetLimit,
+            baselineCategorySpent);
+
+        return (true, null, simulation);
+    }
+
+    public async Task<(bool Ok, string? Error, RuleSuggestionsListResponse? Data)> GetRuleSuggestionsAsync(
+        Guid householdId,
+        int? minOccurrences,
+        CancellationToken cancellationToken)
+    {
+        var effectiveMin = minOccurrences ?? 2;
+        if (effectiveMin is < 2 or > 20)
+        {
+            return (false, "O parâmetro minOccurrences deve estar entre 2 e 20.", null);
+        }
+
+        if (ruleSuggestionService is null)
+        {
+            return (true, null, new RuleSuggestionsListResponse(effectiveMin, 0, []));
+        }
+
+        return await ruleSuggestionService.GetRuleSuggestionsAsync(householdId, effectiveMin, cancellationToken);
+    }
+
+    private async Task<(string Answer, IReadOnlyList<CitedNumberDto> NumbersCited)?> TryBuildExtendedDeterministicAnswerAsync(
+        Guid householdId,
+        string userMessage,
+        DateOnly monthStart,
+        string periodUsed,
+        CancellationToken cancellationToken)
+    {
+        var folded = FoldLower(userMessage);
+
+        if (folded.Contains("resumo da toca", StringComparison.Ordinal))
+        {
+            var (ok, _, closing) = await GetMonthlyClosingAsync(householdId, periodUsed, cancellationToken);
+            if (ok && closing is not null)
+            {
+                return (closing.SummaryText, closing.NumbersCited);
+            }
+        }
+
+        if (folded.Contains("cabe no bolso", StringComparison.Ordinal) ||
+            folded.Contains("vale parcelar", StringComparison.Ordinal) ||
+            folded.Contains("simular compra", StringComparison.Ordinal) ||
+            (folded.Contains("posso comprar", StringComparison.Ordinal) && char.IsDigit(folded.FirstOrDefault(char.IsDigit))))
+        {
+            if (PacocaDeterministicEngine.TryParsePurchaseQuestion(
+                userMessage,
+                out var desc,
+                out var totalCents,
+                out var installments))
+            {
+                var (ok, _, sim) = await SimulatePurchaseAsync(
+                    householdId,
+                    new SimulatePurchaseRequest(desc, totalCents, installments, null, null, null),
+                    cancellationToken);
+                if (ok && sim is not null)
+                {
+                    return (sim.SummaryText, sim.NumbersCited);
+                }
+            }
+
+            return (
+                "Para simular se cabe no bolso, informe o valor e o número de parcelas (por exemplo: \"Cabe no bolso comprar geladeira de R$ 2.400 em 6x?\").",
+                []);
+        }
+
+        if (folded.Contains("reserva de emergencia", StringComparison.Ordinal) ||
+            folded.Contains("colchao de emergencia", StringComparison.Ordinal))
+        {
+            if (planningInsights is not null)
+            {
+                var reserve = await planningInsights.GetEmergencyReserveInsightAsync(householdId, cancellationToken);
+                var cited = new List<CitedNumberDto>
+                {
+                    new("Gasto essencial mensal médio", reserve.MonthlyEssentialBaselineCents, AssistantFormatting.FormatBrl(reserve.MonthlyEssentialBaselineCents)),
+                    new($"Meta da reserva ({reserve.SelectedTargetMonths}m)", reserve.TargetCents, AssistantFormatting.FormatBrl(reserve.TargetCents)),
+                    new("Reserva atual", reserve.CurrentReserveCents, AssistantFormatting.FormatBrl(reserve.CurrentReserveCents)),
+                    new("Valor faltante", reserve.MissingCents, AssistantFormatting.FormatBrl(reserve.MissingCents))
+                };
+
+                var covText = reserve.CoveredMonths.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
+                var pctText = reserve.ProgressPercent.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
+                var reply = reserve.MissingCents == 0 && reserve.TargetCents > 0
+                    ? $"Sua reserva de emergência está em {AssistantFormatting.FormatBrl(reserve.CurrentReserveCents)} ({pctText}% da meta de {reserve.SelectedTargetMonths} meses = {AssistantFormatting.FormatBrl(reserve.TargetCents)}), cobrindo {covText} meses de gastos essenciais ({AssistantFormatting.FormatBrl(reserve.MonthlyEssentialBaselineCents)}/mês)."
+                    : $"Para a meta de {reserve.SelectedTargetMonths} meses sobre seus gastos essenciais médios ({AssistantFormatting.FormatBrl(reserve.MonthlyEssentialBaselineCents)}/mês), o alvo é {AssistantFormatting.FormatBrl(reserve.TargetCents)}. Hoje você conta com {AssistantFormatting.FormatBrl(reserve.CurrentReserveCents)} ({covText} meses cobertos), faltando {AssistantFormatting.FormatBrl(reserve.MissingCents)}.";
+
+                return (reply, cited);
+            }
+        }
+
+        if (folded.Contains("melhor dia de compra", StringComparison.Ordinal) ||
+            folded.Contains("melhor dia do cartao", StringComparison.Ordinal) ||
+            folded.Contains("melhor dia para comprar", StringComparison.Ordinal) ||
+            folded.Contains("parcelas futuras", StringComparison.Ordinal) ||
+            folded.Contains("comprometimento da fatura", StringComparison.Ordinal))
+        {
+            if (bankingInsights is not null)
+            {
+                var snap = await bankingInsights.GetCardInsightsAsync(householdId, monthStart, 6, cancellationToken);
+                var cited = new List<CitedNumberDto>
+                {
+                    new("Saldo restante de parcelamentos", snap.TotalRemainingInstallmentsCents, AssistantFormatting.FormatBrl(snap.TotalRemainingInstallmentsCents))
+                };
+
+                if (snap.Cards.Count == 0)
+                {
+                    return ("Não há cartões de crédito sincronizados no momento.", cited);
+                }
+
+                var sb = new StringBuilder();
+                foreach (var card in snap.Cards)
+                {
+                    cited.Add(new CitedNumberDto($"Fatura aberta ({card.AccountName})", card.OpenBillCents, AssistantFormatting.FormatBrl(card.OpenBillCents)));
+                    sb.Append(
+                        $"{card.AccountName} ({card.InstitutionName}): melhor dia de compra é o dia {card.BestPurchaseDay} " +
+                        $"(fechamento dia {card.ClosingDay}, vencimento dia {card.DueDay}; fatura aberta {AssistantFormatting.FormatBrl(card.OpenBillCents)}). ");
+                }
+
+                sb.Append(
+                    $"Você possui {snap.ActiveInstallmentPlansCount} parcelamento(s) ativo(s), somando {AssistantFormatting.FormatBrl(snap.TotalRemainingInstallmentsCents)} em parcelas futuras.");
+
+                return (sb.ToString().Trim(), cited);
+            }
+        }
+
+        if (folded.Contains("aumento silencioso", StringComparison.Ordinal) ||
+            folded.Contains("aumento de assinatura", StringComparison.Ordinal) ||
+            folded.Contains("subiu de preco", StringComparison.Ordinal) ||
+            folded.Contains("assinatura subiu", StringComparison.Ordinal))
+        {
+            if (planningInsights is not null)
+            {
+                var subSnap = await planningInsights.GetSubscriptionsInsightAsync(householdId, monthStart, cancellationToken);
+                var cited = new List<CitedNumberDto>
+                {
+                    new("Total mensal de assinaturas", subSnap.MonthlyTotalCents, AssistantFormatting.FormatBrl(subSnap.MonthlyTotalCents)),
+                    new("Total anualizado de assinaturas", subSnap.AnnualTotalCents, AssistantFormatting.FormatBrl(subSnap.AnnualTotalCents))
+                };
+
+                if (subSnap.PriceIncreases.Count == 0)
+                {
+                    return (
+                        $"Até {periodUsed}, não foram detectados aumentos silenciosos nas suas {subSnap.ActiveCount} assinaturas ativas (total estimado de {AssistantFormatting.FormatBrl(subSnap.MonthlyTotalCents)}/mês).",
+                        cited);
+                }
+
+                var sb = new StringBuilder();
+                sb.Append($"Detectei {subSnap.PriceIncreases.Count} aumento(s) de assinatura até {periodUsed}: ");
+                var parts = new List<string>();
+                foreach (var inc in subSnap.PriceIncreases)
+                {
+                    cited.Add(new CitedNumberDto($"Reajuste anual ({inc.DisplayName})", inc.AnnualImpactCents, AssistantFormatting.FormatBrl(inc.AnnualImpactCents)));
+                    var pct = inc.IncreasePercent.ToString("0.#", CultureInfo.InvariantCulture).Replace('.', ',');
+                    parts.Add($"{inc.DisplayName} passou de {AssistantFormatting.FormatBrl(inc.PreviousAmountCents)} para {AssistantFormatting.FormatBrl(inc.CurrentAmountCents)} (+{pct}%)");
+                }
+
+                sb.Append(string.Join("; ", parts)).Append('.');
+                return (sb.ToString(), cited);
+            }
+        }
+
+        if (folded.Contains("sugestao de regra", StringComparison.Ordinal) ||
+            folded.Contains("sugestoes de regra", StringComparison.Ordinal) ||
+            folded.Contains("regras sugeridas", StringComparison.Ordinal))
+        {
+            var (ok, _, suggestions) = await GetRuleSuggestionsAsync(householdId, 2, cancellationToken);
+            if (ok && suggestions is not null)
+            {
+                if (suggestions.TotalCount == 0)
+                {
+                    return ("No momento não há sugestões pendentes de regras por correções manuais repetidas.", []);
+                }
+
+                var preview = string.Join(
+                    ", ",
+                    suggestions.Items.Take(3).Select(i => $"{i.SuggestedName} ({i.ManualCorrectionsCount} correções)"));
+                return (
+                    $"Encontrei {suggestions.TotalCount} sugestão(ões) de regras baseadas em correções manuais repetidas: {preview}. Você pode aplicá-las na tela de regras.",
+                    []);
+            }
+        }
+
+        if (folded.Contains("irpf", StringComparison.Ordinal) ||
+            folded.Contains("imposto de renda", StringComparison.Ordinal) ||
+            folded.Contains("dedutiv", StringComparison.Ordinal))
+        {
+            if (bankingInsights is not null)
+            {
+                var targetYear = monthStart.Year;
+                var yearMatch = YearRegex().Match(folded);
+                if (yearMatch.Success &&
+                    int.TryParse(yearMatch.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedYear))
+                {
+                    targetYear = parsedYear;
+                }
+
+                var irpf = await bankingInsights.GetIrpfSummaryAsync(householdId, targetYear, cancellationToken);
+                var cited = new List<CitedNumberDto>
+                {
+                    new($"Saúde confirmada ({irpf.Year})", irpf.ConfirmedHealthCents, AssistantFormatting.FormatBrl(irpf.ConfirmedHealthCents)),
+                    new($"Educação confirmada ({irpf.Year})", irpf.ConfirmedEducationCents, AssistantFormatting.FormatBrl(irpf.ConfirmedEducationCents)),
+                    new($"Sugestões prováveis ({irpf.Year})", irpf.SuggestedProbableCents, AssistantFormatting.FormatBrl(irpf.SuggestedProbableCents)),
+                    new($"Exigem revisão fiscal ({irpf.Year})", irpf.SuggestedReviewNeededCents, AssistantFormatting.FormatBrl(irpf.SuggestedReviewNeededCents))
+                };
+
+                var reply =
+                    $"No dossiê IRPF {irpf.Year}: você tem {AssistantFormatting.FormatBrl(irpf.ConfirmedHealthCents)} confirmados em Saúde e " +
+                    $"{AssistantFormatting.FormatBrl(irpf.ConfirmedEducationCents)} confirmados em Educação, além de " +
+                    $"{AssistantFormatting.FormatBrl(irpf.SuggestedProbableCents)} em sugestões prováveis e " +
+                    $"{AssistantFormatting.FormatBrl(irpf.SuggestedReviewNeededCents)} em itens que pedem revisão de nota fiscal.";
+
+                return (reply, cited);
+            }
+        }
+
+        return null;
     }
 
     public static IEnumerable<string> SplitIntoStreamChunks(string content)

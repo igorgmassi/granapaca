@@ -32,6 +32,8 @@ public sealed class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
         "GranaPaCa.Modules.Alerts.Migrations.0002_add_alert_updated_at.sql",
         "GranaPaCa.Modules.Banking.Migrations.0004_wave3_hardening.sql",
         "GranaPaCa.Modules.Categorization.Migrations.0003_rule_soft_delete.sql",
+        "GranaPaCa.Modules.Banking.Migrations.0005_irpf_deductions_and_transfer_marks.sql",
+        "GranaPaCa.Modules.Planning.Migrations.0002_emergency_reserve_and_subscriptions.sql",
     ];
 
     [Fact]

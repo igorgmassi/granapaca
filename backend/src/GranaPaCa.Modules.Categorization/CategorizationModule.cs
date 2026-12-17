@@ -24,6 +24,8 @@ public static class CategorizationModule
         services.AddSingleton<ICategorizationEngine, CategorizationEngine>();
         services.AddSingleton<ICategorizationDeltaReader, CategorizationDeltaReader>();
         services.AddSingleton<ICategorizationPurgeService, CategorizationPurgeService>();
+        services.AddScoped<CategorizationRuleSuggestionService>();
+        services.AddScoped<ICategorizationRuleSuggestionService>(sp => sp.GetRequiredService<CategorizationRuleSuggestionService>());
         return services;
     }
 
@@ -719,6 +721,277 @@ public static class CategorizationModule
             return Results.NoContent();
         });
 
+        rulesGroup.MapGet("/suggestions", async (
+            int? minOccurrences,
+            ClaimsPrincipal user,
+            ICategorizationRuleSuggestionService suggestionService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await suggestionService.GetRuleSuggestionsAsync(
+                householdId,
+                minOccurrences,
+                cancellationToken);
+
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Consulta de sugestões de regras inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion_query" });
+        })
+        .WithName("GetCategorizationRuleSuggestions")
+        .WithTags("Rules")
+        .Produces<RuleSuggestionsListResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        rulesGroup.MapPost("/suggestions/apply", async (
+            ApplyRuleSuggestionRequest? request,
+            ClaimsPrincipal user,
+            NpgsqlDataSource dataSource,
+            IServiceProvider serviceProvider,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (request is null)
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "Informe os dados da sugestão de regra.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            string? normalizedCnpj = null;
+            if (!string.IsNullOrWhiteSpace(request.MatchCnpj))
+            {
+                normalizedCnpj = MerchantNormalizer.NormalizeCnpj(request.MatchCnpj);
+                if (normalizedCnpj is null)
+                {
+                    return Results.Problem(
+                        title: "Sugestão de regra inválida",
+                        detail: "CNPJ inválido; informe 14 dígitos.",
+                        statusCode: StatusCodes.Status400BadRequest,
+                        extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+                }
+            }
+
+            if (request.MerchantNormalized is { Length: > 255 })
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "O nome do estabelecimento deve ter no máximo 255 caracteres.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            var normalizedMerchant = string.IsNullOrWhiteSpace(request.MerchantNormalized)
+                ? null
+                : MerchantNormalizer.NormalizeDescription(request.MerchantNormalized);
+            if (string.IsNullOrEmpty(normalizedMerchant))
+            {
+                normalizedMerchant = null;
+            }
+
+            if (normalizedCnpj is null && normalizedMerchant is null)
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "Informe o CNPJ ou o nome normalizado do estabelecimento.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            if (!TaxonomyConstants.TryNormalizeCategory(request.Category, out var category))
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "Categoria inválida.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            if (!TaxonomyConstants.TryNormalizeEssentiality(request.Essentiality, out var essentiality))
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "Essencialidade inválida; use essential, important ou flexible.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            var brand = string.IsNullOrWhiteSpace(request.Brand) ? null : request.Brand.Trim();
+            if (brand is { Length: > 80 })
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "A marca deve ter no máximo 80 caracteres.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            if (category is null && essentiality is null && brand is null)
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "Informe ao menos um resultado para a regra (categoria, essencialidade ou marca).",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            var name = string.IsNullOrWhiteSpace(request.Name)
+                ? BuildDefaultRuleName(normalizedMerchant, null, normalizedCnpj)
+                : request.Name.Trim();
+            if (name.Length > 120)
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "O nome da regra deve ter no máximo 120 caracteres.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            var priority = request.Priority ?? 100;
+            if (priority is < -1000 or > 10000)
+            {
+                return Results.Problem(
+                    title: "Sugestão de regra inválida",
+                    detail: "Prioridade inválida; informe um valor entre -1000 e 10000.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_rule_suggestion" });
+            }
+
+            await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+            var existingId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
+                """
+                SELECT id
+                FROM categorization.rule
+                WHERE household_id = @HouseholdId
+                  AND layer = 'user'
+                  AND is_active = true
+                  AND deleted_at IS NULL
+                  AND (
+                      (@MatchCnpj IS NOT NULL AND match_cnpj = @MatchCnpj)
+                      OR (@MatchMerchantNormalized IS NOT NULL AND match_merchant_normalized = @MatchMerchantNormalized)
+                  )
+                LIMIT 1
+                """,
+                new
+                {
+                    HouseholdId = householdId,
+                    MatchCnpj = normalizedCnpj,
+                    MatchMerchantNormalized = normalizedMerchant
+                },
+                cancellationToken: cancellationToken));
+
+            if (existingId.HasValue)
+            {
+                return Results.Problem(
+                    title: "Regra já existente",
+                    detail: "Já existe uma regra ativa para este estabelecimento ou CNPJ.",
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?> { ["code"] = "rule_already_exists" });
+            }
+
+            var id = Guid.CreateVersion7();
+            const string explanation = "Regra criada a partir de correções manuais repetidas.";
+            var createdAt = await connection.ExecuteScalarAsync<DateTimeOffset>(new CommandDefinition(
+                """
+                INSERT INTO categorization.rule (
+                    id,
+                    household_id,
+                    layer,
+                    priority,
+                    name,
+                    explanation,
+                    match_cnpj,
+                    match_merchant_normalized,
+                    match_pattern,
+                    category,
+                    essentiality,
+                    brand,
+                    is_active
+                )
+                VALUES (
+                    @Id,
+                    @HouseholdId,
+                    'user',
+                    @Priority,
+                    @Name,
+                    @Explanation,
+                    @MatchCnpj,
+                    @MatchMerchantNormalized,
+                    NULL,
+                    @Category,
+                    @Essentiality,
+                    @Brand,
+                    true
+                )
+                RETURNING created_at
+                """,
+                new
+                {
+                    Id = id,
+                    HouseholdId = householdId,
+                    Priority = priority,
+                    Name = name,
+                    Explanation = explanation,
+                    MatchCnpj = normalizedCnpj,
+                    MatchMerchantNormalized = normalizedMerchant,
+                    Category = category,
+                    Essentiality = essentiality,
+                    Brand = brand
+                },
+                cancellationToken: cancellationToken));
+
+            var reclassifier = serviceProvider.GetService<ITransactionReclassifier>();
+            var reclassifiedCount = reclassifier is null
+                ? 0
+                : await reclassifier.ReclassifyHouseholdAsync(householdId, cancellationToken);
+
+            var matchCount = 0;
+            if (reclassifier is not null)
+            {
+                var counts = await reclassifier.CountRuleMatchesAsync(householdId, cancellationToken);
+                matchCount = counts.GetValueOrDefault(id, 0);
+            }
+
+            var response = new RuleMutationResponse(
+                id,
+                "user",
+                priority,
+                name,
+                explanation,
+                normalizedCnpj,
+                normalizedMerchant,
+                null,
+                category,
+                essentiality,
+                brand,
+                true,
+                createdAt,
+                matchCount,
+                reclassifiedCount);
+
+            return Results.Created($"/api/v1/rules/{id}", response);
+        })
+        .WithName("ApplyCategorizationRuleSuggestion")
+        .WithTags("Rules")
+        .Produces<RuleMutationResponse>(StatusCodes.Status201Created)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .Produces(StatusCodes.Status401Unauthorized);
+
         return endpoints;
     }
 
@@ -906,6 +1179,15 @@ internal sealed record RuleMutationResponse(
     DateTimeOffset CreatedAt,
     int MatchCount,
     int ReclassifiedCount);
+
+internal sealed record ApplyRuleSuggestionRequest(
+    string? MatchCnpj,
+    string? MerchantNormalized,
+    string? Category,
+    string? Essentiality,
+    string? Brand,
+    string? Name,
+    int? Priority);
 
 internal sealed class TextArrayParameter(string[] values) : SqlMapper.ICustomQueryParameter
 {

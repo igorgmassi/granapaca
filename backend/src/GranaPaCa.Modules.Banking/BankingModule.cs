@@ -43,6 +43,10 @@ public static class BankingModule
         services.AddScoped<BankingExtensionsService>();
         services.AddScoped<BankingExportService>();
         services.AddScoped<BankingDeltaSyncService>();
+        services.AddScoped<BankingCardsAndTransfersService>();
+        services.AddScoped<BankingIrpfAndCorrectionsService>();
+        services.AddScoped<IBankingInsightsReader>(sp => sp.GetRequiredService<BankingIrpfAndCorrectionsService>());
+        services.AddScoped<IRepeatedCorrectionReader>(sp => sp.GetRequiredService<BankingIrpfAndCorrectionsService>());
         services.AddSingleton<IBankingPurgeService, BankingPurgeService>();
 
         services.AddHostedService<DailySyncWorker>();
@@ -127,6 +131,204 @@ public static class BankingModule
             var data = await queries.GetCardBillDetailAsync(householdId, billId, cancellationToken);
             return data is null ? Results.NotFound() : Results.Ok(data);
         });
+
+        api.MapGet("/cards/projection", async (
+            int? months,
+            string? month,
+            Guid? accountId,
+            ClaimsPrincipal user,
+            BankingCardsAndTransfersService cardsService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (statusCode, error, data) = await cardsService.GetCardProjectionAsync(
+                householdId,
+                months,
+                month,
+                accountId,
+                cancellationToken);
+
+            return statusCode switch
+            {
+                200 => Results.Ok(data),
+                404 => Results.Problem(
+                    title: "Cartão não encontrado",
+                    detail: error ?? "Cartão de crédito não encontrado.",
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = "card_account_not_found" }),
+                _ => Results.Problem(
+                    title: "Projeção de cartões inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_card_projection" })
+            };
+        })
+        .WithName("GetCardProjection")
+        .WithTags("Cards")
+        .Produces<CardProjectionResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapGet("/transfers", async (
+            string? from,
+            string? to,
+            ClaimsPrincipal user,
+            BankingCardsAndTransfersService transfersService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await transfersService.GetTransfersOverviewAsync(
+                householdId,
+                from,
+                to,
+                cancellationToken);
+
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Consulta de transferências internas inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_transfer_query" });
+        })
+        .WithName("GetInternalTransfers")
+        .WithTags("Transfers")
+        .Produces<InternalTransfersOverviewResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapPost("/transfers/detect", async (
+            ClaimsPrincipal user,
+            BankingCardsAndTransfersService transfersService,
+            BankingSyncService syncService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var data = await transfersService.DetectTransfersAsync(householdId, syncService, cancellationToken);
+            return Results.Ok(data);
+        })
+        .WithName("DetectInternalTransfers")
+        .WithTags("Transfers")
+        .Produces<DetectTransfersResponse>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapPost("/transfers/link", async (
+            CreateTransferLinkRequest? request,
+            ClaimsPrincipal user,
+            BankingCardsAndTransfersService transfersService,
+            BankingSyncService syncService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (statusCode, error, errorCode, data) = await transfersService.CreateTransferLinkAsync(
+                householdId,
+                request,
+                syncService,
+                cancellationToken);
+
+            return statusCode switch
+            {
+                201 => Results.Created($"/api/v1/transfers/links/{data!.LinkId}", data),
+                404 => Results.Problem(
+                    title: "Transação não encontrada",
+                    detail: error,
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "transaction_not_found" }),
+                409 => Results.Problem(
+                    title: "Transferência já vinculada",
+                    detail: error,
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "transfer_already_linked" }),
+                _ => Results.Problem(
+                    title: "Vínculo de transferência inválido",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "invalid_transfer_link" })
+            };
+        })
+        .WithName("CreateInternalTransferLink")
+        .WithTags("Transfers")
+        .Produces<LinkedTransferPairDto>(StatusCodes.Status201Created)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapDelete("/transfers/links/{linkId:guid}", async (
+            Guid linkId,
+            ClaimsPrincipal user,
+            BankingCardsAndTransfersService transfersService,
+            BankingSyncService syncService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var deleted = await transfersService.DeleteTransferLinkAsync(householdId, linkId, syncService, cancellationToken);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        })
+        .WithName("DeleteInternalTransferLink")
+        .WithTags("Transfers")
+        .Produces(StatusCodes.Status204NoContent)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapPost("/transfers/mark-own", async (
+            MarkOwnTransferRequest? request,
+            ClaimsPrincipal user,
+            BankingCardsAndTransfersService transfersService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (statusCode, error, errorCode, data) = await transfersService.MarkOwnTransferAsync(
+                householdId,
+                request,
+                cancellationToken);
+
+            return statusCode switch
+            {
+                200 => Results.Ok(data),
+                404 => Results.Problem(
+                    title: "Transação não encontrada",
+                    detail: error,
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "transaction_not_found" }),
+                _ => Results.Problem(
+                    title: "Marcação de transferência própria inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "invalid_transfer_mark" })
+            };
+        })
+        .WithName("MarkOwnInternalTransfer")
+        .WithTags("Transfers")
+        .Produces<MarkOwnTransferResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status401Unauthorized);
 
         api.MapGet("/transactions", async (
             DateOnly? from,
@@ -768,6 +970,170 @@ public static class BankingModule
                     extensions: new Dictionary<string, object?> { ["code"] = "invalid_report_query" });
         })
         .WithName("ExportMonthlyReportHtml")
+        .WithTags("Export")
+        .Produces(StatusCodes.Status200OK, contentType: "text/html")
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapGet("/irpf/dossier", async (
+            int? year,
+            ClaimsPrincipal user,
+            BankingIrpfAndCorrectionsService irpfService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, data) = await irpfService.GetIrpfDossierAsync(householdId, year, cancellationToken);
+            return ok
+                ? Results.Ok(data)
+                : Results.Problem(
+                    title: "Ano-calendário do dossiê IRPF inválido",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_irpf_year" });
+        })
+        .WithName("GetIrpfDossier")
+        .WithTags("Irpf")
+        .Produces<IrpfDossierResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapPut("/irpf/deductions/{transactionId:guid}", async (
+            Guid transactionId,
+            UpsertIrpfDeductionRequest? request,
+            ClaimsPrincipal user,
+            BankingIrpfAndCorrectionsService irpfService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (statusCode, error, errorCode, data) = await irpfService.UpsertIrpfDeductionAsync(
+                householdId,
+                transactionId,
+                request,
+                cancellationToken);
+
+            return statusCode switch
+            {
+                200 => Results.Ok(data),
+                404 => Results.Problem(
+                    title: "Transação não encontrada",
+                    detail: error,
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "transaction_not_found" }),
+                _ => Results.Problem(
+                    title: "Marcação de dedutibilidade IRPF inválida",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "invalid_irpf_deduction" })
+            };
+        })
+        .WithName("UpsertIrpfDeduction")
+        .WithTags("Irpf")
+        .Produces<IrpfDossierItemDto>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapDelete("/irpf/deductions/{transactionId:guid}", async (
+            Guid transactionId,
+            ClaimsPrincipal user,
+            BankingIrpfAndCorrectionsService irpfService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var deleted = await irpfService.DeleteIrpfDeductionAsync(householdId, transactionId, cancellationToken);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        })
+        .WithName("DeleteIrpfDeduction")
+        .WithTags("Irpf")
+        .Produces(StatusCodes.Status204NoContent)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapGet("/export/irpf.json", async (
+            int? year,
+            ClaimsPrincipal user,
+            BankingIrpfAndCorrectionsService irpfService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, bytes, fileName) = await irpfService.ExportIrpfJsonAsync(householdId, year, cancellationToken);
+            return ok
+                ? Results.File(bytes!, "application/json; charset=utf-8", fileName)
+                : Results.Problem(
+                    title: "Erro ao exportar dossiê IRPF em JSON",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_irpf_year" });
+        })
+        .WithName("ExportIrpfJson")
+        .WithTags("Export")
+        .Produces(StatusCodes.Status200OK, contentType: "application/json")
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapGet("/export/irpf.csv", async (
+            int? year,
+            ClaimsPrincipal user,
+            BankingIrpfAndCorrectionsService irpfService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, bytes, fileName) = await irpfService.ExportIrpfCsvAsync(householdId, year, cancellationToken);
+            return ok
+                ? Results.File(bytes!, "text/csv; charset=utf-8", fileName)
+                : Results.Problem(
+                    title: "Erro ao exportar dossiê IRPF em CSV",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_irpf_year" });
+        })
+        .WithName("ExportIrpfCsv")
+        .WithTags("Export")
+        .Produces(StatusCodes.Status200OK, contentType: "text/csv")
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized);
+
+        api.MapGet("/export/irpf.html", async (
+            int? year,
+            ClaimsPrincipal user,
+            BankingIrpfAndCorrectionsService irpfService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetHouseholdId(user, out var householdId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, error, html) = await irpfService.ExportIrpfHtmlAsync(householdId, year, cancellationToken);
+            return ok
+                ? Results.Content(html!, "text/html; charset=utf-8")
+                : Results.Problem(
+                    title: "Erro ao exportar dossiê IRPF em HTML",
+                    detail: error,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_irpf_year" });
+        })
+        .WithName("ExportIrpfHtml")
         .WithTags("Export")
         .Produces(StatusCodes.Status200OK, contentType: "text/html")
         .ProducesProblem(StatusCodes.Status400BadRequest)

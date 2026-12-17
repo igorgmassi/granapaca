@@ -22,6 +22,26 @@ internal static class TaxonomyConstants
         "flexible"
     };
 
+    public static readonly IReadOnlyDictionary<string, string> CategoryLabels =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["housing"] = "Moradia",
+            ["food"] = "Alimentação",
+            ["transport"] = "Transporte",
+            ["health"] = "Saúde",
+            ["education"] = "Educação",
+            ["leisure"] = "Lazer",
+            ["shopping"] = "Compras",
+            ["services"] = "Serviços e assinaturas",
+            ["other"] = "Outros",
+            ["uncategorized"] = "Sem categoria"
+        };
+
+    public static string? GetCategoryLabel(string? category) =>
+        category is null
+            ? null
+            : CategoryLabels.TryGetValue(category, out var label) ? label : category;
+
     public static bool TryNormalizeCategory(string? value, out string? normalized)
     {
         if (string.IsNullOrWhiteSpace(value))
