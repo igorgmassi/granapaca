@@ -27,10 +27,17 @@ for (const [tema, b] of [["claro", claro], ["escuro", escuro]]) {
     if (tema === "escuro" && !b.includes(`${k}: const Color`)) { if (v !== t.cor.marca.claro[k]) { falhas++; console.log(`DIFERE marca.escuro ${k}: falta no tema`); } else ok++; continue; }
     confere(b, k, v, `marca.${tema}`);
   }
-  const ordem = t.cor.grafico.ordemDaRosca.filter((id) => id !== "outros").map((id) => t.cor.grafico[tema][t.cor.categorias.find((c) => c.id === id).cor].slice(1).toUpperCase());
-  const pos = ordem.map((h) => b.indexOf(`0xFF${h}`));
-  if (pos.some((p) => p < 0) || pos.some((p, i) => i && p < pos[i - 1])) { falhas++; console.log(`DIFERE grafico.${tema}: cores ausentes ou fora da ordem da rosca`); } else ok += ordem.length;
+  const lista = (campo, mapa, onde) => {
+    const iniLista = b.indexOf(`${campo}: const [`);
+    const trecho = iniLista >= 0 ? b.slice(iniLista, b.indexOf("]", iniLista) + 1) : "";
+    const ordem = t.cor.grafico.ordemDaRosca.filter((id) => id !== "outros").map((id) => mapa[t.cor.categorias.find((c) => c.id === id).cor].slice(1).toUpperCase());
+    const pos = ordem.map((h) => trecho.indexOf(`0xFF${h}`));
+    if (!trecho || pos.some((p) => p < 0) || pos.some((p, i) => i && p < pos[i - 1])) { falhas++; console.log(`DIFERE ${onde}.${tema}: cores ausentes ou fora da ordem da rosca`); } else ok += ordem.length;
+  };
+  lista("grafico", t.cor.grafico[tema], "grafico");
   confere(b, "outros", t.cor.grafico[tema].outros, `grafico.${tema}`);
+  lista("graficoIcone", t.cor.grafico.icone[tema], "graficoIcone");
+  confere(b, "outrosIcone", t.cor.grafico.icone[tema].outros, `graficoIcone.${tema}`);
 }
 
 // O que o JSON tem e o tema ainda não: informativo, não conta como falha.
