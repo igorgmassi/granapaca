@@ -33,4 +33,4 @@ jobs:
       # Debug on purpose: ArchUnitNET reads every dependency only from debug builds.
       - run: dotnet build --no-restore
       # The API tests start PostgreSQL with Testcontainers on the runner's Docker.
-      - run: dotnet test --no-build
+      - run: stdbuf -oL -eL timeout --signal=TERM --kill-after=10s 240s dotnet exec tests/GranaPaCa.Tests/bin/Debug/net10.0/GranaPaCa.Tests.dll -noColor -noAutoReporters -reporter verbose -parallelMode collections -maxThreads 1 -parallelAlgorithm conservative -longRunning 15 -diagnostics
