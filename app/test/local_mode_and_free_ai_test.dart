@@ -163,9 +163,9 @@ void main() {
           essentiality: Essentiality.essential,
         );
         state.applyProfileRules(
-          const ProfileAnswers(occupations: {ProfileOccupation.developer}),
+          const ProfileAnswers(occupations: {ProfileOccupation.remoteWork}),
           buildRulesFromProfile(
-            const ProfileAnswers(occupations: {ProfileOccupation.developer}),
+            const ProfileAnswers(occupations: {ProfileOccupation.remoteWork}),
           ),
         );
         expect(

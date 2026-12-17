@@ -1,151 +1,192 @@
-// Gera logo, símbolo e ícones do GranaPaCá em SVG (Identidade Toca Editorial — Opção B: Paca Deitada Evoluída).
+// Gera logo, símbolo e ícones do GranaPaCá em SVG (Opção 1 — Monograma Geométrico "G" + Paca).
 // Uso: node docs/design/logo/gerar-logo.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 
 const T = JSON.parse(readFileSync(new URL("../tokens/tokens.json", import.meta.url), "utf8"));
 const CL = T.cor.esquema.claro;
 const ES = T.cor.esquema.escuro;
-const SANS = `'${T.tipografia.familias.marca}', '${T.tipografia.familias.interface}', system-ui, -apple-system, sans-serif`;
+const SANS = `'Outfit', '${T.tipografia.familias.marca}', '${T.tipografia.familias.interface}', system-ui, -apple-system, sans-serif`;
 
-// ---------- Silhueta da paca deitada (sem contorno preto, focinho alongado e pintas limpas) ----------
-// Quadro base 256x256 (centrada em 128, 134), reutilizada no logo, símbolo e ícones.
-const PACA_CORPO =
-  "M46 164 C41 134 62 104 108 100 C125 98 139 97 148 90 " +
-  "C146 79 153 72 161 75 C165 77 167 81 168 85 " +
-  "C173 78 180 76 186 82 C189 86 188 92 185 96 " +
-  "C204 100 223 112 224 127 C225 141 213 149 197 149 " +
-  "C186 149 178 146 169 144 C174 152 174 163 165 171 " +
-  "C154 181 133 184 106 184 C71 184 50 177 46 164 Z";
+const FLAME_TOPO = "#F25C19";
+const TERRACOTA_BASE = CL.primary; // #A84C19
+const CREME = CL.surface; // #FAF8F5
+const OBSIDIANA_TEXTO = ES.surface; // #14110F
 
-// Dobra suave da patinha frontal descansando sob o queixo.
-const PACA_PATA_DOBRA = "M128 167 C142 167 156 161 163 150";
-// Olho fechado sereno (arco delicado de paca descansando).
-const PACA_OLHO = "M177 118 Q186 125 195 118";
-// Narina discreta na ponta do focinho alongado.
-const PACA_NARINA = "M213 125 Q217 127 215 131";
+// ---------- Monograma Geométrico "G" + Paca em espaço negativo (quadro mestre 256x256) ----------
+// Coordenadas sincronizadas 1:1 com GranaPacaMonogramPainter (app/lib/theme/pacoca_mascot.dart).
+const MONOGRAMA_G =
+  "M218.95 125 " +
+  "A91 91 0 0 1 37 128 " +
+  "A91 91 0 0 1 198.72 70.73 " +
+  "L176.96 88.35 " +
+  "A63 63 0 0 0 160.45 74.02 " +
+  "C163.2 64.5 158.4 55.2 149.8 55 " +
+  "C142 54.8 137.2 60 135.6 65.8 " +
+  "C113.5 65.5 85 77.5 67.2 98.2 " +
+  "C59.6 107.2 60 120.2 69.2 127 " +
+  "C77.8 133 91.2 131.8 99.4 137.4 " +
+  "C109.4 144.4 109 167.2 97.5 183.13 " +
+  "A63 63 0 0 0 187.22 149.5 " +
+  "L153 149.5 L153 125 Z";
 
-// Pintas ovais em duas fileiras leves no flanco (5 no símbolo/ícone, 3 maiores no favicon).
-const PINTAS_5 = [
-  [80, 129, 7.2, 4.2, -18],
-  [103, 121, 7.8, 4.4, -12],
-  [127, 119, 7.2, 4.1, -6],
-  [74, 147, 7.6, 4.4, -14],
-  [99, 141, 8.2, 4.6, -10],
+// 1 olho + 3 pintas características da paca dentro da silhueta em espaço negativo.
+const OLHO_E_PINTAS = [
+  [103.5, 97.5, 6.6],
+  [147.5, 108.5, 6.3],
+  [132.5, 134.5, 6.3],
+  [144.5, 159.0, 6.3],
 ];
-const PINTAS_3 = [
-  [84, 129, 9.2, 5.4, -16],
-  [112, 122, 9.5, 5.6, -10],
-  [91, 149, 9.4, 5.4, -12],
+
+const OLHO_E_PINTAS_FAVICON = [
+  [103.5, 97.5, 7.2],
+  [147.5, 108.5, 6.9],
+  [132.5, 134.5, 6.9],
+  [144.5, 159.0, 6.9],
 ];
 
-function pacaDeitada({ corpo, detalhe, pintas = PINTAS_5, olho = true, dobra = true, narina = true }) {
-  const dots = pintas
-    .map(([x, y, rx, ry, rot]) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${rot} ${x} ${y})" fill="${detalhe}"/>`)
-    .join("");
-  return [
-    `<path d="${PACA_CORPO}" fill="${corpo}"/>`,
-    dots,
-    olho ? `<path d="${PACA_OLHO}" fill="none" stroke="${detalhe}" stroke-width="5.0" stroke-linecap="round"/>` : "",
-    narina ? `<path d="${PACA_NARINA}" fill="none" stroke="${detalhe}" stroke-width="4.0" stroke-linecap="round"/>` : "",
-    dobra ? `<path d="${PACA_PATA_DOBRA}" fill="none" stroke="${detalhe}" stroke-width="4.6" stroke-linecap="round"/>` : "",
-  ].join("");
+function gradienteFlame(id, c1 = FLAME_TOPO, c2 = TERRACOTA_BASE) {
+  return (
+    `<linearGradient id="${id}" x1="1" y1="0" x2="0" y2="1">` +
+    `<stop offset="0%" stop-color="${c1}"/>` +
+    `<stop offset="100%" stop-color="${c2}"/>` +
+    `</linearGradient>`
+  );
 }
 
-// Versão com máscara vazada para monocromático (Android temático e logo mono).
-function pacaVazada(id, cor, { pintas = PINTAS_5, olho = true, dobra = true, narina = true } = {}) {
-  const dots = pintas
-    .map(([x, y, rx, ry, rot]) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${rot} ${x} ${y})" fill="#000"/>`)
+function monogramaPositivo(cor, pontos = OLHO_E_PINTAS) {
+  const circulos = pontos
+    .map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${cor}"/>`)
+    .join("");
+  return `<path d="${MONOGRAMA_G}" fill="${cor}"/>${circulos}`;
+}
+
+function escalaCentro(k, conteudo) {
+  if (k === 1) return conteudo;
+  return `<g transform="translate(128 128) scale(${k}) translate(-128 -128)">${conteudo}</g>`;
+}
+
+// Squircle monocromático com monograma vazado (preserva polaridade em carimbo e impressão).
+function squircleMonoVazado(maskId, cor = "currentColor") {
+  const furos = OLHO_E_PINTAS
+    .map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#000"/>`)
     .join("");
   const mask =
-    `<mask id="${id}"><path d="${PACA_CORPO}" fill="#fff"/>${dots}` +
-    (olho ? `<path d="${PACA_OLHO}" fill="none" stroke="#000" stroke-width="5.2" stroke-linecap="round"/>` : "") +
-    (narina ? `<path d="${PACA_NARINA}" fill="none" stroke="#000" stroke-width="4.2" stroke-linecap="round"/>` : "") +
-    (dobra ? `<path d="${PACA_PATA_DOBRA}" fill="none" stroke="#000" stroke-width="4.8" stroke-linecap="round"/>` : "") +
+    `<mask id="${maskId}">` +
+    `<rect width="256" height="256" rx="60" fill="#fff"/>` +
+    `<path d="${MONOGRAMA_G}" fill="#000"/>` +
+    furos +
     `</mask>`;
-  return { defs: mask, body: `<rect width="256" height="256" fill="${cor}" mask="url(#${id})"/>` };
+  return {
+    defs: mask,
+    body: `<rect width="256" height="256" rx="60" fill="${cor}" mask="url(#${maskId})"/>`,
+  };
 }
 
-// ---------- Logo (Opção B — Paca Deitada Evoluída sobre "PaCá") ----------
+// ---------- Lockup horizontal (Squircle G+Paca + Wordmark contínuo "GranaPaCá") ----------
 const LOGO = {
-  cor: { grana: CL.onSurface, paca: CL.primary, bicho: CL.primary, detalhe: CL.surface, fundo: null },
-  escuro: { grana: ES.onSurface, paca: ES.primary, bicho: ES.primary, detalhe: ES.surface, fundo: ES.surface },
-  mono: { grana: "currentColor", paca: "currentColor", bicho: "currentColor", detalhe: null, fundo: null },
+  cor: { grana: OBSIDIANA_TEXTO, paca: FLAME_TOPO, fundo: null },
+  escuro: { grana: CREME, paca: FLAME_TOPO, fundo: ES.surface },
+  mono: { grana: "currentColor", paca: "currentColor", fundo: null },
 };
 
 function logo(nome, { respiro = false } = {}) {
   const c = LOGO[nome];
   const m = respiro ? 44 : 20;
-  const W = 524, H = 172;
+  const W = 604;
+  const H = 144;
   const vb = [-m, -m, W + 2 * m, H + 2 * m];
-  const fundo = respiro ? CL.surface : c.fundo;
+  const fundoCor = respiro ? CREME : c.fundo;
   const guia = respiro
     ? `<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="${CL.outline}" stroke-width="1.5" stroke-dasharray="8 6"/>` +
       `<rect x="${-m + 2}" y="${-m + 2}" width="${W + 2 * m - 4}" height="${H + 2 * m - 4}" fill="none" stroke="${CL.error}" stroke-width="2" stroke-dasharray="10 6"/>`
     : "";
 
-  // Paca deitada pousada com respiro limpo logo acima de "aC" (sem tocar no "P" nem no acento do "á").
   let defs = "";
-  let bichoSvg = "";
-  const tx = "translate(320 -26) scale(0.56)";
+  let selo = "";
+  const tx = "translate(8 8) scale(0.5)";
   if (nome === "mono") {
-    const v = pacaVazada("pacaLogoMono", "currentColor");
+    const v = squircleMonoVazado("seloLogoMono", "currentColor");
     defs = `<defs>${v.defs}</defs>`;
-    bichoSvg = `<g transform="${tx}">${v.body}</g>`;
+    selo = `<g transform="${tx}">${v.body}</g>`;
   } else {
-    bichoSvg = `<g transform="${tx}">${pacaDeitada({ corpo: c.bicho, detalhe: c.detalhe })}</g>`;
+    const gid = respiro ? "flameRespiro" : `flame_${nome}`;
+    defs = `<defs>${gradienteFlame(gid)}</defs>`;
+    selo =
+      `<g transform="${tx}">` +
+      `<rect width="256" height="256" rx="60" fill="url(#${gid})"/>` +
+      monogramaPositivo(CREME) +
+      `</g>`;
   }
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.join(" ")}" role="img" aria-labelledby="t">` +
-    `<title id="t">Grana PaCá</title>${defs}` +
-    (fundo ? `<rect x="${vb[0]}" y="${vb[1]}" width="${vb[2]}" height="${vb[3]}" fill="${fundo}"/>` : "") +
+    `<title id="t">GranaPaCá</title>${defs}` +
+    (fundoCor ? `<rect x="${vb[0]}" y="${vb[1]}" width="${vb[2]}" height="${vb[3]}" fill="${fundoCor}"/>` : "") +
     guia +
-    bichoSvg +
-    `<text x="18" y="148" textLength="480" lengthAdjust="spacing" font-family="${SANS}" font-size="82" font-weight="700" letter-spacing="-2.4">` +
-    `<tspan fill="${c.grana}">Grana </tspan><tspan fill="${c.paca}">PaCá</tspan></text>` +
+    selo +
+    `<text x="166" y="100" font-family="${SANS}" font-size="80" font-weight="800" letter-spacing="-2.2">` +
+    `<tspan fill="${c.grana}">Grana</tspan><tspan fill="${c.paca}">PaCá</tspan></text>` +
     `</svg>\n`
   );
 }
 
-// ---------- Símbolo e ícones do app (Paca Deitada) ----------
+// ---------- Símbolo e ícones multiplataforma (quadro 256x256) ----------
 const svg256 = (titulo, corpo, defs = "") =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t"><title id="t">${titulo}</title>${defs}${corpo}</svg>\n`;
-const fundo = (cor, rx = 0) => (cor ? `<rect width="256" height="256"${rx ? ` rx="${rx}"` : ""} fill="${cor}"/>` : "");
-const escala = (k, dx, dy, corpo) => `<g transform="translate(${128 + dx} ${128 + dy}) scale(${k}) translate(-134 -131)">${corpo}</g>`;
 
 const simboloSvg = () =>
-  svg256("Símbolo do GranaPaCá", escala(1.12, 0, 2, pacaDeitada({ corpo: CL.primary, detalhe: CL.surface })));
+  svg256(
+    "Símbolo do GranaPaCá",
+    `<rect width="256" height="256" rx="60" fill="url(#gSimbolo)"/>` + monogramaPositivo(CREME),
+    `<defs>${gradienteFlame("gSimbolo")}</defs>`
+  );
 
-const iconeClaro = () =>
+const iconeIosClaro = () =>
   svg256(
     "Ícone do GranaPaCá",
-    fundo(CL.primary) + escala(1.06, 0, 2, pacaDeitada({ corpo: CL.surface, detalhe: CL.primary }))
+    `<rect width="256" height="256" fill="url(#gIosClaro)"/>` + monogramaPositivo(CREME),
+    `<defs>${gradienteFlame("gIosClaro")}</defs>`
   );
 
-const iconeEscuro = () =>
+const iconeIosEscuro = () =>
   svg256(
     "Ícone do GranaPaCá, aparência escura",
-    fundo(ES.surfaceContainerLow) + escala(1.06, 0, 2, pacaDeitada({ corpo: ES.primary, detalhe: ES.surfaceContainerLow }))
+    `<rect width="256" height="256" fill="${ES.surfaceContainerLow}"/>` + monogramaPositivo("url(#gIosEscuro)"),
+    `<defs>${gradienteFlame("gIosEscuro", "#FF6B2B", FLAME_TOPO)}</defs>`
   );
 
-const iconeTingido = () => {
-  const v = pacaVazada("pacaTingido", "#D8D4CE");
-  return svg256("Ícone do GranaPaCá, aparência tingida", escala(1.06, 0, 2, v.body), `<defs>${v.defs}</defs>`);
-};
+const iconeIosTingido = () =>
+  svg256(
+    "Ícone do GranaPaCá, aparência tingida",
+    monogramaPositivo("#E4DFD9")
+  );
 
-// Android adaptativo: círculo seguro de 66 dp dentro de 108 dp (~61% do quadro).
+// Android adaptativo: círculo seguro de 66 dp dentro de 108 dp (~61% do quadro -> escala 0.66).
+const iconeAndroidFundo = () =>
+  svg256(
+    "Fundo do ícone adaptativo",
+    `<rect width="256" height="256" fill="url(#gAndroidFundo)"/>`,
+    `<defs>${gradienteFlame("gAndroidFundo")}</defs>`
+  );
+
 const iconeAndroidFrente = () =>
-  svg256("Frente do ícone adaptativo", escala(0.74, 0, 2, pacaDeitada({ corpo: CL.surface, detalhe: CL.primary })));
+  svg256(
+    "Frente do ícone adaptativo",
+    escalaCentro(0.66, monogramaPositivo(CREME))
+  );
 
-const iconeAndroidMono = () => {
-  const v = pacaVazada("pacaMono", CL.shadow, { pintas: PINTAS_3 });
-  return svg256("Ícone monocromático", escala(0.74, 0, 2, v.body), `<defs>${v.defs}</defs>`);
-};
+const iconeAndroidMono = () =>
+  svg256(
+    "Ícone monocromático",
+    escalaCentro(0.66, monogramaPositivo(CL.shadow))
+  );
 
 const faviconSvg = () =>
   svg256(
     "GranaPaCá",
-    fundo(CL.primary, 56) + escala(1.14, 0, 2, pacaDeitada({ corpo: CL.surface, detalhe: CL.primary, pintas: PINTAS_3, narina: false }))
+    `<rect width="256" height="256" rx="60" fill="url(#gFavicon)"/>` +
+      escalaCentro(1.03, monogramaPositivo(CREME, OLHO_E_PINTAS_FAVICON)),
+    `<defs>${gradienteFlame("gFavicon")}</defs>`
   );
 
 const ARQUIVOS = {
@@ -154,10 +195,10 @@ const ARQUIVOS = {
   "logo-mono.svg": logo("mono"),
   "logo-respiro.svg": logo("cor", { respiro: true }),
   "simbolo.svg": simboloSvg(),
-  "icone-ios-claro.svg": iconeClaro(),
-  "icone-ios-escuro.svg": iconeEscuro(),
-  "icone-ios-tingido.svg": iconeTingido(),
-  "icone-android-fundo.svg": svg256("Fundo do ícone adaptativo", fundo(CL.primary)),
+  "icone-ios-claro.svg": iconeIosClaro(),
+  "icone-ios-escuro.svg": iconeIosEscuro(),
+  "icone-ios-tingido.svg": iconeIosTingido(),
+  "icone-android-fundo.svg": iconeAndroidFundo(),
   "icone-android-frente.svg": iconeAndroidFrente(),
   "icone-android-mono.svg": iconeAndroidMono(),
   "favicon.svg": faviconSvg(),

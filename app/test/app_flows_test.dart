@@ -585,9 +585,20 @@ void main() {
         await tester.tap(find.text('Primeiro acesso'));
         await tester.pumpAndSettle();
 
-        // Step 1: Welcome
-        expect(find.text('Etapa 1 de 9'), findsOneWidget);
+        // Step 1: Welcome (switch from default 6-step local trail to 9-step self-hosted trail)
+        expect(find.text('Etapa 1 de 6'), findsOneWidget);
         expect(find.text('Boas-vindas ao GranaPaCá'), findsOneWidget);
+        final selfHostedOption = find.byKey(
+          const Key('onboarding_mode_self_hosted'),
+        );
+        await _scrollTo(
+          tester,
+          selfHostedOption,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(selfHostedOption);
+        await tester.pumpAndSettle();
+        expect(find.text('Etapa 1 de 9'), findsOneWidget);
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 
@@ -609,22 +620,22 @@ void main() {
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 
-        // Step 5: Occupation (multi-select Motorista de app + Desenvolvedor)
+        // Step 5: Work & study spending routine (multi-select vehicle + home office)
         expect(find.text('Etapa 5 de 9'), findsOneWidget);
-        await tester.tap(find.text('Motorista de app'));
-        await tester.tap(find.text('Desenvolvedor'));
+        await tester.tap(find.text('Uso veículo para trabalhar'));
+        await tester.tap(find.text('Home office / trabalho no computador'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
 
-        // Step 6: Home (skip via Pular por agora)
+        // Step 6: Home routine (skip via Pular por agora)
         expect(find.text('Etapa 6 de 9'), findsOneWidget);
         await tester.tap(find.byKey(const Key('onboarding_skip_button')));
         await tester.pumpAndSettle();
 
-        // Step 7: Transport (select Aplicativo)
+        // Step 7: Transport spending (select Apps de corrida na rotina)
         expect(find.text('Etapa 7 de 9'), findsOneWidget);
-        final appTransport = find.text('Aplicativo');
+        final appTransport = find.text('Apps de corrida na rotina');
         await _scrollTo(
           tester,
           appTransport,
@@ -642,7 +653,7 @@ void main() {
           findsOneWidget,
         );
         final notebookRule = find.byKey(
-          const Key('review_rule_profile-dev-notebook'),
+          const Key('review_rule_profile-remote-equipment'),
         );
         await _scrollTo(
           tester,
@@ -662,15 +673,15 @@ void main() {
         await tester.pumpAndSettle();
 
         // Back in Extrato filtered to 'posto estrada' (March has 1 manual Flexível).
-        expect(find.text('●○○ Flexível'), findsOneWidget);
+        expect(find.text('Flexível'), findsOneWidget);
 
         // Clear period filter to check Jan/Feb Posto Estrada Real became Essencial!
         await tester.tap(find.byKey(const Key('filter_period_button')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Todos os meses'));
         await tester.pumpAndSettle();
-        expect(find.text('●●● Essencial'), findsNWidgets(2));
-        expect(find.text('●○○ Flexível'), findsOneWidget);
+        expect(find.text('Essencial'), findsNWidgets(2));
+        expect(find.text('Flexível'), findsOneWidget);
       },
     );
 
@@ -684,12 +695,22 @@ void main() {
         // Full trail: reach reviewRules (step 8) and skip without applying.
         await tester.tap(find.text('Primeiro acesso'));
         await tester.pumpAndSettle();
+        final selfHostedMode = find.byKey(
+          const Key('onboarding_mode_self_hosted'),
+        );
+        await _scrollTo(
+          tester,
+          selfHostedMode,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(selfHostedMode);
+        await tester.pumpAndSettle();
         for (var i = 0; i < 4; i++) {
           await tester.tap(find.byKey(const Key('onboarding_continue_button')));
           await tester.pumpAndSettle();
         }
         expect(find.text('Etapa 5 de 9'), findsOneWidget);
-        await tester.tap(find.text('Motorista de app'));
+        await tester.tap(find.text('Uso veículo para trabalhar'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
@@ -728,7 +749,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Etapa 1 de 4'), findsOneWidget);
-        await tester.tap(find.text('Motorista de app'));
+        await tester.tap(find.text('Uso veículo para trabalhar'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
@@ -750,7 +771,7 @@ void main() {
         );
         await tester.tap(guideTile);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Desenvolvedor'));
+        await tester.tap(find.text('Home office / trabalho no computador'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('onboarding_continue_button')));
         await tester.pumpAndSettle();
@@ -848,10 +869,90 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byKey(const Key('quick_actions_button')), findsOneWidget);
+      expect(find.byKey(const Key('floating_pacoca_button')), findsOneWidget);
+      expect(find.byKey(const Key('header_pacoca_button')), findsNothing);
+
+      // Drag floating Paçoca orb to the left edge and confirm it snaps safely
+      await tester.drag(
+        find.byKey(const Key('floating_pacoca_button')),
+        const Offset(-280, -140),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(const Key('floating_pacoca_button'))).dx,
+        lessThan(40),
+      );
+
+      // Tap floating Paçoca orb -> opens full-screen Paçoca assistant page
+      await tester.tap(find.byKey(const Key('floating_pacoca_button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Pergunte à Paçoca'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Tap center '+' dock button -> opens Quick Actions sheet
+      await tester.tap(find.byKey(const Key('quick_actions_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Ações rápidas'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Ações rápidas'))).pop();
+      await tester.pumpAndSettle();
+
       for (final tab in ['Extrato', 'Gastos', 'Ajustes', 'Início']) {
         await _tapTab(tester, tab);
         expect(find.textContaining('Modo demonstração'), findsOneWidget);
       }
+
+      // Disabling floating Paçoca in Settings moves shortcut to header
+      await _tapTab(tester, 'Ajustes');
+      final floatingSwitch = find.byKey(
+        const Key('settings_floating_pacoca_switch'),
+      );
+      await tester.scrollUntilVisible(
+        floatingSwitch,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(floatingSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(floatingSwitch);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('floating_pacoca_button')), findsNothing);
+      expect(find.byKey(const Key('header_pacoca_button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('header_pacoca_button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Pergunte à Paçoca'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Switching center '+' dock style between integratedPearl (48px) and
+      // elevatedFlame (60px) updates the dock orb smoothly with zero overflow
+      expect(
+        tester.getSize(find.byKey(const Key('quick_actions_button'))).width,
+        closeTo(48, 1),
+      );
+      final elevatedBtn = find.byKey(const Key('settings_dock_style_elevated'));
+      await tester.scrollUntilVisible(
+        elevatedBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(elevatedBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(elevatedBtn);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('quick_actions_button'))).width,
+        closeTo(60, 1),
+      );
+
+      await tester.tap(find.byKey(const Key('settings_dock_style_pearl')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('quick_actions_button'))).width,
+        closeTo(48, 1),
+      );
     });
 
     testWidgets('renders desktop 2-column layout without overflow on 1280x800', (

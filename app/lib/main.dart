@@ -14,6 +14,8 @@ import 'state/app_state.dart';
 import 'state/preferences_store.dart';
 import 'storage/encrypted_cache.dart';
 import 'theme/grana_theme.dart';
+import 'widgets/toca_launch_intro.dart';
+import 'widgets/toca_motion.dart';
 
 void main() {
   runApp(const GranaPaCaApp());
@@ -130,13 +132,28 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
           navigatorKey: _navigatorKey,
           title: 'GranaPaCá',
           debugShowCheckedModeBanner: false,
-          theme: granaLightTheme(),
-          darkTheme: granaDarkTheme(),
+          theme: granaLightTheme(
+            ambientGlowEnabled: _state.ambientGlowEnabled,
+          ),
+          darkTheme: granaDarkTheme(
+            ambientGlowEnabled: _state.ambientGlowEnabled,
+          ),
           themeMode: _state.themeMode,
-          home: _resolveHome(),
+          home: TocaLaunchIntroWrapper(
+            enabled:
+                !_state.appLock.isLocked &&
+                !_state.isRestoringOfflineCache &&
+                !widget.startInOnboarding &&
+                !widget.startInServerAuth &&
+                !(_state.isServerMode &&
+                    !_state.isAuthenticated &&
+                    !_state.isOffline),
+            child: _resolveHome(),
+          ),
           builder: (context, child) {
+            final outerMq = MediaQuery.of(context);
             final isLocked = _state.appLock.isLocked;
-            return Stack(
+            final guarded = Stack(
               fit: StackFit.expand,
               children: [
                 Offstage(
@@ -167,6 +184,15 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
                     ),
                   ),
               ],
+            );
+            return TocaSystemMotionScope(
+              systemDisableAnimations: outerMq.disableAnimations,
+              child: _state.reduceAnimations && !outerMq.disableAnimations
+                  ? MediaQuery(
+                      data: outerMq.copyWith(disableAnimations: true),
+                      child: guarded,
+                    )
+                  : guarded,
             );
           },
         ),

@@ -4,6 +4,8 @@ import '../finance/model.dart';
 import '../finance/planning_queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
+import '../widgets/toca_icons.dart';
+import '../widgets/toca_motion.dart';
 
 /// Opens a friendly 2-tap bottom sheet to add a local bank, checking/savings
 /// account, or credit card directly in [AppMode.localDevice].
@@ -121,25 +123,34 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
           child: Row(
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
+                  color: scheme.primary.withValues(alpha: 0.14),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(
-                  Icons.account_balance_outlined,
-                  color: scheme.onPrimaryContainer,
+                child: Center(
+                  child: TocaIcon(
+                    TocaIconKind.wallet,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
                 ),
               ),
-              const SizedBox(width: GranaSpacing.md),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
+                      'NOVA CONTA',
+                      style: granaSectionEyebrowStyle(scheme),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
                       'Adicionar banco ou cartão',
                       style: textTheme.titleMedium?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -153,26 +164,30 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Fechar',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close),
-              ),
+              const TocaCloseCircleButton(),
             ],
           ),
         ),
-        const Divider(height: 1),
+        Divider(height: 1, color: scheme.outlineVariant),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(GranaSpacing.lg),
-            children: [
+          child: TocaScrollFadeEdge(
+            topHeight: 14,
+            bottomHeight: 18,
+            color: scheme.brightness == Brightness.dark
+                ? scheme.surface
+                : const Color(0xFFFAF8F5),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(GranaSpacing.lg),
+              child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               TextField(
                 key: const Key('local_bank_name_field'),
                 controller: _bankController,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
                   labelText: 'Nome do banco ou instituição',
-                  hintText: 'Ex.: Banco do Bairro, Cooperativa Sol',
+                  hintText: 'Ex.: Banco do Bairro, Nubank',
                   prefixIcon: Icon(Icons.account_balance_outlined),
                 ),
               ),
@@ -255,6 +270,8 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                 label: const Text('Adicionar conta'),
               ),
             ],
+            ),
+          ),
           ),
         ),
       ],

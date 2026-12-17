@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_models.dart';
 import '../api/granapaca_api_client.dart';
 import '../demo/demo_data.dart';
+import '../finance/cards_transfers_engine.dart';
+import '../finance/irpf_nfce_engine.dart';
 import '../finance/model.dart';
+import '../finance/planning_pacoca_engine.dart';
 import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
@@ -14,6 +17,8 @@ import '../storage/encrypted_cache.dart';
 import '../theme/grana_theme.dart';
 import 'demo_profiles.dart';
 import 'preferences_store.dart';
+
+export 'preferences_store.dart' show DockActionStyle;
 
 enum AlertTarget { connections, bankAurora, spending, settings }
 
@@ -120,6 +125,11 @@ class AppState extends ChangeNotifier {
        _lastSyncedAt = initialLastSyncedAt {
     _hideValues = _preferences.readHideValues();
     _themeMode = _preferences.readThemeMode();
+    _floatingPacocaEnabled = _preferences.readFloatingPacocaEnabled();
+    _dockActionStyle = _preferences.readDockActionStyle();
+    _dockCompactIcons = _preferences.readDockCompactIcons();
+    _ambientGlowEnabled = _preferences.readAmbientGlowEnabled();
+    _reduceAnimations = _preferences.readReduceAnimations();
     _serverUrl = initialServerUrl ?? _preferences.readServerUrl();
     final savedMode = _preferences.readAppMode();
     _mode =
@@ -268,6 +278,11 @@ class AppState extends ChangeNotifier {
 
   late bool _hideValues;
   late ThemeMode _themeMode;
+  late bool _floatingPacocaEnabled;
+  late DockActionStyle _dockActionStyle;
+  late bool _dockCompactIcons;
+  late bool _ambientGlowEnabled;
+  late bool _reduceAnimations;
   int _selectedTab = 0;
   late DateTime _selectedMonth;
   late TxFilter _historyFilter;
@@ -299,6 +314,29 @@ class AppState extends ChangeNotifier {
 
   // Receipts consent state
   bool _receiptConsentAccepted = false;
+
+  // Waves 1–3 (`ORD-0005`): cards, transfers, subscriptions, reserve, Paçoca & IRPF
+  int _cardProjectionMonths = 6;
+  CardProjectionReport? _serverCardProjection;
+  final Map<String, (int, int)> _linkedTransferPairsById = {};
+  final Set<String> _dismissedTransferKeys = {};
+  InternalTransfersOverview? _serverTransfersOverview;
+  final Map<String, SubscriptionPreference> _subscriptionPreferences = {};
+  SubscriptionsRadarReport? _serverSubscriptionsRadar;
+  int _emergencyReserveTargetMonths = 6;
+  String? _emergencyReserveLinkedGoalId;
+  bool _emergencyReserveIncludeSavings = true;
+  int? _emergencyReserveMonthlyContributionCents;
+  EmergencyReserveReport? _serverEmergencyReserve;
+  final Set<String> _dismissedRuleSuggestionKeys = {};
+  List<RuleSuggestionItem>? _serverRuleSuggestions;
+  int? _selectedIrpfYear;
+  final Map<int, IrpfDeductionMark> _irpfMarksByTxId = {};
+  final Map<int, String> _nfceCnpjByTxId = {};
+  final Set<int> _nfceReceiptTxIds = {};
+  IrpfDossierReport? _serverIrpfDossier;
+  PurchaseSimulationReport? _lastPurchaseSimulation;
+  int _transferLinkSeq = 1;
 
   int _adjustmentSeq = 1;
   int _ruleSeq = 1;
@@ -412,6 +450,11 @@ class AppState extends ChangeNotifier {
 
   bool get hideValues => _hideValues;
   ThemeMode get themeMode => _themeMode;
+  bool get floatingPacocaEnabled => _floatingPacocaEnabled;
+  DockActionStyle get dockActionStyle => _dockActionStyle;
+  bool get dockCompactIcons => _dockCompactIcons;
+  bool get ambientGlowEnabled => _ambientGlowEnabled;
+  bool get reduceAnimations => _reduceAnimations;
   int get selectedTab => _selectedTab;
   DateTime get selectedMonth => _selectedMonth;
   TxFilter get historyFilter => _historyFilter;
@@ -673,6 +716,7 @@ class AppState extends ChangeNotifier {
     _aiProviderPresets = const [];
     _profileAnswers = const ProfileAnswers();
     _receiptConsentAccepted = false;
+    _clearWaves1To3TransientState();
     _alerts = const [];
     _dataset = Dataset(
       banks: const [],
@@ -711,6 +755,7 @@ class AppState extends ChangeNotifier {
     _aiProviderPresets = const [];
     _profileAnswers = const ProfileAnswers();
     _receiptConsentAccepted = false;
+    _clearWaves1To3TransientState();
     _alerts = const [];
     _dataset = Dataset(
       banks: const [],
@@ -900,6 +945,7 @@ class AppState extends ChangeNotifier {
       _alerts = const [];
       _profileAnswers = const ProfileAnswers();
       _receiptConsentAccepted = false;
+      _clearWaves1To3TransientState();
       _dataset = Dataset(
         banks: const [],
         accounts: const [],
@@ -961,6 +1007,7 @@ class AppState extends ChangeNotifier {
     _profileAnswers = const ProfileAnswers();
     _receiptConsentAccepted = false;
     _aiProviderConfig = const AiProviderConfig();
+    _clearWaves1To3TransientState();
 
     _dataset = _createCleanLocalDataset(
       today: now,
@@ -2303,6 +2350,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _recompute() {
+    _invalidateWaves1To3ServerSnapshots();
     final accountsById = {for (final a in _dataset.accounts) a.id: a};
     _effectiveTransactions = List.unmodifiable(
       resolveEffectiveTransactions(
@@ -2386,6 +2434,41 @@ class AppState extends ChangeNotifier {
     _themeMode = mode;
     notifyListeners();
     await _preferences.writeThemeMode(mode);
+  }
+
+  Future<void> setFloatingPacocaEnabled(bool value) async {
+    if (_floatingPacocaEnabled == value) return;
+    _floatingPacocaEnabled = value;
+    notifyListeners();
+    await _preferences.writeFloatingPacocaEnabled(value);
+  }
+
+  Future<void> setDockActionStyle(DockActionStyle style) async {
+    if (_dockActionStyle == style) return;
+    _dockActionStyle = style;
+    notifyListeners();
+    await _preferences.writeDockActionStyle(style);
+  }
+
+  Future<void> setDockCompactIcons(bool value) async {
+    if (_dockCompactIcons == value) return;
+    _dockCompactIcons = value;
+    notifyListeners();
+    await _preferences.writeDockCompactIcons(value);
+  }
+
+  Future<void> setAmbientGlowEnabled(bool value) async {
+    if (_ambientGlowEnabled == value) return;
+    _ambientGlowEnabled = value;
+    notifyListeners();
+    await _preferences.writeAmbientGlowEnabled(value);
+  }
+
+  Future<void> setReduceAnimations(bool value) async {
+    if (_reduceAnimations == value) return;
+    _reduceAnimations = value;
+    notifyListeners();
+    await _preferences.writeReduceAnimations(value);
   }
 
   void selectTab(int index) {
@@ -2495,29 +2578,103 @@ class AppState extends ChangeNotifier {
     return resolved;
   }
 
-  static String _occupationApiId(ProfileOccupation occ) => switch (occ) {
-    ProfileOccupation.developer => 'desenvolvedor',
-    ProfileOccupation.rideshareDriver => 'motorista-de-app',
+  static String? _occupationApiId(ProfileOccupation occ) => switch (occ) {
+    ProfileOccupation.remoteWork || ProfileOccupation.developer => 'desenvolvedor',
+    ProfileOccupation.workVehicle || ProfileOccupation.rideshareDriver => 'motorista-de-app',
     ProfileOccupation.designer => 'designer',
-    ProfileOccupation.student => 'estudante',
+    ProfileOccupation.studiesAndCourses || ProfileOccupation.student => 'estudante',
     ProfileOccupation.teacher => 'professor',
+    ProfileOccupation.mealsAtWork || ProfileOccupation.noWorkExpenses => null,
   };
 
-  static String _homeTraitApiId(HomeTrait trait) => switch (trait) {
-    HomeTrait.livesAlone => 'casa-sozinho',
-    HomeTrait.withFamily => 'casa-familia',
-    HomeTrait.hasChildren => 'casa-filhos',
-    HomeTrait.hasPets => 'casa-pets',
+  static String? _homeTraitApiId(HomeTrait trait) => switch (trait) {
+    HomeTrait.quickSoloMeals || HomeTrait.livesAlone => 'casa-sozinho',
+    HomeTrait.familyGroceries || HomeTrait.withFamily => 'casa-familia',
+    HomeTrait.continuousHealth || HomeTrait.hasChildren => 'casa-filhos',
+    HomeTrait.petsCare || HomeTrait.hasPets => 'casa-pets',
+    HomeTrait.gymAndWellness => null,
   };
 
-  static String _transportModeApiId(TransportMode mode) => switch (mode) {
-    TransportMode.carOrMotorcycle => 'transporte-carro-moto',
+  static String? _transportModeApiId(TransportMode mode) => switch (mode) {
+    TransportMode.ownVehicle || TransportMode.carOrMotorcycle => 'transporte-carro-moto',
     TransportMode.publicTransit => 'transporte-publico',
-    TransportMode.rideshare => 'transporte-aplicativo',
+    TransportMode.rideshareApps || TransportMode.rideshare => 'transporte-aplicativo',
     TransportMode.bikeOrWalk => 'transporte-bicicleta-ape',
+    TransportMode.noTransportSpend => null,
   };
 
   static const Map<String, List<String>> _localProfileRuleToServerTemplates = {
+    'profile-remote-internet': [
+      'dev-internet-estavel',
+      'dev-ferramentas-nuvem',
+      'dev-internet',
+      'dev-cloud-tools',
+    ],
+    'profile-remote-equipment': [
+      'dev-equipamento-escritorio',
+      'dev-educacao-tecnica',
+      'dev-hardware',
+      'dev-education',
+    ],
+    'profile-work-fuel': [
+      'driver-combustivel',
+      'driver-manutencao-veiculo',
+      'driver-plano-dados',
+      'driver-lavagem-estetica',
+      'driver-fuel',
+      'driver-maintenance',
+      'driver-mobile',
+    ],
+    'profile-study-books': [
+      'student-mensalidade-cursos',
+      'student-livros-materiais',
+      'student-internet-estudo',
+      'student-education',
+      'student-internet',
+    ],
+    'profile-solo-bakery': [
+      'solo-contas-moradia',
+      'solo-mercado-essencial',
+      'solo-refeicoes-praticas',
+      'home-solo-market',
+      'home-solo-delivery',
+    ],
+    'profile-home-market': [
+      'family-mercado-mensal',
+      'family-saude-plano',
+      'home-family-market',
+    ],
+    'profile-home-maintenance': [
+      'family-moradia-compartilhada',
+      'home-family-housing',
+    ],
+    'profile-health-pharmacy': [
+      'kids-escola-creche',
+      'kids-saude-pediatria',
+      'kids-alimentacao-lanches',
+      'kids-atividades-extras',
+      'home-kids-education',
+      'home-kids-health',
+    ],
+    'profile-vehicle-fuel': [
+      'vehicle-combustivel',
+      'vehicle-manutencao-seguro',
+      'vehicle-pedagio-estacionamento',
+      'vehicle-lavagem',
+      'transport-own-vehicle',
+    ],
+    'profile-rideshare-daily': [
+      'ridehail-corridas-rotina',
+      'ridehail-assinatura-desconto',
+      'transport-app-rides',
+    ],
+    'profile-no-transport-rideshare': [
+      'active-manutencao-bike',
+      'active-calcados-equipamentos',
+      'active-transporte-alternativo',
+      'transport-bike',
+      'transport-bike-apps',
+    ],
     'profile-dev-internet': [
       'dev-internet-estavel',
       'dev-ferramentas-nuvem',
@@ -3491,13 +3648,13 @@ class AppState extends ChangeNotifier {
 
     if (_shouldPersistToServer) {
       final occupations = [
-        for (final o in answers.occupations) _occupationApiId(o),
+        for (final o in answers.occupations) ?_occupationApiId(o),
       ];
       final homeTraits = [
-        for (final h in answers.homeTraits) _homeTraitApiId(h),
+        for (final h in answers.homeTraits) ?_homeTraitApiId(h),
       ];
       final transportModes = [
-        for (final t in answers.transportModes) _transportModeApiId(t),
+        for (final t in answers.transportModes) ?_transportModeApiId(t),
       ];
       final acceptedTemplates = <String>{};
       for (final r in selectedProfileRules) {
@@ -4244,10 +4401,892 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void markAllAlertsRead() {
+    final unread = _alerts.where((a) => !a.isRead).toList();
+    if (unread.isEmpty) return;
+    final previous = List<AppAlert>.from(_alerts);
+    _alerts = [
+      for (final alert in _alerts)
+        alert.isRead ? alert : alert.copyWith(isRead: true),
+    ];
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    final serverUnreadIds = [
+      for (final alert in unread)
+        if (!_isLocalSyntheticId(alert.id)) alert.id,
+    ];
+    if (_shouldPersistToServer && serverUnreadIds.isNotEmpty) {
+      _enqueueServerMutation(() async {
+        try {
+          for (final id in serverUnreadIds) {
+            await _apiClient.markAlertRead(id);
+          }
+          await _persistEncryptedCache();
+        } on ApiException {
+          _alerts = previous;
+          rethrow;
+        }
+      });
+    }
+  }
+
   void setSimulateNoConnections(bool value) {
     if (_simulateNoConnections == value) return;
     _simulateNoConnections = value;
     notifyListeners();
+  }
+
+  // ---- ORD-0005 / Waves 1–3 Core Finance, Planning, Paçoca & IRPF ----
+
+  void _invalidateWaves1To3ServerSnapshots() {
+    _serverCardProjection = null;
+    _serverTransfersOverview = null;
+    _serverSubscriptionsRadar = null;
+    _serverEmergencyReserve = null;
+    _serverRuleSuggestions = null;
+    _serverIrpfDossier = null;
+  }
+
+  void _clearWaves1To3TransientState() {
+    _invalidateWaves1To3ServerSnapshots();
+    _linkedTransferPairsById.clear();
+    _dismissedTransferKeys.clear();
+    _subscriptionPreferences.clear();
+    _emergencyReserveTargetMonths = 6;
+    _emergencyReserveLinkedGoalId = null;
+    _emergencyReserveIncludeSavings = true;
+    _emergencyReserveMonthlyContributionCents = null;
+    _dismissedRuleSuggestionKeys.clear();
+    _selectedIrpfYear = null;
+    _irpfMarksByTxId.clear();
+    _nfceCnpjByTxId.clear();
+    _nfceReceiptTxIds.clear();
+    _lastPurchaseSimulation = null;
+  }
+
+  /// Selected projection horizon for credit cards (`6` or `12` months).
+  int get cardProjectionMonths => _cardProjectionMonths;
+
+  void setCardProjectionMonths(int months) {
+    final normalized = months >= 12 ? 12 : 6;
+    if (_cardProjectionMonths == normalized) return;
+    _cardProjectionMonths = normalized;
+    _serverCardProjection = null;
+    notifyListeners();
+  }
+
+  /// Computes (or returns cached server) 6–12 month credit card projection
+  /// without double counting open bills and `card_payment` settlements.
+  CardProjectionReport cardProjectionFor({
+    int? months,
+    String? accountId,
+    DateTime? baseMonth,
+  }) {
+    final targetMonths = (months ?? _cardProjectionMonths).clamp(1, 12);
+    if (accountId == null &&
+        baseMonth == null &&
+        targetMonths == _cardProjectionMonths &&
+        _serverCardProjection != null) {
+      return _serverCardProjection!;
+    }
+    return projectCreditCards(
+      dataset: _dataset,
+      effectiveTransactions: _effectiveTransactions,
+      baseMonth: baseMonth ?? _selectedMonth,
+      months: targetMonths,
+      accountId: accountId,
+      syncedCardBills: syncedCardBillsAsCardBills,
+    );
+  }
+
+  Future<CardProjectionReport> refreshCardProjectionFromServer({
+    int? months,
+    String? accountId,
+  }) async {
+    final targetMonths = (months ?? _cardProjectionMonths).clamp(1, 12);
+    if (!_shouldPersistToServer) {
+      return cardProjectionFor(months: targetMonths, accountId: accountId);
+    }
+    final report = await _apiClient.fetchCardProjection(
+      months: targetMonths,
+      month: _selectedMonth,
+      accountId: accountId,
+    );
+    if (accountId == null && targetMonths == _cardProjectionMonths) {
+      _serverCardProjection = report;
+      notifyListeners();
+    }
+    return report;
+  }
+
+  /// Overview of linked `own_transfer` pairs and `+/- 3` day cross-account
+  /// candidates with zero inflated income/spending.
+  InternalTransfersOverview get internalTransfersOverview {
+    if (_serverTransfersOverview != null) return _serverTransfersOverview!;
+    return analyzeInternalTransfers(
+      dataset: _dataset,
+      effectiveTransactions: _effectiveTransactions,
+      manualTransferLinks: _linkedTransferPairsById,
+      dismissedTransferKeys: _dismissedTransferKeys,
+    );
+  }
+
+  Future<InternalTransfersOverview> refreshTransfersFromServer() async {
+    if (!_shouldPersistToServer) return internalTransfersOverview;
+    final overview = await _apiClient.fetchInternalTransfers();
+    _serverTransfersOverview = overview;
+    notifyListeners();
+    return overview;
+  }
+
+  /// Links a detected `+/- 3` day cross-account candidate pair in 1 tap and
+  /// neutralizes both legs as `TxKind.ownTransfer`.
+  String? linkTransferCandidate(TransferCandidatePair candidate) {
+    if (!canEditTransactions) return null;
+    final outId = int.tryParse(candidate.outflow.transactionId);
+    final inflowLeg = candidate.inflow;
+    final inId = inflowLeg == null
+        ? null
+        : int.tryParse(inflowLeg.transactionId);
+    if (outId == null) return null;
+    if (inId == null) {
+      markTransactionAsOwnTransfer(outId, isOwnTransfer: true);
+      return 'single-$outId';
+    }
+
+    final linkId = 'link-local-${_transferLinkSeq++}';
+    _linkedTransferPairsById[linkId] = (outId, inId);
+    _dismissedTransferKeys.remove('$outId:$inId');
+
+    adjustTransaction(
+      txId: outId,
+      kind: TxKind.ownTransfer,
+      changeKind: true,
+      reason: 'Transferência entre contas próprias vinculada',
+    );
+    adjustTransaction(
+      txId: inId,
+      kind: TxKind.ownTransfer,
+      changeKind: true,
+      reason: 'Transferência entre contas próprias vinculada',
+    );
+    _serverTransfersOverview = null;
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      _enqueueServerMutation(() async {
+        final outUuid = _txIdToUuid[outId];
+        final inUuid = _txIdToUuid[inId];
+        if (outUuid != null && inUuid != null) {
+          await _apiClient.linkInternalTransfer(
+            outflowTransactionId: outUuid,
+            inflowTransactionId: inUuid,
+          );
+          _serverTransfersOverview = await _apiClient.fetchInternalTransfers();
+          notifyListeners();
+        }
+      });
+    }
+    return linkId;
+  }
+
+  /// Unlinks an internal transfer pair, restoring original expense/income kind
+  /// when it had been marked as `own_transfer`.
+  void unlinkTransferPair(String linkId) {
+    if (!canEditTransactions) return;
+    int? outId;
+    int? inId;
+    final explicit = _linkedTransferPairsById.remove(linkId);
+    if (explicit != null) {
+      outId = explicit.$1;
+      inId = explicit.$2;
+    } else {
+      final pair = internalTransfersOverview.linkedPairs
+          .where((p) => p.linkId == linkId)
+          .firstOrNull;
+      outId = pair == null ? null : int.tryParse(pair.outflow.transactionId);
+      inId = pair == null ? null : int.tryParse(pair.inflow.transactionId);
+    }
+
+    if (outId != null && inId != null) {
+      _dismissedTransferKeys.add('$outId:$inId');
+    }
+
+    if (outId != null) {
+      final orig = _dataset.transactions.where((t) => t.id == outId).firstOrNull;
+      final restoreKind = (orig != null && orig.kind != TxKind.ownTransfer)
+          ? orig.kind
+          : TxKind.expense;
+      adjustTransaction(
+        txId: outId,
+        kind: restoreKind,
+        changeKind: true,
+        reason: 'Vínculo de transferência interna removido',
+      );
+    }
+    if (inId != null) {
+      final orig = _dataset.transactions.where((t) => t.id == inId).firstOrNull;
+      final restoreKind = (orig != null && orig.kind != TxKind.ownTransfer)
+          ? orig.kind
+          : TxKind.income;
+      adjustTransaction(
+        txId: inId,
+        kind: restoreKind,
+        changeKind: true,
+        reason: 'Vínculo de transferência interna removido',
+      );
+    }
+
+    _serverTransfersOverview = null;
+    notifyListeners();
+
+    if (_shouldPersistToServer &&
+        !linkId.startsWith('link-local-') &&
+        !linkId.startsWith('auto-')) {
+      _enqueueServerMutation(() async {
+        await _apiClient.unlinkInternalTransfer(linkId);
+        _serverTransfersOverview = await _apiClient.fetchInternalTransfers();
+        notifyListeners();
+      });
+    }
+  }
+
+  /// Marks or unmarks an individual transaction leg as `TxKind.ownTransfer`.
+  void markTransactionAsOwnTransfer(
+    int txId, {
+    bool isOwnTransfer = true,
+    String? reason,
+  }) {
+    if (!canEditTransactions) return;
+    final current = effectiveById(txId);
+    final nextKind = isOwnTransfer
+        ? TxKind.ownTransfer
+        : (current.amountCents < 0 ? TxKind.expense : TxKind.income);
+    if (!isOwnTransfer) {
+      _dismissedTransferKeys.add('$txId:single');
+    } else {
+      _dismissedTransferKeys.remove('$txId:single');
+    }
+    adjustTransaction(
+      txId: txId,
+      kind: nextKind,
+      changeKind: true,
+      reason: reason ?? 'Marcação manual de transferência entre contas próprias',
+    );
+    _serverTransfersOverview = null;
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      final uuid = _txIdToUuid[txId];
+      if (uuid != null) {
+        _enqueueServerMutation(() async {
+          await _apiClient.markOwnTransfer(
+            transactionId: uuid,
+            isOwnTransfer: isOwnTransfer,
+            reason: reason,
+          );
+        });
+      }
+    }
+  }
+
+  /// Imports a CSV or OFX statement using one of the 9 official Brazilian bank
+  /// presets (`Nubank`, `Itaú`, `Inter`, `Bradesco`, `BB`, `Santander`, `C6`,
+  /// `XP`, `BTG`), creating the bank/account automatically when needed.
+  Future<
+    ({
+      int importedCount,
+      Account account,
+      ({
+        List<Transaction> transactions,
+        BrBankPreset? detectedPreset,
+        AccountKind? detectedAccountKind,
+      })
+      parsed,
+    })
+  >
+  importBrBankPresetStatement({
+    required BrBankPreset preset,
+    required String content,
+    String? targetAccountId,
+    AccountKind? accountKind,
+  }) async {
+    final prelim = parseBrBankStatement(
+      content,
+      accountId: targetAccountId ?? 'pending-account',
+      targetAccountKind: accountKind ?? preset.defaultAccountKind,
+      startingId: _localTxSeq,
+    );
+    final effectiveKind =
+        accountKind ?? prelim.detectedAccountKind ?? preset.defaultAccountKind;
+
+    Account account;
+    if (targetAccountId != null &&
+        _dataset.accounts.any((a) => a.id == targetAccountId)) {
+      account = _dataset.account(targetAccountId);
+    } else {
+      final normPreset = merchantKeyFor(preset.institutionName);
+      final existingAcct = _dataset.accounts.where((a) {
+        final bank = _dataset.bank(a.bankId);
+        return merchantKeyFor(bank.name) == normPreset &&
+            a.kind == effectiveKind;
+      }).firstOrNull;
+      account =
+          existingAcct ??
+          await addLocalBankAccount(
+            bankName: preset.institutionName,
+            accountName: effectiveKind == AccountKind.creditCard
+                ? 'Cartão ${preset.shortLabel}'
+                : 'Conta ${preset.shortLabel}',
+            kind: effectiveKind,
+            colorValue: preset.colorValue,
+          );
+    }
+
+    final reparsed = parseBrBankStatement(
+      content,
+      accountId: account.id,
+      targetAccountKind: account.kind,
+      startingId: _localTxSeq,
+    );
+
+    if (_shouldPersistToServer) {
+      final format = looksLikeOfx(content) ? 'ofx' : 'csv';
+      try {
+        await _apiClient.importStatement(
+          format: format,
+          content: content,
+          institutionName: preset.institutionName,
+          accountName: account.name,
+          accountKind: account.kind,
+        );
+      } on ApiException {
+        // Fall through so local preview/offline cache still reflects imported rows.
+      }
+    }
+
+    final importedCount = importStatementTransactions(reparsed.transactions);
+    return (
+      importedCount: importedCount,
+      account: account,
+      parsed: reparsed,
+    );
+  }
+
+  /// Evolved Subscriptions Radar with silent price-increase alerts and
+  /// chronological due calendar.
+  SubscriptionsRadarReport get subscriptionsRadar {
+    if (_serverSubscriptionsRadar != null) return _serverSubscriptionsRadar!;
+    return buildSubscriptionsRadar(
+      transactions: _effectiveDataset.transactions,
+      month: _spendingMonth,
+      today: _effectiveDataset.today,
+      preferences: _subscriptionPreferences,
+    );
+  }
+
+  Map<String, SubscriptionPreference> get subscriptionPreferences =>
+      Map.unmodifiable(_subscriptionPreferences);
+
+  void setSubscriptionPreference({
+    required String merchantNormalized,
+    required String status,
+    int? expectedDay,
+    String? notes,
+  }) {
+    if (!canEditTransactions) return;
+    final key = merchantKeyFor(merchantNormalized);
+    if (key.isEmpty) return;
+    final pref = SubscriptionPreference(
+      merchantNormalized: key,
+      status: status,
+      expectedDay: expectedDay,
+      notes: notes,
+    );
+    _subscriptionPreferences[key] = pref;
+    _serverSubscriptionsRadar = null;
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      _enqueueServerMutation(() async {
+        await _apiClient.updateSubscriptionPreference(pref);
+      });
+    }
+  }
+
+  /// Guided Emergency Reserve (`3 / 6 / 12` months strictly on
+  /// `Essentiality.essential` spending).
+  EmergencyReserveReport get emergencyReserveReport {
+    if (_serverEmergencyReserve != null) return _serverEmergencyReserve!;
+    final resolvedGoalId =
+        _emergencyReserveLinkedGoalId ??
+        _goals
+            .where(
+              (g) =>
+                  normalizeText(g.name).contains('reserva') ||
+                  normalizeText(g.name).contains('emergencia'),
+            )
+            .firstOrNull
+            ?.id;
+    return buildEmergencyReserveReport(
+      dataset: _effectiveDataset,
+      effectiveTransactions: _effectiveTransactions,
+      goals: _goals,
+      selectedTargetMonths: _emergencyReserveTargetMonths,
+      linkedGoalId: resolvedGoalId,
+      includeSavingsAccounts: _emergencyReserveIncludeSavings,
+      monthlyContributionCents: _emergencyReserveMonthlyContributionCents,
+    );
+  }
+
+  /// Classifies financial goals into short, medium, and long-term buckets with
+  /// judgment-free monthly saving suggestions.
+  List<GoalHorizonPlan> get goalHorizonPlans =>
+      classifyGoalsByHorizon(_goals, _effectiveDataset.today);
+
+  void configureEmergencyReserve({
+    int? targetMonths,
+    String? linkedGoalId,
+    bool? includeSavingsAccounts,
+    int? monthlyContributionCents,
+    bool createGoalIfMissing = false,
+  }) {
+    if (!canEditTransactions) return;
+    if (targetMonths != null && const {3, 6, 12}.contains(targetMonths)) {
+      _emergencyReserveTargetMonths = targetMonths;
+    }
+    if (linkedGoalId != null) {
+      _emergencyReserveLinkedGoalId = linkedGoalId;
+    }
+    if (includeSavingsAccounts != null) {
+      _emergencyReserveIncludeSavings = includeSavingsAccounts;
+    }
+    if (monthlyContributionCents != null) {
+      _emergencyReserveMonthlyContributionCents = monthlyContributionCents;
+    }
+
+    if (createGoalIfMissing) {
+      final preview = buildEmergencyReserveReport(
+        dataset: _effectiveDataset,
+        effectiveTransactions: _effectiveTransactions,
+        goals: _goals,
+        selectedTargetMonths: _emergencyReserveTargetMonths,
+        linkedGoalId: _emergencyReserveLinkedGoalId,
+        includeSavingsAccounts: _emergencyReserveIncludeSavings,
+        monthlyContributionCents: _emergencyReserveMonthlyContributionCents,
+      );
+      if (preview.linkedGoalId == null) {
+        final target = preview.targetCents > 0 ? preview.targetCents : 600000;
+        final created = addGoal(
+          name: 'Reserva de emergência (${_emergencyReserveTargetMonths}m)',
+          targetCents: target,
+          currentCents: 0,
+        );
+        if (created != null) {
+          _emergencyReserveLinkedGoalId = created.id;
+        }
+      }
+    }
+
+    _serverEmergencyReserve = null;
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      _enqueueServerMutation(() async {
+        final updated = await _apiClient.updateEmergencyReserve(
+          targetMonths: _emergencyReserveTargetMonths,
+          goalId: _emergencyReserveLinkedGoalId,
+          createGoalIfMissing: createGoalIfMissing,
+          includeSavingsAccounts: _emergencyReserveIncludeSavings,
+          monthlyContributionCents: _emergencyReserveMonthlyContributionCents,
+        );
+        _serverEmergencyReserve = updated;
+        notifyListeners();
+      });
+    }
+  }
+
+  /// Deterministic Monthly Closing ("Resumo da Toca") for [month].
+  MonthlyClosingReport monthlyClosingReportFor([DateTime? month]) =>
+      buildMonthlyClosingReport(
+        dataset: _dataset,
+        effectiveTransactions: _effectiveTransactions,
+        month: month ?? _selectedMonth,
+        syncedCardBills: syncedCardBillsAsCardBills,
+      );
+
+  /// Posts the deterministic Monthly Closing ("Resumo da Toca") directly into
+  /// Paçoca's conversation feed, citing exact period figures.
+  Future<MonthlyClosingReport> sendMonthlyClosingToPacoca({
+    DateTime? month,
+  }) async {
+    final targetMonth = month ?? _selectedMonth;
+    _assistantMessages.add(
+      AssistantMessage(
+        id: 'user-${_assistantSeq++}',
+        isUser: true,
+        text: 'Fechamento comentado de ${formatMonthYear(targetMonth)}',
+        timestamp: DateTime.now(),
+      ),
+    );
+    _isAssistantLoading = true;
+    notifyListeners();
+
+    try {
+      MonthlyClosingReport report;
+      if (_shouldPersistToServer) {
+        try {
+          report = await _apiClient.fetchMonthlyClosing(month: targetMonth);
+        } on ApiException {
+          report = monthlyClosingReportFor(targetMonth);
+        }
+      } else {
+        report = monthlyClosingReportFor(targetMonth);
+      }
+
+      final highlightsSuffix = report.highlights.isEmpty
+          ? ''
+          : '\n• ${report.highlights.join('\n• ')}';
+      _assistantMessages.add(
+        AssistantMessage(
+          id: 'pacoca-${_assistantSeq++}',
+          isUser: false,
+          text: '${report.summaryText}$highlightsSuffix',
+          timestamp: DateTime.now(),
+          periodLabel: formatMonthYear(targetMonth),
+          citedFigures: [
+            for (final c in report.numbersCited) '${c.label}: ${c.formatted}',
+          ],
+        ),
+      );
+      return report;
+    } finally {
+      _isAssistantLoading = false;
+      notifyListeners();
+    }
+  }
+
+  PurchaseSimulationReport? get lastPurchaseSimulation =>
+      _lastPurchaseSimulation;
+
+  /// Runs the deterministic "Cabe no bolso?" purchase simulator (`1..48`
+  /// installments, exact cent sum) and optionally posts the summary to Paçoca.
+  Future<PurchaseSimulationReport> simulatePurchaseInPacoca({
+    required String description,
+    required int totalAmountCents,
+    required int installments,
+    DateTime? firstChargeMonth,
+    SpendingCategory? category,
+    Essentiality? essentiality,
+    bool postToChat = true,
+  }) async {
+    final cleanDesc = description.trim().isEmpty
+        ? 'Compra simulada'
+        : description.trim();
+    final clampedInst = installments.clamp(1, 48);
+    final startMonth = firstChargeMonth ?? _selectedMonth;
+
+    if (postToChat) {
+      _assistantMessages.add(
+        AssistantMessage(
+          id: 'user-${_assistantSeq++}',
+          isUser: true,
+          text:
+              'Cabe no bolso? $cleanDesc de ${formatBrl(totalAmountCents)} em '
+              '${clampedInst}x',
+          timestamp: DateTime.now(),
+        ),
+      );
+      _isAssistantLoading = true;
+      notifyListeners();
+    }
+
+    try {
+      PurchaseSimulationReport report;
+      if (_shouldPersistToServer) {
+        try {
+          report = await _apiClient.simulatePurchase(
+            description: cleanDesc,
+            totalAmountCents: totalAmountCents,
+            installments: clampedInst,
+            firstChargeMonth:
+                '${startMonth.year}-${startMonth.month.toString().padLeft(2, '0')}',
+            category: category,
+            essentiality: essentiality,
+          );
+        } on ApiException {
+          report = simulateInstallmentPurchase(
+            description: cleanDesc,
+            totalAmountCents: totalAmountCents,
+            installments: clampedInst,
+            dataset: _dataset,
+            effectiveTransactions: _effectiveTransactions,
+            goals: _goals,
+            budgets: _budgets,
+            firstChargeMonth: startMonth,
+            category: category,
+            syncedCardBills: syncedCardBillsAsCardBills,
+          );
+        }
+      } else {
+        report = simulateInstallmentPurchase(
+          description: cleanDesc,
+          totalAmountCents: totalAmountCents,
+          installments: clampedInst,
+          dataset: _dataset,
+          effectiveTransactions: _effectiveTransactions,
+          goals: _goals,
+          budgets: _budgets,
+          firstChargeMonth: startMonth,
+          category: category,
+          syncedCardBills: syncedCardBillsAsCardBills,
+        );
+      }
+
+      _lastPurchaseSimulation = report;
+      if (postToChat) {
+        final worstLeftover = report.monthlyTimeline.isEmpty
+            ? 0
+            : report.monthlyTimeline
+                  .map((m) => m.projectedLeftoverAfterPurchaseCents)
+                  .reduce((a, b) => a < b ? a : b);
+        _assistantMessages.add(
+          AssistantMessage(
+            id: 'pacoca-${_assistantSeq++}',
+            isUser: false,
+            text: '[${report.verdictLabel}] ${report.summaryText}',
+            timestamp: DateTime.now(),
+            periodLabel: formatMonthYear(startMonth),
+            citedFigures: [
+              'Total: ${formatBrl(report.totalAmountCents)} (${report.installments}x)',
+              '1ª parcela: ${formatBrl(report.firstInstallmentCents)}',
+              'Menor folga: ${formatBrl(worstLeftover)}',
+              if (report.monthsToSaveInCash > 0)
+                'À vista poupando: ${report.monthsToSaveInCash} mês(es)',
+            ],
+          ),
+        );
+      }
+      return report;
+    } finally {
+      _isAssistantLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Repeated manual classification corrections (`>= 2` distinct transactions
+  /// of the same merchant) eligible for 1-tap rule creation.
+  List<RuleSuggestionItem> get repeatedCorrectionRuleSuggestions {
+    final source =
+        _serverRuleSuggestions ??
+        detectRepeatedCorrectionRuleSuggestions(
+          effectiveTransactions: _effectiveTransactions,
+          existingRules: _rules,
+          dismissedSuggestionKeys: _dismissedRuleSuggestionKeys,
+        );
+    return source
+        .where((s) => !_dismissedRuleSuggestionKeys.contains(s.suggestionKey))
+        .toList(growable: false);
+  }
+
+  /// Creates an active user rule in 1 tap from a repeated-correction suggestion.
+  UserRule? applyRepeatedCorrectionRuleSuggestion(RuleSuggestionItem item) {
+    if (!canEditTransactions) return null;
+    final resolvedMerchantKey =
+        (item.merchantNormalized != null &&
+            item.merchantNormalized!.trim().isNotEmpty)
+        ? item.merchantNormalized!.trim()
+        : merchantKeyFor(item.suggestedName);
+    if (resolvedMerchantKey.isEmpty) return null;
+    final rule = UserRule(
+      id: 'user-rule-${_ruleSeq++}',
+      merchantKey: resolvedMerchantKey,
+      name: item.suggestedName,
+      explanation: item.explanation,
+      category: item.category,
+      essentiality: item.essentiality,
+      isActive: true,
+      layer: RuleLayer.user,
+    );
+    _rules.add(rule);
+    _dismissedRuleSuggestionKeys.add(item.suggestionKey);
+    _recompute();
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      _enqueueServerMutation(() async {
+        try {
+          final persisted = await _apiClient.applyRuleSuggestion(
+            matchCnpj: item.matchCnpj,
+            merchantNormalized: item.merchantNormalized,
+            category: item.category,
+            essentiality: item.essentiality,
+            brand: item.brand,
+            name: item.suggestedName,
+          );
+          if (persisted.id.isNotEmpty) {
+            _ruleLocalToServerId[rule.id] = persisted.id;
+          }
+          final idx = _rules.indexWhere((r) => r.id == rule.id);
+          if (idx != -1) {
+            _rules[idx] = persisted;
+          }
+          _recompute();
+          await _persistEncryptedCache();
+          notifyListeners();
+        } on ApiException {
+          _rules.removeWhere((r) => r.id == rule.id);
+          _dismissedRuleSuggestionKeys.remove(item.suggestionKey);
+          _recompute();
+          rethrow;
+        }
+      });
+    }
+    return rule;
+  }
+
+  void dismissRepeatedCorrectionRuleSuggestion(String suggestionKey) {
+    if (_dismissedRuleSuggestionKeys.add(suggestionKey)) {
+      notifyListeners();
+    }
+  }
+
+  /// Records receipt presence and optional issuer CNPJ on [txId] after NFC-e
+  /// parsing/split application so the annual IRPF dossier reflects it.
+  void recordNfceMetadataForTransaction(int txId, {String? issuerCnpj}) {
+    _nfceReceiptTxIds.add(txId);
+    if (issuerCnpj != null && issuerCnpj.trim().isNotEmpty) {
+      _nfceCnpjByTxId[txId] = issuerCnpj.trim();
+    }
+    _serverIrpfDossier = null;
+    notifyListeners();
+  }
+
+  /// Active calendar year for the Annual IRPF Dossier.
+  int get selectedIrpfYear => _selectedIrpfYear ?? _selectedMonth.year;
+
+  List<int> get availableIrpfYears {
+    final years = <int>{
+      _dataset.today.year,
+      _selectedMonth.year,
+      for (final t in _dataset.transactions) t.date.year,
+    }.toList()..sort((a, b) => b.compareTo(a));
+    return years;
+  }
+
+  void setIrpfYear(int year) {
+    if (year < 1900 || year > 2100 || selectedIrpfYear == year) return;
+    _selectedIrpfYear = year;
+    _serverIrpfDossier = null;
+    notifyListeners();
+  }
+
+  /// Annual IRPF dossier (`Saúde` & `Educação`) for [selectedIrpfYear].
+  IrpfDossierReport get irpfDossierReport {
+    if (_serverIrpfDossier != null &&
+        _serverIrpfDossier!.year == selectedIrpfYear) {
+      return _serverIrpfDossier!;
+    }
+    return buildIrpfDossier(
+      dataset: _effectiveDataset,
+      effectiveTransactions: _effectiveTransactions,
+      year: selectedIrpfYear,
+      manualMarksByTxId: _irpfMarksByTxId,
+      cnpjByTxId: _nfceCnpjByTxId,
+      receiptTxIds: _nfceReceiptTxIds,
+      txUuidById: _txIdToUuid,
+    );
+  }
+
+  void upsertIrpfDeductionMark({
+    required int txId,
+    required bool isDeductible,
+    required String deductionCategory,
+    String beneficiaryKind = 'titular',
+    bool hasReceipt = false,
+    String? notes,
+  }) {
+    if (!canEditTransactions) return;
+    final normalizedCat = deductionCategory == 'education'
+        ? 'education'
+        : 'health';
+    final normalizedBeneficiary = beneficiaryKind == 'dependent'
+        ? 'dependent'
+        : 'titular';
+    _irpfMarksByTxId[txId] = IrpfDeductionMark(
+      txId: txId,
+      isDeductible: isDeductible,
+      deductionCategory: normalizedCat,
+      beneficiaryKind: normalizedBeneficiary,
+      hasReceipt: hasReceipt,
+      notes: notes,
+    );
+    _serverIrpfDossier = null;
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      final uuid = _txIdToUuid[txId];
+      if (uuid != null) {
+        _enqueueServerMutation(() async {
+          await _apiClient.upsertIrpfDeduction(
+            transactionId: uuid,
+            isDeductible: isDeductible,
+            deductionCategory: normalizedCat,
+            beneficiaryKind: normalizedBeneficiary,
+            hasReceipt: hasReceipt,
+            notes: notes,
+          );
+        });
+      }
+    }
+  }
+
+  void clearIrpfDeductionMark(int txId) {
+    if (!canEditTransactions) return;
+    if (_irpfMarksByTxId.remove(txId) == null) return;
+    _serverIrpfDossier = null;
+    _persistLocalDeviceIfNeeded();
+    notifyListeners();
+
+    if (_shouldPersistToServer) {
+      final uuid = _txIdToUuid[txId];
+      if (uuid != null) {
+        _enqueueServerMutation(() async {
+          await _apiClient.deleteIrpfDeduction(uuid);
+        });
+      }
+    }
+  }
+
+  /// Generates the Annual IRPF Dossier export in `json`, `csv`, or `html`
+  /// format (online server endpoint with deterministic local fallback).
+  Future<String> generateIrpfExport(String format) async {
+    final normalized = switch (format.trim().toLowerCase()) {
+      'csv' => 'csv',
+      'html' => 'html',
+      _ => 'json',
+    };
+    if (_shouldPersistToServer) {
+      try {
+        return await _apiClient.exportIrpfDossier(
+          format: normalized,
+          year: selectedIrpfYear,
+        );
+      } on ApiException {
+        // Fallback to local deterministic exporter.
+      }
+    }
+    final report = irpfDossierReport;
+    return switch (normalized) {
+      'csv' => exportIrpfDossierCsv(report),
+      'html' => exportIrpfDossierHtml(report),
+      _ => exportIrpfDossierJson(report),
+    };
   }
 }
 

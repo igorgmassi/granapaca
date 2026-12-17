@@ -5,6 +5,7 @@ import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/toca_motion.dart';
 
 /// Custom calendar spending heatmap widget (ADR-006, 02-design-tokens.md):
 /// - 5 Caramelo sequential shades from [GranaTokens.heatmapScale]
@@ -69,16 +70,21 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
       return intensity >= 4 ? scheme.onPrimary : scheme.onSurface;
     }
 
-    return Card(
-      key: const Key('spending_calendar_heatmap'),
-      child: Padding(
-        padding: const EdgeInsets.all(GranaSpacing.xl),
-        child: Column(
+    return TocaLuxurySurface(
+      cardKey: const Key('spending_calendar_heatmap'),
+      padding: const EdgeInsets.all(GranaSpacing.xl),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
+              'MAPA DIÁRIO',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
               'Mapa de calor de gastos',
               style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -286,7 +292,6 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -311,16 +316,23 @@ class FiftyThirtyTwentyCard extends StatelessWidget {
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
 
-    return Card(
-      key: const Key('spending_503020_card'),
-      child: Padding(
-        padding: const EdgeInsets.all(GranaSpacing.xl),
-        child: Column(
+    return TocaLuxurySurface(
+      cardKey: const Key('spending_503020_card'),
+      cornerGlow: true,
+      glowAlignment: const Alignment(0.90, -0.80),
+      padding: const EdgeInsets.all(GranaSpacing.xl),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
+              'EQUILÍBRIO',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Text(
               'Regra 50 / 30 / 20',
               style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -359,7 +371,6 @@ class FiftyThirtyTwentyCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }
@@ -432,9 +443,43 @@ class _RuleBucketRow extends StatelessWidget {
                     height: 10,
                     color: scheme.surfaceContainerHighest,
                     alignment: Alignment.centerLeft,
-                    child: FractionallySizedBox(
-                      widthFactor: actualShare.clamp(0.0, 1.0),
-                      child: Container(color: color),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(
+                        begin: 0.0,
+                        end: actualShare.clamp(0.0, 1.0),
+                      ),
+                      duration: GranaMotion.duration(
+                        context,
+                        const Duration(milliseconds: 440),
+                      ),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, factor, _) => FractionallySizedBox(
+                        widthFactor: factor,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Color.lerp(color, Colors.black, 0.14) ?? color,
+                                color,
+                                Color.lerp(color, Colors.white, 0.24) ?? color,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            boxShadow:
+                                scheme.brightness == Brightness.dark &&
+                                    factor > 0.04
+                                ? [
+                                    BoxShadow(
+                                      color: color.withValues(alpha: 0.42),
+                                      blurRadius: 8,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -491,21 +536,32 @@ class MonthComparisonCard extends StatelessWidget {
         .take(3)
         .toList(growable: false);
 
-    return Card(
-      key: const Key('spending_mom_card'),
-      child: Padding(
-        padding: const EdgeInsets.all(GranaSpacing.xl),
-        child: Column(
+    return TocaLuxurySurface(
+      cardKey: const Key('spending_mom_card'),
+      padding: const EdgeInsets.all(GranaSpacing.xl),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    'Comparação com o mês anterior',
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'EVOLUÇÃO',
+                        style: granaSectionEyebrowStyle(scheme),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Comparação com o mês anterior',
+                        style: textTheme.titleMedium?.copyWith(
+                          fontFamily: granaBrandFontFamily,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Container(
@@ -621,7 +677,6 @@ class MonthComparisonCard extends StatelessWidget {
             ],
           ],
         ),
-      ),
     );
   }
 }

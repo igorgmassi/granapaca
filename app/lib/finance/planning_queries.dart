@@ -6,6 +6,8 @@ import 'dart:math' as math;
 
 import '../api/api_models.dart';
 import '../demo/demo_data.dart';
+import 'cards_transfers_engine.dart';
+import 'irpf_nfce_engine.dart';
 import 'model.dart';
 import 'queries.dart';
 import 'taxonomy.dart';
@@ -628,36 +630,6 @@ List<String> _extractXmlDetBlocks(String xml, {int maxCount = _maxNfceDetCount})
   return blocks;
 }
 
-(SpendingCategory, Essentiality) _suggestReceiptItemClassification(
-  String productName,
-) {
-  final norm = normalizeText(productName);
-  if (RegExp(
-    r'dipirona|remedio|farmacia|vitamina|analgesico|comprimido|curativo',
-  ).hasMatch(norm)) {
-    return (SpendingCategory.health, Essentiality.essential);
-  }
-  if (RegExp(
-    r'detergente|sabao|amaciante|limpeza|papel higienico|desinfetante',
-  ).hasMatch(norm)) {
-    return (SpendingCategory.housing, Essentiality.essential);
-  }
-  if (RegExp(
-    r'cerveja|vinho|refrigerante|chocolate|sorvete|doce|salgadinho|biscoito',
-  ).hasMatch(norm)) {
-    return (SpendingCategory.food, Essentiality.flexible);
-  }
-  if (RegExp(
-    r'arroz|feijao|leite|pao|cafe|acucar|fruta|verdura|legume|ovo|carne|frango|oleo|macarrao',
-  ).hasMatch(norm)) {
-    return (SpendingCategory.food, Essentiality.essential);
-  }
-  if (RegExp(r'gasolina|etanol|diesel|combustivel').hasMatch(norm)) {
-    return (SpendingCategory.transport, Essentiality.important);
-  }
-  return (SpendingCategory.shopping, Essentiality.important);
-}
-
 const Map<String, String> _ufCodeNames = {
   '12': 'AC',
   '27': 'AL',
@@ -711,11 +683,40 @@ ReceiptParseResult parseNfceInput(String raw) {
     final emitBlock = _xmlTag(trimmed, 'emit');
     final issuerName =
         (emitBlock != null ? _xmlTag(emitBlock, 'xNome') : null) ??
+        (emitBlock != null ? _xmlTag(emitBlock, 'xFant') : null) ??
         _xmlTag(trimmed, 'xNome') ??
         'Estabelecimento (NFC-e)';
 
     final keyMatch = RegExp(r'(?:Id="NFe|<chNFe>)(\d{44})').firstMatch(trimmed);
     final accessKey = keyMatch?.group(1);
+
+    final rawEmitCnpj =
+        (emitBlock != null ? _xmlTag(emitBlock, 'CNPJ') : null) ??
+        _xmlTag(trimmed, 'CNPJ');
+    final cleanedEmitCnpj = rawEmitCnpj?.replaceAll(RegExp(r'[^0-9]'), '');
+    final issuerCnpj =
+        (cleanedEmitCnpj != null && cleanedEmitCnpj.length == 14)
+        ? cleanedEmitCnpj
+        : extractCnpjFromAccessKey(accessKey);
+
+    final qrText = _xmlTag(trimmed, 'qrCode');
+    final qrUri = qrText == null ? null : Uri.tryParse(qrText.trim());
+    final qrPortalHost =
+        (qrUri != null && qrUri.host.isNotEmpty) ? qrUri.host : null;
+
+    final ideBlock = _xmlTag(trimmed, 'ide');
+    final rawCUf = ideBlock != null ? _xmlTag(ideBlock, 'cUF') : null;
+    final enderEmit = emitBlock != null ? _xmlTag(emitBlock, 'enderEmit') : null;
+    final rawUfTag = (enderEmit != null ? _xmlTag(enderEmit, 'UF') : null)
+        ?.trim()
+        .toUpperCase();
+    final state =
+        resolveUfFromAccessKey(accessKey) ??
+        (rawCUf != null ? _ufCodeNames[rawCUf.trim()] : null) ??
+        ((rawUfTag != null && ibgeCodeByUf.containsKey(rawUfTag))
+            ? rawUfTag
+            : null) ??
+        resolveUfFromSefazHost(qrPortalHost);
 
     final rawDate = _xmlTag(trimmed, 'dhEmi') ?? _xmlTag(trimmed, 'dEmi');
     final issuedAt = rawDate == null ? null : DateTime.tryParse(rawDate);
@@ -738,8 +739,10 @@ ReceiptParseResult parseNfceInput(String raw) {
 
       final rawQty = _xmlTag(prodXml, 'qCom')?.replaceAll(',', '.');
       final qty = double.tryParse(rawQty ?? '') ?? 1.0;
-      final (suggestedCat, suggestedEss) = _suggestReceiptItemClassification(
+      final ncm = _xmlTag(prodXml, 'NCM');
+      final (suggestedCat, suggestedEss) = classifyNfceReceiptItem(
         name,
+        ncm: ncm,
       );
 
       itemsSumCents += netCents;
@@ -764,13 +767,23 @@ ReceiptParseResult parseNfceInput(String raw) {
       );
     }
 
+    final unmodifiableItems = List<ReceiptItem>.unmodifiable(items);
+    final categorySplits = buildProportionalNfceCategorySplits(
+      unmodifiableItems,
+      totalCents,
+    );
+
     return ReceiptParseResult(
       sourceType: 'nfce_xml',
       issuerName: issuerName,
       totalCents: totalCents,
-      items: List.unmodifiable(items),
+      items: unmodifiableItems,
       accessKey: accessKey,
       issuedAt: issuedAt,
+      state: state,
+      issuerCnpj: issuerCnpj,
+      qrPortalHost: qrPortalHost,
+      suggestedCategorySplits: categorySplits,
     );
   }
 
@@ -785,7 +798,9 @@ ReceiptParseResult parseNfceInput(String raw) {
   }
 
   final ufCode = keyCandidate.substring(0, 2);
-  final uf = _ufCodeNames[ufCode] ?? 'BR';
+  final rawHost = uri?.host.isNotEmpty == true ? uri!.host : null;
+  final uf = _ufCodeNames[ufCode] ?? resolveUfFromSefazHost(rawHost) ?? 'BR';
+  final issuerCnpj = extractCnpjFromAccessKey(keyCandidate);
   final yy = int.tryParse(keyCandidate.substring(2, 4));
   final mm = int.tryParse(keyCandidate.substring(4, 6));
   DateTime? issuedAt;
@@ -811,26 +826,44 @@ ReceiptParseResult parseNfceInput(String raw) {
     }
   }
 
-  final host = uri?.host.isNotEmpty == true ? uri!.host : 'SEFAZ-$uf';
+  final defaultPortals = sefazPortalsByUf[uf];
+  final host =
+      rawHost ??
+      ((defaultPortals != null && defaultPortals.isNotEmpty)
+          ? defaultPortals.first
+          : 'SEFAZ-$uf');
   final issuerName = 'NFC-e $uf ($host)';
   final items = <ReceiptItem>[
     if (totalCents > 0)
       ReceiptItem(
-        description: 'Itens da NFC-e $uf (chave ...${keyCandidate.substring(36)})',
+        description:
+            'Itens da NFC-e $uf (chave ...${keyCandidate.substring(36)})',
         amountCents: totalCents,
         suggestedCategory: SpendingCategory.food,
         suggestedEssentiality: Essentiality.essential,
       ),
   ];
+  final unmodifiableItems = List<ReceiptItem>.unmodifiable(items);
+  final categorySplits = buildProportionalNfceCategorySplits(
+    unmodifiableItems,
+    totalCents,
+  );
 
   return ReceiptParseResult(
     sourceType: 'nfce_qr_url',
     issuerName: issuerName,
     totalCents: totalCents,
-    items: List.unmodifiable(items),
+    items: unmodifiableItems,
     accessKey: keyCandidate,
     issuedAt: issuedAt,
     sourceUrl: uri != null && uri.hasScheme ? trimmed : null,
+    state: uf == 'BR' ? null : uf,
+    issuerCnpj: issuerCnpj,
+    qrPortalHost: host,
+    notice:
+        'Chave da SEFAZ-$uf validada localmente. Cole o XML completo da NFC-e '
+        'se quiser decompor todos os itens individuais.',
+    suggestedCategorySplits: categorySplits,
   );
 }
 
@@ -1719,6 +1752,13 @@ List<Transaction> parseStatementImport(
         paymentMethod: PaymentMethod.other,
       ),
     );
+  }
+  if (result.isEmpty) {
+    return parseBrBankStatement(
+      trimmed,
+      accountId: accountId,
+      startingId: startingId,
+    ).transactions;
   }
   return List.unmodifiable(result);
 }
