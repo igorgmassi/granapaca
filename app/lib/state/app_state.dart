@@ -18,7 +18,11 @@ import '../theme/grana_theme.dart';
 import 'demo_profiles.dart';
 import 'preferences_store.dart';
 
-export 'preferences_store.dart' show DockActionStyle;
+export 'preferences_store.dart'
+    show
+        DockActionStyle,
+        normalizeTextScaleFactor,
+        supportedTextScaleFactors;
 
 enum AlertTarget { connections, bankAurora, spending, settings }
 
@@ -130,6 +134,10 @@ class AppState extends ChangeNotifier {
     _dockCompactIcons = _preferences.readDockCompactIcons();
     _ambientGlowEnabled = _preferences.readAmbientGlowEnabled();
     _reduceAnimations = _preferences.readReduceAnimations();
+    _highContrast = _preferences.readHighContrast();
+    _textScaleFactor = normalizeTextScaleFactor(
+      _preferences.readTextScaleFactor(),
+    );
     _serverUrl = initialServerUrl ?? _preferences.readServerUrl();
     final savedMode = _preferences.readAppMode();
     _mode =
@@ -283,6 +291,8 @@ class AppState extends ChangeNotifier {
   late bool _dockCompactIcons;
   late bool _ambientGlowEnabled;
   late bool _reduceAnimations;
+  late bool _highContrast;
+  late double _textScaleFactor;
   int _selectedTab = 0;
   late DateTime _selectedMonth;
   late TxFilter _historyFilter;
@@ -455,6 +465,8 @@ class AppState extends ChangeNotifier {
   bool get dockCompactIcons => _dockCompactIcons;
   bool get ambientGlowEnabled => _ambientGlowEnabled;
   bool get reduceAnimations => _reduceAnimations;
+  bool get highContrast => _highContrast;
+  double get textScaleFactor => _textScaleFactor;
   int get selectedTab => _selectedTab;
   DateTime get selectedMonth => _selectedMonth;
   TxFilter get historyFilter => _historyFilter;
@@ -2469,6 +2481,21 @@ class AppState extends ChangeNotifier {
     _reduceAnimations = value;
     notifyListeners();
     await _preferences.writeReduceAnimations(value);
+  }
+
+  Future<void> setHighContrast(bool value) async {
+    if (_highContrast == value) return;
+    _highContrast = value;
+    notifyListeners();
+    await _preferences.writeHighContrast(value);
+  }
+
+  Future<void> setTextScaleFactor(double value) async {
+    final normalized = normalizeTextScaleFactor(value);
+    if (_textScaleFactor == normalized) return;
+    _textScaleFactor = normalized;
+    notifyListeners();
+    await _preferences.writeTextScaleFactor(normalized);
   }
 
   void selectTab(int index) {

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../finance/model.dart';
 import '../finance/taxonomy.dart';
+import '../state/preferences_store.dart'
+    show normalizeTextScaleFactor, supportedTextScaleFactors;
 import '../widgets/toca_icons.dart';
 
 /// Spacing constants for the GranaPaCá design system ("Toca Editorial").
@@ -76,6 +78,25 @@ BoxDecoration granaFlamePillDecoration(
   final scheme = Theme.of(context).colorScheme;
   final tokens = GranaTokens.of(context);
   final isDark = scheme.brightness == Brightness.dark;
+  if (tokens.highContrast) {
+    return BoxDecoration(
+      color: selected ? null : scheme.surfaceContainerLow,
+      gradient: selected
+          ? LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [tokens.accentPillStart, tokens.accentPillEnd],
+            )
+          : null,
+      borderRadius: BorderRadius.circular(GranaRadius.pill),
+      border: Border.all(
+        color: selected
+            ? (isDark ? scheme.primary : scheme.onSurface)
+            : scheme.outline,
+        width: selected ? 2.0 : 1.5,
+      ),
+    );
+  }
   return BoxDecoration(
     color: selected
         ? null
@@ -108,9 +129,22 @@ BoxDecoration granaFlamePillDecoration(
   );
 }
 
+/// Foreground color for text/icons rendered on Flame pill gradients
+/// ([GranaTokens.accentPillStart]..[GranaTokens.accentPillEnd]).
+Color granaOnAccentColor(BuildContext context) => Colors.white;
+
 /// Subtle Obsidian / Alabaster hairline border matching [TocaLuxurySurface]
-/// and [ThemeData.cardTheme].
+/// and [ThemeData.cardTheme], automatically reinforced in high contrast.
 BorderSide granaLuxuryBorderSide(ColorScheme scheme, {double width = 0.9}) {
+  final isHighContrast =
+      scheme.outline == granaHighContrastLightColorScheme.outline ||
+      scheme.outline == granaHighContrastDarkColorScheme.outline;
+  if (isHighContrast) {
+    return BorderSide(
+      color: scheme.outline,
+      width: width < 1.5 ? 1.5 : width,
+    );
+  }
   final isDark = scheme.brightness == Brightness.dark;
   return BorderSide(
     color: isDark
@@ -238,6 +272,84 @@ const ColorScheme granaDarkColorScheme = ColorScheme(
   surfaceTint: Color(0xFFFF6B2B),
 );
 
+/// High-contrast light ColorScheme (WCAG AAA text & reinforced borders).
+const ColorScheme granaHighContrastLightColorScheme = ColorScheme(
+  brightness: Brightness.light,
+  primary: Color(0xFF9E2F00),
+  onPrimary: Color(0xFFFFFFFF),
+  primaryContainer: Color(0xFFFFE2D1),
+  onPrimaryContainer: Color(0xFF380E00),
+  secondary: Color(0xFF2C2C34),
+  onSecondary: Color(0xFFFFFFFF),
+  secondaryContainer: Color(0xFFE2E2EA),
+  onSecondaryContainer: Color(0xFF000000),
+  tertiary: Color(0xFF4324B8),
+  onTertiary: Color(0xFFFFFFFF),
+  tertiaryContainer: Color(0xFFE5DEFF),
+  onTertiaryContainer: Color(0xFF160552),
+  error: Color(0xFF9E140E),
+  onError: Color(0xFFFFFFFF),
+  errorContainer: Color(0xFFFFDAD6),
+  onErrorContainer: Color(0xFF3D0301),
+  surface: Color(0xFFFFFFFF),
+  onSurface: Color(0xFF000000),
+  onSurfaceVariant: Color(0xFF26262E),
+  surfaceDim: Color(0xFFE8E8EE),
+  surfaceBright: Color(0xFFFFFFFF),
+  surfaceContainerLowest: Color(0xFFFFFFFF),
+  surfaceContainerLow: Color(0xFFFFFFFF),
+  surfaceContainer: Color(0xFFF2F2F5),
+  surfaceContainerHigh: Color(0xFFE4E4EA),
+  surfaceContainerHighest: Color(0xFFD4D4DC),
+  outline: Color(0xFF2E2E38),
+  outlineVariant: Color(0xFF4A4A57),
+  inverseSurface: Color(0xFF000000),
+  onInverseSurface: Color(0xFFFFFFFF),
+  inversePrimary: Color(0xFFFF9F6E),
+  shadow: Color(0xFF000000),
+  scrim: Color(0xFF000000),
+  surfaceTint: Color(0xFF9E2F00),
+);
+
+/// High-contrast dark ColorScheme (WCAG AAA text & reinforced borders).
+const ColorScheme granaHighContrastDarkColorScheme = ColorScheme(
+  brightness: Brightness.dark,
+  primary: Color(0xFFFF9B66),
+  onPrimary: Color(0xFF000000),
+  primaryContainer: Color(0xFF4D1D06),
+  onPrimaryContainer: Color(0xFFFFE6D6),
+  secondary: Color(0xFFD8D8E4),
+  onSecondary: Color(0xFF000000),
+  secondaryContainer: Color(0xFF262630),
+  onSecondaryContainer: Color(0xFFFFFFFF),
+  tertiary: Color(0xFFC8B5FF),
+  onTertiary: Color(0xFF000000),
+  tertiaryContainer: Color(0xFF382375),
+  onTertiaryContainer: Color(0xFFF4F0FF),
+  error: Color(0xFFFF8A7A),
+  onError: Color(0xFF000000),
+  errorContainer: Color(0xFF5C1108),
+  onErrorContainer: Color(0xFFFFE4E0),
+  surface: Color(0xFF000000),
+  onSurface: Color(0xFFFFFFFF),
+  onSurfaceVariant: Color(0xFFE4E4EC),
+  surfaceDim: Color(0xFF000000),
+  surfaceBright: Color(0xFF2A2A32),
+  surfaceContainerLowest: Color(0xFF000000),
+  surfaceContainerLow: Color(0xFF0D0D10),
+  surfaceContainer: Color(0xFF141418),
+  surfaceContainerHigh: Color(0xFF1C1C22),
+  surfaceContainerHighest: Color(0xFF26262E),
+  outline: Color(0xFFB8B8C6),
+  outlineVariant: Color(0xFF8C8C9C),
+  inverseSurface: Color(0xFFFFFFFF),
+  onInverseSurface: Color(0xFF000000),
+  inversePrimary: Color(0xFF9E2F00),
+  shadow: Color(0xFF000000),
+  scrim: Color(0xFF000000),
+  surfaceTint: Color(0xFFFF9B66),
+);
+
 /// Semantic tokens and tabular monetary styles for GranaPaCá ("Toca Editorial").
 @immutable
 class GranaTokens extends ThemeExtension<GranaTokens> {
@@ -278,6 +390,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     this.ambientDeep = const Color(0xFF331105),
     this.ambientRim = const Color(0xFFFF8838),
     this.ambientGlowEnabled = true,
+    this.highContrast = false,
   });
 
   final Color mata;
@@ -314,6 +427,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
   final Color ambientDeep;
   final Color ambientRim;
   final bool ambientGlowEnabled;
+  final bool highContrast;
 
   static const List<FontFeature> tabularFeatures = [
     FontFeature.tabularFigures(),
@@ -466,6 +580,170 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     ),
   );
 
+  static const GranaTokens highContrastLight = GranaTokens(
+    mata: Color(0xFF0B5D3E),
+    outflow: Color(0xFF9E140E),
+    milho: Color(0xFFF5C542),
+    sobreMilho: Color(0xFF000000),
+    rio: Color(0xFF1543A8),
+    essencial: Color(0xFF7D2300),
+    importante: Color(0xFF9E2F00),
+    flexivel: Color(0xFF733700),
+    uncategorizedColor: Color(0xFF26262E),
+    categoryColors: {
+      SpendingCategory.housing: Color(0xFF8F2B00),
+      SpendingCategory.transport: Color(0xFF1342A6),
+      SpendingCategory.food: Color(0xFF7A4500),
+      SpendingCategory.health: Color(0xFF0B5D3E),
+      SpendingCategory.shopping: Color(0xFF9E2F00),
+      SpendingCategory.education: Color(0xFF4C1D95),
+      SpendingCategory.leisure: Color(0xFF9B1037),
+      SpendingCategory.services: Color(0xFF075E73),
+      SpendingCategory.other: Color(0xFF3F3F48),
+    },
+    heatmapScale: [
+      Color(0xFFF5B895),
+      Color(0xFFE6834D),
+      Color(0xFFC2460E),
+      Color(0xFF9E2F00),
+      Color(0xFF6B1E00),
+    ],
+    valorDestaque: TextStyle(
+      fontFamily: granaUiFontFamily,
+      fontSize: 38,
+      fontWeight: FontWeight.w700,
+      height: 46 / 38,
+      color: Color(0xFF000000),
+      fontFeatures: tabularFeatures,
+    ),
+    valorGrande: TextStyle(
+      fontFamily: granaUiFontFamily,
+      fontSize: 24,
+      fontWeight: FontWeight.w600,
+      height: 32 / 24,
+      color: Color(0xFF000000),
+      fontFeatures: tabularFeatures,
+    ),
+    valorLinha: TextStyle(
+      fontFamily: granaUiFontFamily,
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+      height: 24 / 16,
+      color: Color(0xFF000000),
+      fontFeatures: tabularFeatures,
+    ),
+    falaPacoca: TextStyle(
+      fontFamily: granaBrandFontFamily,
+      fontSize: 16,
+      fontWeight: FontWeight.w500,
+      height: 24 / 16,
+      color: Color(0xFF000000),
+    ),
+    monospaceStyle: TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 16 / 12,
+      color: Color(0xFF000000),
+    ),
+    accentPillStart: Color(0xFF9E2F00),
+    accentPillEnd: Color(0xFF7D2300),
+    accentGlow: Color(0xFF9E2F00),
+    heroGradientDark: [
+      Color(0xFF9E2F00),
+      Color(0xFF6B1E00),
+      Color(0xFF2B0B00),
+    ],
+    heroGradientLight: [
+      Color(0xFF9E2F00),
+      Color(0xFF7D2300),
+      Color(0xFF541600),
+    ],
+    ambientGlowEnabled: false,
+    highContrast: true,
+  );
+
+  static const GranaTokens highContrastDark = GranaTokens(
+    mata: Color(0xFF5EEAB4),
+    outflow: Color(0xFFFF8A7A),
+    milho: Color(0xFFFCD34D),
+    sobreMilho: Color(0xFF000000),
+    rio: Color(0xFF93C5FD),
+    essencial: Color(0xFFFFE0CC),
+    importante: Color(0xFFFFB385),
+    flexivel: Color(0xFFFF8E4D),
+    uncategorizedColor: Color(0xFFD8D8E4),
+    categoryColors: {
+      SpendingCategory.housing: Color(0xFFFF9B66),
+      SpendingCategory.transport: Color(0xFF93C5FD),
+      SpendingCategory.food: Color(0xFFFCD34D),
+      SpendingCategory.health: Color(0xFF5EEAB4),
+      SpendingCategory.shopping: Color(0xFFFFB085),
+      SpendingCategory.education: Color(0xFFD8B4FE),
+      SpendingCategory.leisure: Color(0xFFFDA4AF),
+      SpendingCategory.services: Color(0xFF67E8F9),
+      SpendingCategory.other: Color(0xFFD4D4DC),
+    },
+    heatmapScale: [
+      Color(0xFF5E260A),
+      Color(0xFF8C3A10),
+      Color(0xFFC4551A),
+      Color(0xFFFF8347),
+      Color(0xFFFFB48A),
+    ],
+    valorDestaque: TextStyle(
+      fontFamily: granaUiFontFamily,
+      fontSize: 38,
+      fontWeight: FontWeight.w700,
+      height: 46 / 38,
+      color: Color(0xFFFFFFFF),
+      fontFeatures: tabularFeatures,
+    ),
+    valorGrande: TextStyle(
+      fontFamily: granaUiFontFamily,
+      fontSize: 24,
+      fontWeight: FontWeight.w600,
+      height: 32 / 24,
+      color: Color(0xFFFFFFFF),
+      fontFeatures: tabularFeatures,
+    ),
+    valorLinha: TextStyle(
+      fontFamily: granaUiFontFamily,
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+      height: 24 / 16,
+      color: Color(0xFFFFFFFF),
+      fontFeatures: tabularFeatures,
+    ),
+    falaPacoca: TextStyle(
+      fontFamily: granaBrandFontFamily,
+      fontSize: 16,
+      fontWeight: FontWeight.w500,
+      height: 24 / 16,
+      color: Color(0xFFFFFFFF),
+    ),
+    monospaceStyle: TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 16 / 12,
+      color: Color(0xFFFFFFFF),
+    ),
+    accentPillStart: Color(0xFFB33300),
+    accentPillEnd: Color(0xFF9E2B00),
+    accentGlow: Color(0xFFA83000),
+    heroGradientDark: [
+      Color(0xFF6B2608),
+      Color(0xFF3F1604),
+      Color(0xFF140702),
+    ],
+    heroGradientLight: [
+      Color(0xFF6B2608),
+      Color(0xFF471804),
+      Color(0xFF210B02),
+    ],
+    ambientGlowEnabled: false,
+    highContrast: true,
+  );
+
   static GranaTokens of(BuildContext context) =>
       Theme.of(context).extension<GranaTokens>() ?? light;
 
@@ -538,6 +816,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     Color? ambientDeep,
     Color? ambientRim,
     bool? ambientGlowEnabled,
+    bool? highContrast,
   }) => GranaTokens(
     mata: mata ?? this.mata,
     outflow: outflow ?? this.outflow,
@@ -567,6 +846,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     ambientDeep: ambientDeep ?? this.ambientDeep,
     ambientRim: ambientRim ?? this.ambientRim,
     ambientGlowEnabled: ambientGlowEnabled ?? this.ambientGlowEnabled,
+    highContrast: highContrast ?? this.highContrast,
   );
 
   static List<Color> _lerpColorList(List<Color> a, List<Color> b, double t) => [
@@ -633,6 +913,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       ambientGlowEnabled: t < 0.5
           ? ambientGlowEnabled
           : other.ambientGlowEnabled,
+      highContrast: t < 0.5 ? highContrast : other.highContrast,
     );
   }
 }
@@ -705,6 +986,7 @@ IconData iconForTxKind(TxKind kind) {
 
 ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
   final isDark = scheme.brightness == Brightness.dark;
+  final isHighContrast = tokens.highContrast;
   final textTheme = _granaBaseTextTheme.apply(
     bodyColor: scheme.onSurface,
     displayColor: scheme.onSurface,
@@ -717,6 +999,12 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: 20, vertical: 12),
     ),
+    overlayColor: WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.focused)) {
+        return scheme.primary.withValues(alpha: isHighContrast ? 0.28 : 0.16);
+      }
+      return null;
+    }),
     textStyle: WidgetStatePropertyAll(
       TextStyle(
         fontFamily: granaBrandFontFamily,
@@ -729,18 +1017,24 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
   Widget buildCircleNavIcon(BuildContext context, TocaIconKind kind) {
     final cs = Theme.of(context).colorScheme;
     final dark = cs.brightness == Brightness.dark;
+    final hc = GranaTokens.of(context).highContrast;
     return Container(
       width: 38,
       height: 38,
       decoration: BoxDecoration(
-        color: dark ? Colors.white.withValues(alpha: 0.07) : Colors.white,
+        color: hc
+            ? cs.surfaceContainerLow
+            : (dark ? Colors.white.withValues(alpha: 0.07) : Colors.white),
         shape: BoxShape.circle,
         border: Border.all(
-          color: dark
-              ? Colors.white.withValues(alpha: 0.11)
-              : Colors.black.withValues(alpha: 0.06),
+          color: hc
+              ? cs.outline
+              : (dark
+                    ? Colors.white.withValues(alpha: 0.11)
+                    : Colors.black.withValues(alpha: 0.06)),
+          width: hc ? 1.5 : 1.0,
         ),
-        boxShadow: dark
+        boxShadow: dark || hc
             ? null
             : [
                 BoxShadow(
@@ -764,6 +1058,15 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
     fontFamily: granaUiFontFamily,
     textTheme: textTheme,
     extensions: [tokens],
+    focusColor: scheme.primary.withValues(alpha: isHighContrast ? 0.30 : 0.18),
+    hoverColor: scheme.primary.withValues(alpha: isHighContrast ? 0.14 : 0.08),
+    highlightColor: scheme.primary.withValues(
+      alpha: isHighContrast ? 0.22 : 0.12,
+    ),
+    listTileTheme: ListTileThemeData(
+      minTileHeight: GranaSpacing.alvoDeToque,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
     actionIconTheme: ActionIconThemeData(
       backButtonIconBuilder: (context) =>
           buildCircleNavIcon(context, TocaIconKind.chevronLeft),
@@ -800,9 +1103,12 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(GranaRadius.card),
         side: BorderSide(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.07)
-              : Colors.black.withValues(alpha: 0.045),
+          color: isHighContrast
+              ? scheme.outline
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : Colors.black.withValues(alpha: 0.045)),
+          width: isHighContrast ? 1.6 : 1.0,
         ),
       ),
     ),
@@ -810,47 +1116,106 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
       style: pillButtonStyle.copyWith(
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.black.withValues(alpha: 0.08);
+            return isHighContrast
+                ? scheme.surfaceContainerHighest
+                : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.08));
           }
-          return tokens.accentPillEnd;
+          return isHighContrast ? scheme.primary : tokens.accentPillEnd;
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return scheme.onSurfaceVariant.withValues(alpha: 0.5);
+            return scheme.onSurfaceVariant.withValues(
+              alpha: isHighContrast ? 0.72 : 0.5,
+            );
           }
-          return Colors.white;
+          return isHighContrast ? scheme.onPrimary : Colors.white;
+        }),
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: scheme.onSurface, width: 2.5);
+          }
+          if (isHighContrast) {
+            return BorderSide(color: scheme.outline, width: 1.5);
+          }
+          return BorderSide.none;
+        }),
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return (isHighContrast ? scheme.onPrimary : Colors.white)
+                .withValues(alpha: 0.22);
+          }
+          return null;
         }),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: pillButtonStyle.copyWith(
-        side: WidgetStatePropertyAll(BorderSide(color: scheme.outlineVariant)),
+        foregroundColor: isHighContrast
+            ? WidgetStatePropertyAll(scheme.onSurface)
+            : null,
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: scheme.primary, width: 2.4);
+          }
+          return BorderSide(
+            color: isHighContrast ? scheme.outline : scheme.outlineVariant,
+            width: isHighContrast ? 1.6 : 1.0,
+          );
+        }),
       ),
     ),
-    textButtonTheme: TextButtonThemeData(style: pillButtonStyle),
+    textButtonTheme: TextButtonThemeData(
+      style: pillButtonStyle.copyWith(
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: scheme.primary, width: 2.2);
+          }
+          if (isHighContrast) {
+            return BorderSide(color: scheme.outlineVariant, width: 1.0);
+          }
+          return BorderSide.none;
+        }),
+      ),
+    ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         minimumSize: const Size(
           GranaSpacing.alvoDeToque,
           GranaSpacing.alvoDeToque,
         ),
+        focusColor: scheme.primary.withValues(
+          alpha: isHighContrast ? 0.30 : 0.18,
+        ),
+      ).copyWith(
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: scheme.primary, width: 2.2);
+          }
+          return BorderSide.none;
+        }),
       ),
     ),
     chipTheme: ChipThemeData(
       shape: const StadiumBorder(),
       showCheckmark: false,
       side: BorderSide(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.095)
-            : Colors.black.withValues(alpha: 0.07),
-        width: 0.9,
+        color: isHighContrast
+            ? scheme.outline
+            : (isDark
+                  ? Colors.white.withValues(alpha: 0.095)
+                  : Colors.black.withValues(alpha: 0.07)),
+        width: isHighContrast ? 1.5 : 0.9,
       ),
-      selectedColor: isDark
-          ? scheme.primary.withValues(alpha: 0.20)
-          : scheme.primaryContainer,
-      backgroundColor: isDark ? scheme.surfaceContainerLow : Colors.white,
+      selectedColor: isHighContrast
+          ? scheme.primaryContainer
+          : (isDark
+                ? scheme.primary.withValues(alpha: 0.20)
+                : scheme.primaryContainer),
+      backgroundColor: isHighContrast
+          ? scheme.surfaceContainerLow
+          : (isDark ? scheme.surfaceContainerLow : Colors.white),
       labelStyle: TextStyle(
         fontFamily: granaUiFontFamily,
         fontSize: 12.5,
@@ -860,12 +1225,16 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: isDark ? scheme.surfaceContainerLow : Colors.white,
+      fillColor: isHighContrast
+          ? scheme.surfaceContainerLow
+          : (isDark ? scheme.surfaceContainerLow : Colors.white),
       hintStyle: TextStyle(
         fontFamily: granaUiFontFamily,
         fontSize: 13.5,
         fontWeight: FontWeight.w500,
-        color: scheme.onSurfaceVariant.withValues(alpha: isDark ? 0.68 : 0.78),
+        color: isHighContrast
+            ? scheme.onSurfaceVariant
+            : scheme.onSurfaceVariant.withValues(alpha: isDark ? 0.68 : 0.78),
       ),
       labelStyle: TextStyle(
         fontFamily: granaUiFontFamily,
@@ -882,56 +1251,88 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
         borderSide: BorderSide(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.095)
-              : Colors.black.withValues(alpha: 0.08),
+          color: isHighContrast
+              ? scheme.outline
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.095)
+                    : Colors.black.withValues(alpha: 0.08)),
+          width: isHighContrast ? 1.6 : 1.0,
         ),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
         borderSide: BorderSide(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.095)
-              : Colors.black.withValues(alpha: 0.08),
+          color: isHighContrast
+              ? scheme.outline
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.095)
+                    : Colors.black.withValues(alpha: 0.08)),
+          width: isHighContrast ? 1.6 : 1.0,
         ),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide(color: scheme.primary, width: 1.6),
+        borderSide: BorderSide(
+          color: scheme.primary,
+          width: isHighContrast ? 2.4 : 1.8,
+        ),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.selected)) return Colors.white;
+        if (states.contains(WidgetState.selected)) {
+          return isHighContrast ? scheme.onPrimary : Colors.white;
+        }
+        if (isHighContrast) return scheme.onSurface;
         return isDark ? scheme.onSurfaceVariant : const Color(0xFF8A8A96);
       }),
       trackColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) return scheme.primary;
         return isDark
             ? scheme.surfaceContainerHighest
-            : const Color(0xFFE2E2EA);
+            : (isHighContrast
+                  ? scheme.surfaceContainerHigh
+                  : const Color(0xFFE2E2EA));
       }),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      trackOutlineColor: WidgetStatePropertyAll(
+        isHighContrast ? scheme.outline : Colors.transparent,
+      ),
+      trackOutlineWidth: WidgetStatePropertyAll(isHighContrast ? 1.6 : 0.0),
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) {
+          return scheme.primary.withValues(alpha: isHighContrast ? 0.30 : 0.20);
+        }
+        return null;
+      }),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       elevation: 0,
       surfaceTintColor: Colors.transparent,
-      backgroundColor: isDark ? const Color(0xFF111114) : const Color(0xFFF6F6F8),
-      dragHandleColor: isDark
-          ? Colors.white.withValues(alpha: 0.18)
-          : scheme.outlineVariant,
+      backgroundColor: isHighContrast
+          ? scheme.surfaceContainerLow
+          : (isDark ? const Color(0xFF111114) : const Color(0xFFF6F6F8)),
+      dragHandleColor: isHighContrast
+          ? scheme.outline
+          : (isDark
+                ? Colors.white.withValues(alpha: 0.18)
+                : scheme.outlineVariant),
       dragHandleSize: const Size(40, 4),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(
           top: Radius.circular(GranaRadius.sheet),
         ),
+        side: isHighContrast
+            ? BorderSide(color: scheme.outline, width: 1.6)
+            : BorderSide.none,
       ),
     ),
     dialogTheme: DialogThemeData(
       elevation: 0,
       surfaceTintColor: Colors.transparent,
-      backgroundColor: isDark ? scheme.surfaceContainerLow : Colors.white,
+      backgroundColor: isHighContrast
+          ? scheme.surfaceContainerLow
+          : (isDark ? scheme.surfaceContainerLow : Colors.white),
       titleTextStyle: textTheme.titleLarge?.copyWith(
         fontFamily: granaBrandFontFamily,
         fontSize: 19,
@@ -941,30 +1342,37 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(GranaRadius.sheet),
         side: BorderSide(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.09)
-              : Colors.black.withValues(alpha: 0.06),
+          color: isHighContrast
+              ? scheme.outline
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.09)
+                    : Colors.black.withValues(alpha: 0.06)),
+          width: isHighContrast ? 1.8 : 1.0,
         ),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       elevation: 0,
-      backgroundColor: isDark
-          ? const Color(0xFF222228)
-          : const Color(0xFF141417),
-      contentTextStyle: const TextStyle(
+      backgroundColor: isHighContrast
+          ? scheme.inverseSurface
+          : (isDark ? const Color(0xFF222228) : const Color(0xFF141417)),
+      contentTextStyle: TextStyle(
         fontFamily: granaUiFontFamily,
         fontSize: 13.5,
         fontWeight: FontWeight.w600,
-        color: Color(0xFFFAFAFA),
+        color: isHighContrast
+            ? scheme.onInverseSurface
+            : const Color(0xFFFAFAFA),
       ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
     navigationBarTheme: NavigationBarThemeData(
       elevation: 0,
       backgroundColor: scheme.surfaceContainer,
-      indicatorColor: scheme.secondaryContainer,
+      indicatorColor: isHighContrast
+          ? tokens.accentPillEnd
+          : scheme.secondaryContainer,
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
@@ -977,8 +1385,12 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
     ),
     navigationRailTheme: NavigationRailThemeData(
       backgroundColor: scheme.surfaceContainer,
-      indicatorColor: scheme.secondaryContainer,
-      selectedIconTheme: IconThemeData(color: scheme.onSecondaryContainer),
+      indicatorColor: isHighContrast
+          ? tokens.accentPillEnd
+          : scheme.secondaryContainer,
+      selectedIconTheme: IconThemeData(
+        color: isHighContrast ? Colors.white : scheme.onSecondaryContainer,
+      ),
       unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
       selectedLabelTextStyle: TextStyle(
         fontFamily: granaUiFontFamily,
@@ -993,7 +1405,7 @@ ThemeData _buildTheme(ColorScheme scheme, GranaTokens tokens) {
     ),
     dividerTheme: DividerThemeData(
       color: scheme.outlineVariant,
-      thickness: 1,
+      thickness: isHighContrast ? 1.4 : 1,
       space: 1,
     ),
   );
@@ -1046,12 +1458,365 @@ class _TocaPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-ThemeData granaLightTheme({bool ambientGlowEnabled = true}) => _buildTheme(
-  granaLightColorScheme,
-  GranaTokens.light.copyWith(ambientGlowEnabled: ambientGlowEnabled),
-);
+ThemeData granaLightTheme({
+  bool ambientGlowEnabled = true,
+  bool highContrast = false,
+}) => highContrast
+    ? _buildTheme(
+        granaHighContrastLightColorScheme,
+        GranaTokens.highContrastLight.copyWith(ambientGlowEnabled: false),
+      )
+    : _buildTheme(
+        granaLightColorScheme,
+        GranaTokens.light.copyWith(ambientGlowEnabled: ambientGlowEnabled),
+      );
 
-ThemeData granaDarkTheme({bool ambientGlowEnabled = true}) => _buildTheme(
-  granaDarkColorScheme,
-  GranaTokens.dark.copyWith(ambientGlowEnabled: ambientGlowEnabled),
-);
+ThemeData granaDarkTheme({
+  bool ambientGlowEnabled = true,
+  bool highContrast = false,
+}) => highContrast
+    ? _buildTheme(
+        granaHighContrastDarkColorScheme,
+        GranaTokens.highContrastDark.copyWith(ambientGlowEnabled: false),
+      )
+    : _buildTheme(
+        granaDarkColorScheme,
+        GranaTokens.dark.copyWith(ambientGlowEnabled: ambientGlowEnabled),
+      );
+
+/// Wraps an interactive widget with a visible high-contrast keyboard focus ring
+/// for desktop and web navigation.
+class GranaFocusRing extends StatefulWidget {
+  const GranaFocusRing({
+    super.key,
+    required this.borderRadius,
+    required this.builder,
+    this.onPrimary = false,
+  });
+
+  final BorderRadius borderRadius;
+  final bool onPrimary;
+  final Widget Function(
+    BuildContext context,
+    bool focused,
+    ValueChanged<bool> onFocusChange,
+  )
+  builder;
+
+  @override
+  State<GranaFocusRing> createState() => _GranaFocusRingState();
+}
+
+class _GranaFocusRingState extends State<GranaFocusRing> {
+  bool _focused = false;
+
+  void _handleFocusChange(bool focused) {
+    if (_focused == focused) return;
+    setState(() => _focused = focused);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final focusRingColor = widget.onPrimary && tokens.highContrast
+        ? scheme.tertiary
+        : (widget.onPrimary ? scheme.onSurface : scheme.primary);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: widget.borderRadius,
+        border: _focused
+            ? Border.all(color: focusRingColor, width: 2.2)
+            : null,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: widget.builder(context, _focused, _handleFocusChange),
+      ),
+    );
+  }
+}
+
+/// Reusable accessibility controls panel shared by [SettingsScreen] and the
+/// [OnboardingScreen] quick sheet.
+class AccessibilityControlsPanel extends StatelessWidget {
+  const AccessibilityControlsPanel({
+    super.key,
+    required this.highContrast,
+    required this.textScaleFactor,
+    required this.reduceAnimations,
+    required this.onHighContrastChanged,
+    required this.onTextScaleChanged,
+    required this.onReduceAnimationsChanged,
+  });
+
+  final bool highContrast;
+  final double textScaleFactor;
+  final bool reduceAnimations;
+  final ValueChanged<bool> onHighContrastChanged;
+  final ValueChanged<double> onTextScaleChanged;
+  final ValueChanged<bool> onReduceAnimationsChanged;
+
+  static Key keyForTextScale(double scale) {
+    final normalized = normalizeTextScaleFactor(scale);
+    if (normalized == 1.25) return const Key('settings_text_scale_1_25');
+    if (normalized == 1.5) return const Key('settings_text_scale_1_5');
+    if (normalized == 2.0) return const Key('settings_text_scale_2_0');
+    return const Key('settings_text_scale_1_0');
+  }
+
+  static String _scaleLabel(double scale) => switch (scale) {
+    1.25 => '1.25x',
+    1.5 => '1.5x',
+    2.0 => '2.0x',
+    _ => '1.0x',
+  };
+
+  static String _scaleDescription(double scale) => switch (scale) {
+    1.25 => 'Grande (1.25x) · somado à escala do aparelho.',
+    1.5 => 'Maior (1.5x) · somado à escala do aparelho.',
+    2.0 => 'Máximo (2.0x) · leitura ampliada sem cortar textos.',
+    _ => 'Padrão (1.0x) · acompanha a escala configurada no aparelho.',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
+    final normalizedScale = normalizeTextScaleFactor(textScaleFactor);
+    final systemHighContrast = MediaQuery.highContrastOf(context);
+    final systemReduceAnimations = MediaQuery.disableAnimationsOf(context);
+    final discBg = tokens.highContrast
+        ? scheme.surfaceContainerHigh
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.065)
+              : const Color(0xFFF2F2F6));
+
+    Widget iconDisc(IconData icon, {bool active = false}) => Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: discBg,
+        shape: BoxShape.circle,
+        border: tokens.highContrast
+            ? Border.all(color: scheme.outline, width: 1.2)
+            : null,
+      ),
+      child: Center(
+        child: Icon(
+          icon,
+          size: 19,
+          color: active ? scheme.primary : scheme.onSurface,
+        ),
+      ),
+    );
+
+    Widget panelDivider() => Divider(
+      height: 1,
+      indent: 66,
+      endIndent: 16,
+      color: tokens.highContrast
+          ? scheme.outlineVariant
+          : scheme.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.65),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          toggled: highContrast,
+          label: 'Alto contraste',
+          child: SwitchListTile(
+            key: const Key('settings_high_contrast_switch'),
+            secondary: iconDisc(Icons.contrast_rounded, active: highContrast),
+            title: Text(
+              'Alto contraste',
+              style: TextStyle(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            subtitle: Text(
+              highContrast
+                  ? 'Temas claro e escuro com contraste reforçado para textos, '
+                        'bordas e botões (WCAG AAA).'
+                  : systemHighContrast
+                  ? 'Ativado automaticamente pelo aparelho. Ative aqui para '
+                        'manter sempre no app.'
+                  : 'Reforça contraste de textos, bordas e botões nos modos '
+                        'claro e escuro.',
+            ),
+            value: highContrast,
+            onChanged: onHighContrastChanged,
+          ),
+        ),
+        panelDivider(),
+        Padding(
+          padding: const EdgeInsets.all(GranaSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  iconDisc(
+                    Icons.text_fields_rounded,
+                    active: normalizedScale > 1.0,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Tamanho do texto',
+                          style: TextStyle(
+                            fontFamily: granaBrandFontFamily,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _scaleDescription(normalizedScale),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: GranaSpacing.md),
+              Semantics(
+                container: true,
+                label: 'Opções de tamanho do texto',
+                child: Wrap(
+                  spacing: GranaSpacing.sm,
+                  runSpacing: GranaSpacing.sm,
+                  children: [
+                    for (final option in supportedTextScaleFactors)
+                      () {
+                        final selected = normalizedScale == option;
+                        final label = _scaleLabel(option);
+                        return Semantics(
+                          button: true,
+                          selected: selected,
+                          excludeSemantics: true,
+                          label: 'Tamanho do texto $label',
+                          child: GranaFocusRing(
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            onPrimary: selected,
+                            builder: (context, focused, onFocusChange) =>
+                                Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    key: keyForTextScale(option),
+                                    onTap: () => onTextScaleChanged(option),
+                                    onFocusChange: onFocusChange,
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.pill,
+                                    ),
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 68,
+                                        minHeight: GranaSpacing.alvoDeToque,
+                                      ),
+                                      child: AnimatedContainer(
+                                        duration: GranaMotion.duration(
+                                          context,
+                                          GranaMotion.fast,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                        decoration: granaFlamePillDecoration(
+                                          context,
+                                          selected: selected,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                label,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontFamily: selected
+                                                      ? granaBrandFontFamily
+                                                      : granaUiFontFamily,
+                                                  fontSize: 13.5,
+                                                  fontWeight: selected
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w600,
+                                                  color: selected
+                                                      ? granaOnAccentColor(
+                                                          context,
+                                                        )
+                                                      : scheme.onSurface,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                          ),
+                        );
+                      }(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        panelDivider(),
+        Semantics(
+          toggled: reduceAnimations,
+          label: 'Reduzir animações',
+          child: SwitchListTile(
+            key: const Key('settings_reduce_animations_switch'),
+            secondary: iconDisc(
+              reduceAnimations ? Icons.bolt_rounded : Icons.animation_rounded,
+              active: reduceAnimations,
+            ),
+            title: Text(
+              'Reduzir animações',
+              style: TextStyle(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            subtitle: Text(
+              reduceAnimations
+                  ? 'Transições e efeitos internos reduzidos no app '
+                        '(somado à preferência do aparelho).'
+                  : systemReduceAnimations
+                  ? 'Ativado automaticamente pela preferência do aparelho. '
+                        'Você também pode fixar aqui.'
+                  : 'Reduz transições e efeitos visuais do app '
+                        '(somado à preferência do aparelho).',
+            ),
+            value: reduceAnimations,
+            onChanged: onReduceAnimationsChanged,
+          ),
+        ),
+      ],
+    );
+  }
+}
