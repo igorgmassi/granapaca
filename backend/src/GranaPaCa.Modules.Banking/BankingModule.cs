@@ -209,6 +209,7 @@ public static class BankingModule
         api.MapPost("/transfers/detect", async (
             ClaimsPrincipal user,
             BankingCardsAndTransfersService transfersService,
+            BankingSyncService syncService,
             CancellationToken cancellationToken) =>
         {
             if (!TryGetHouseholdId(user, out var householdId))
@@ -216,7 +217,7 @@ public static class BankingModule
                 return Results.Unauthorized();
             }
 
-            var data = await transfersService.DetectTransfersAsync(householdId, cancellationToken);
+            var data = await transfersService.DetectTransfersAsync(householdId, syncService, cancellationToken);
             return Results.Ok(data);
         })
         .WithName("DetectInternalTransfers")
@@ -228,6 +229,7 @@ public static class BankingModule
             CreateTransferLinkRequest? request,
             ClaimsPrincipal user,
             BankingCardsAndTransfersService transfersService,
+            BankingSyncService syncService,
             CancellationToken cancellationToken) =>
         {
             if (!TryGetHouseholdId(user, out var householdId))
@@ -238,6 +240,7 @@ public static class BankingModule
             var (statusCode, error, errorCode, data) = await transfersService.CreateTransferLinkAsync(
                 householdId,
                 request,
+                syncService,
                 cancellationToken);
 
             return statusCode switch
@@ -272,6 +275,7 @@ public static class BankingModule
             Guid linkId,
             ClaimsPrincipal user,
             BankingCardsAndTransfersService transfersService,
+            BankingSyncService syncService,
             CancellationToken cancellationToken) =>
         {
             if (!TryGetHouseholdId(user, out var householdId))
@@ -279,7 +283,7 @@ public static class BankingModule
                 return Results.Unauthorized();
             }
 
-            var deleted = await transfersService.DeleteTransferLinkAsync(householdId, linkId, cancellationToken);
+            var deleted = await transfersService.DeleteTransferLinkAsync(householdId, linkId, syncService, cancellationToken);
             return deleted ? Results.NoContent() : Results.NotFound();
         })
         .WithName("DeleteInternalTransferLink")

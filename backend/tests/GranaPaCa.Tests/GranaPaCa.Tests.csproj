@@ -12,9 +12,6 @@
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="..\..\src\GranaPaCa.Api\GranaPaCa.Api.csproj" />
   </ItemGroup>
 </Project>

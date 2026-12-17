@@ -11,7 +11,6 @@ namespace GranaPaCa.Modules.Banking;
 
 internal sealed partial class BankingCardsAndTransfersService(
     NpgsqlDataSource dataSource,
-    BankingSyncService syncService,
     IConfiguration configuration)
 {
     private readonly TimeZoneInfo _instanceTimeZone = DateParser.ResolveInstanceTimeZone(configuration);
@@ -217,6 +216,7 @@ internal sealed partial class BankingCardsAndTransfersService(
 
     public async Task<DetectTransfersResponse> DetectTransfersAsync(
         Guid householdId,
+        BankingSyncService syncService,
         CancellationToken cancellationToken)
     {
         var (_, newlyLinked) = await syncService.DetectAndLinkTransfersAsync(householdId, cancellationToken);
@@ -228,6 +228,7 @@ internal sealed partial class BankingCardsAndTransfersService(
     public async Task<(int StatusCode, string? Error, string? ErrorCode, LinkedTransferPairDto? Data)> CreateTransferLinkAsync(
         Guid householdId,
         CreateTransferLinkRequest? request,
+        BankingSyncService syncService,
         CancellationToken cancellationToken)
     {
         if (request is null ||
@@ -388,6 +389,7 @@ internal sealed partial class BankingCardsAndTransfersService(
     public async Task<bool> DeleteTransferLinkAsync(
         Guid householdId,
         Guid linkId,
+        BankingSyncService syncService,
         CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

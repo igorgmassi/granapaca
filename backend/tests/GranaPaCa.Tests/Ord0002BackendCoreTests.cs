@@ -4,12 +4,21 @@ using System.Net.Http.Json;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using GranaPaCa.Api;
+using GranaPaCa.Modules.Alerts;
 using GranaPaCa.Modules.Assistant;
+using GranaPaCa.Modules.Assistant.Contracts;
 using GranaPaCa.Modules.Banking;
 using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Categorization;
 using GranaPaCa.Modules.Categorization.Contracts;
+using GranaPaCa.Modules.Identity;
+using GranaPaCa.Modules.Keyring;
 using GranaPaCa.Modules.Planning;
+using GranaPaCa.Modules.Receipts;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace GranaPaCa.Tests;
 
@@ -555,6 +564,76 @@ public sealed class Ord0002BackendCoreTests
         var html = BankingIrpfAndCorrectionsService.BuildIrpfHtml(dossier, "10/12/2026 às 16:00");
         Assert.DoesNotContain("<script>alert(1)</script>", html, StringComparison.Ordinal);
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task All_module_and_host_services_resolve_within_scope_without_circular_dependencies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var receiptsTempDir = Path.Combine(Path.GetTempPath(), $"granapaca-di-test-{Guid.NewGuid():N}");
+        try
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Keyring:MasterKey"] = "mk-test:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    ["ConnectionStrings:Postgres"] = "Host=localhost;Database=granapaca;Username=granapaca;Password=strong_test_password_123",
+                    ["Receipts:StoragePath"] = receiptsTempDir,
+                })
+                .Build();
+
+            var services = new ServiceCollection();
+            services.AddSingleton<IConfiguration>(config);
+            services.AddLogging();
+            services.AddSingleton(sp =>
+            {
+                var cfg = sp.GetRequiredService<IConfiguration>();
+                return NpgsqlDataSource.Create(PostgresConnectionResolver.ResolveAndValidate(cfg));
+            });
+            services.AddKeyringModule(config);
+            services.AddIdentityModule(config);
+            services.AddAlertsModule();
+            services.AddCategorizationModule(config);
+            services.AddBankingModule(config);
+            services.AddPlanningModule();
+            services.AddReceiptsModule(config);
+            services.AddScoped<IPostSyncAlertEvaluator, PostSyncAlertEvaluatorAdapter>();
+            services.AddScoped<IBackupSupplementalReader, BackupSupplementalReaderAdapter>();
+            services.AddSingleton<IHouseholdExistenceGuard, HouseholdExistenceGuardAdapter>();
+            services.AddSingleton<IAssistantIdentityReader, HouseholdIdentityReaderAdapter>();
+            services.AddAssistantModule(config);
+            services.AddSingleton<BackupStatusMonitor>();
+
+            await using var serviceProvider = services.BuildServiceProvider(new ServiceProviderOptions
+            {
+                ValidateScopes = true,
+                ValidateOnBuild = true,
+            });
+            await using var scope = serviceProvider.CreateAsyncScope();
+
+            var serviceTypes = services
+                .Select(sd => sd.ServiceType)
+                .Where(type => type.Assembly.GetName().Name?.StartsWith("GranaPaCa", StringComparison.Ordinal) == true)
+                .Distinct()
+                .ToList();
+
+            Assert.NotEmpty(serviceTypes);
+            await Task.Run(() =>
+            {
+                foreach (var serviceType in serviceTypes)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Assert.NotNull(scope.ServiceProvider.GetRequiredService(serviceType));
+                }
+            }, ct).WaitAsync(ct);
+        }
+        finally
+        {
+            if (Directory.Exists(receiptsTempDir))
+            {
+                Directory.Delete(receiptsTempDir, recursive: true);
+            }
+        }
     }
 
     private static BankingTransactionFact MakeFact(
