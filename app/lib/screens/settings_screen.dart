@@ -13,6 +13,7 @@ import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../theme/pacoca_mascot.dart';
 import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_guide_widgets.dart';
 import '../widgets/toca_icons.dart';
 import '../widgets/toca_motion.dart';
 import 'app_lock_screen.dart';
@@ -961,6 +962,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: GranaSpacing.xl),
 
           TocaEntrance(
+            delayMs: 220,
+            durationMs: 360,
+            slideY: 0,
+            beginScale: 1.0,
+            child: Column(
+              key: const Key('settings_app_guide_section'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                sectionEyebrow('Guia do App'),
+                groupedCard([
+                  TocaAppGuideSettingsCard(
+                    guideTourCompleted: state.guideTourCompleted,
+                    homeChecklistVisible: !state.homeChecklistDismissed,
+                    checklistCompletedCount: state.guideChecklistCompletedCount,
+                    checklistTotalCount: state.guideChecklistTotalCount,
+                    onReopenTour: () => showTocaPacocaTourDialog(
+                      context: context,
+                      onSelectTab: state.selectTab,
+                      onFinishOrSkip: () => state.setGuideTourCompleted(true),
+                    ),
+                    onChecklistVisibleChanged: (visible) =>
+                        state.setHomeChecklistDismissed(!visible),
+                    onResetChecklist: state.resetGuideChecklist,
+                    onOpenTabHelp: (tabIndex) => showTocaScreenHelpSheet(
+                      context: context,
+                      currentTabIndex: tabIndex,
+                      highContrast: state.highContrast,
+                      textScaleFactor: state.textScaleFactor,
+                      reduceAnimations: state.reduceAnimations,
+                      onHighContrastChanged: state.setHighContrast,
+                      onTextScaleChanged: state.setTextScaleFactor,
+                      onReduceAnimationsChanged: state.setReduceAnimations,
+                      onSelectTab: state.selectTab,
+                      onCompleteOrSkipTour: () =>
+                          state.setGuideTourCompleted(true),
+                    ),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+          const SizedBox(height: GranaSpacing.xl),
+
+          TocaEntrance(
             delayMs: 60,
             durationMs: 320,
             slideY: 0,
@@ -1817,7 +1862,12 @@ class _LocalVaultAndGpacaCardBody extends StatelessWidget {
                 key: const Key('settings_export_gpaca_button'),
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) => _ExportGpacaDialog(controller: controller),
+                  builder: (_) => _ExportGpacaDialog(
+                    controller: controller,
+                    onCompleted: () => state.markGuideChecklistStep(
+                      AppState.checklistStepBackup,
+                    ),
+                  ),
                 ),
                 icon: const Icon(Icons.download_rounded, size: 18),
                 label: const Text('Exportar .gpaca'),
@@ -1826,7 +1876,12 @@ class _LocalVaultAndGpacaCardBody extends StatelessWidget {
                 key: const Key('settings_restore_gpaca_button'),
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) => _RestoreGpacaDialog(controller: controller),
+                  builder: (_) => _RestoreGpacaDialog(
+                    controller: controller,
+                    onCompleted: () => state.markGuideChecklistStep(
+                      AppState.checklistStepBackup,
+                    ),
+                  ),
                 ),
                 icon: const Icon(Icons.restore_rounded, size: 18),
                 label: const Text('Restaurar .gpaca'),
@@ -2350,9 +2405,10 @@ class _ParticipantMonthBreakdownRow extends StatelessWidget {
 }
 
 class _ExportGpacaDialog extends StatefulWidget {
-  const _ExportGpacaDialog({required this.controller});
+  const _ExportGpacaDialog({required this.controller, this.onCompleted});
 
   final VaultAndSharedController controller;
+  final VoidCallback? onCompleted;
 
   @override
   State<_ExportGpacaDialog> createState() => _ExportGpacaDialogState();
@@ -2380,6 +2436,7 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
         passphrase: _passphraseController.text,
       );
       if (!mounted) return;
+      widget.onCompleted?.call();
       setState(() => _exportedArmored = armored);
     } on GpacaBackupException catch (error) {
       if (!mounted) return;
@@ -2474,9 +2531,10 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
 }
 
 class _RestoreGpacaDialog extends StatefulWidget {
-  const _RestoreGpacaDialog({required this.controller});
+  const _RestoreGpacaDialog({required this.controller, this.onCompleted});
 
   final VaultAndSharedController controller;
+  final VoidCallback? onCompleted;
 
   @override
   State<_RestoreGpacaDialog> createState() => _RestoreGpacaDialogState();
@@ -2506,6 +2564,7 @@ class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
         passphrase: _passphraseController.text,
       );
       if (!mounted) return;
+      widget.onCompleted?.call();
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

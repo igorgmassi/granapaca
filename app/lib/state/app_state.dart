@@ -138,6 +138,14 @@ class AppState extends ChangeNotifier {
     _textScaleFactor = normalizeTextScaleFactor(
       _preferences.readTextScaleFactor(),
     );
+    _guideTourCompleted = _preferences.readGuideTourCompleted();
+    _homeChecklistDismissed = _preferences.readHomeChecklistDismissed();
+    _guideChecklistSteps = Set<String>.from(
+      _preferences.readGuideChecklistSteps(),
+    );
+    _guideChecklistSuppressedSteps = Set<String>.from(
+      _preferences.readGuideChecklistSuppressedSteps(),
+    );
     _serverUrl = initialServerUrl ?? _preferences.readServerUrl();
     final savedMode = _preferences.readAppMode();
     _mode =
@@ -293,6 +301,10 @@ class AppState extends ChangeNotifier {
   late bool _reduceAnimations;
   late bool _highContrast;
   late double _textScaleFactor;
+  late bool _guideTourCompleted;
+  late bool _homeChecklistDismissed;
+  late Set<String> _guideChecklistSteps;
+  late Set<String> _guideChecklistSuppressedSteps;
   int _selectedTab = 0;
   late DateTime _selectedMonth;
   late TxFilter _historyFilter;
@@ -467,6 +479,42 @@ class AppState extends ChangeNotifier {
   bool get reduceAnimations => _reduceAnimations;
   bool get highContrast => _highContrast;
   double get textScaleFactor => _textScaleFactor;
+  bool get guideTourCompleted => _guideTourCompleted;
+  bool get homeChecklistDismissed => _homeChecklistDismissed;
+
+  static const String checklistStepAccount = 'account';
+  static const String checklistStepEntry = 'entry';
+  static const String checklistStepBackup = 'backup';
+
+  bool _autoDetectedChecklistStep(String stepId) => switch (stepId) {
+    checklistStepAccount =>
+      !isDemoMode && _dataset.banks.any((b) => b.id != cashBankId),
+    checklistStepEntry => !isDemoMode && _dataset.transactions.isNotEmpty,
+    checklistStepBackup => _receiptConsentAccepted,
+    _ => false,
+  };
+
+  bool _isChecklistStepDone(String stepId) {
+    if (_guideChecklistSteps.contains(stepId)) return true;
+    if (_guideChecklistSuppressedSteps.contains(stepId)) return false;
+    return _autoDetectedChecklistStep(stepId);
+  }
+
+  bool get guideChecklistStepAccountDone =>
+      _isChecklistStepDone(checklistStepAccount);
+
+  bool get guideChecklistStepEntryDone =>
+      _isChecklistStepDone(checklistStepEntry);
+
+  bool get guideChecklistStepBackupDone =>
+      _isChecklistStepDone(checklistStepBackup);
+
+  int get guideChecklistCompletedCount =>
+      (guideChecklistStepAccountDone ? 1 : 0) +
+      (guideChecklistStepEntryDone ? 1 : 0) +
+      (guideChecklistStepBackupDone ? 1 : 0);
+
+  int get guideChecklistTotalCount => 3;
   int get selectedTab => _selectedTab;
   DateTime get selectedMonth => _selectedMonth;
   TxFilter get historyFilter => _historyFilter;
@@ -1379,6 +1427,7 @@ class AppState extends ChangeNotifier {
       await _preferences.writeHasActiveServerProfile(false);
       await _preferences.writeAppMode(AppMode.localDevice.name);
       _hasLocalVault = true;
+      _recordGuideChecklistStepLocal(checklistStepBackup);
       notifyListeners();
       return payload.transactions.length;
     } catch (_) {
@@ -2496,6 +2545,104 @@ class AppState extends ChangeNotifier {
     _textScaleFactor = normalized;
     notifyListeners();
     await _preferences.writeTextScaleFactor(normalized);
+  }
+
+  Future<void> setGuideTourCompleted(bool value) async {
+    if (_guideTourCompleted == value) return;
+    _guideTourCompleted = value;
+    notifyListeners();
+    await _preferences.writeGuideTourCompleted(value);
+  }
+
+  Future<void> setHomeChecklistDismissed(bool value) async {
+    if (_homeChecklistDismissed == value) return;
+    _homeChecklistDismissed = value;
+    notifyListeners();
+    await _preferences.writeHomeChecklistDismissed(value);
+  }
+
+  bool _recordGuideChecklistStepLocal(String stepId) {
+    final suppressedChanged = _guideChecklistSuppressedSteps.remove(stepId);
+    final stepsChanged = _guideChecklistSteps.add(stepId);
+    if (!suppressedChanged && !stepsChanged) return false;
+    if (stepsChanged) {
+      unawaited(
+        _preferences.writeGuideChecklistSteps(
+          _guideChecklistSteps.toList(growable: false),
+        ),
+      );
+    }
+    if (suppressedChanged) {
+      unawaited(
+        _preferences.writeGuideChecklistSuppressedSteps(
+          _guideChecklistSuppressedSteps.toList(growable: false),
+        ),
+      );
+    }
+    return true;
+  }
+
+  Future<void> markGuideChecklistStep(
+    String stepId, {
+    bool done = true,
+  }) async {
+    final wasDone = _isChecklistStepDone(stepId);
+    var stepsChanged = false;
+    var suppressedChanged = false;
+    if (done) {
+      suppressedChanged = _guideChecklistSuppressedSteps.remove(stepId);
+      stepsChanged = _guideChecklistSteps.add(stepId);
+    } else {
+      stepsChanged = _guideChecklistSteps.remove(stepId);
+      if (_autoDetectedChecklistStep(stepId)) {
+        suppressedChanged = _guideChecklistSuppressedSteps.add(stepId);
+      }
+    }
+    if (wasDone == done && !stepsChanged && !suppressedChanged) return;
+    notifyListeners();
+    if (stepsChanged) {
+      await _preferences.writeGuideChecklistSteps(
+        _guideChecklistSteps.toList(growable: false),
+      );
+    }
+    if (suppressedChanged) {
+      await _preferences.writeGuideChecklistSuppressedSteps(
+        _guideChecklistSuppressedSteps.toList(growable: false),
+      );
+    }
+  }
+
+  Future<void> resetGuideChecklist() async {
+    final nextSuppressed = <String>{
+      for (final stepId in const [
+        checklistStepAccount,
+        checklistStepEntry,
+        checklistStepBackup,
+      ])
+        if (_autoDetectedChecklistStep(stepId)) stepId,
+    };
+    final stepsChanged = _guideChecklistSteps.isNotEmpty;
+    final suppressedChanged =
+        nextSuppressed.length != _guideChecklistSuppressedSteps.length ||
+        !nextSuppressed.containsAll(_guideChecklistSuppressedSteps);
+    final dismissedChanged = _homeChecklistDismissed;
+    if (!stepsChanged &&
+        !suppressedChanged &&
+        !dismissedChanged &&
+        guideChecklistCompletedCount == 0) {
+      return;
+    }
+    _guideChecklistSteps.clear();
+    _guideChecklistSuppressedSteps
+      ..clear()
+      ..addAll(nextSuppressed);
+    _homeChecklistDismissed = false;
+    notifyListeners();
+    await _preferences.writeGuideChecklistSteps(const []);
+    await _preferences.writeGuideChecklistSuppressedSteps(
+      _guideChecklistSuppressedSteps.toList(growable: false),
+    );
+    await _preferences.writeHomeChecklistDismissed(false);
   }
 
   void selectTab(int index) {
@@ -4273,6 +4420,7 @@ class AppState extends ChangeNotifier {
   void acceptReceiptConsent() {
     if (!canEditTransactions || _receiptConsentAccepted) return;
     _receiptConsentAccepted = true;
+    _recordGuideChecklistStepLocal(checklistStepBackup);
     _persistLocalDeviceIfNeeded();
     notifyListeners();
 
@@ -4393,6 +4541,7 @@ class AppState extends ChangeNotifier {
     }
     _recompute();
     _evaluateSpendingAlertsForMonth(_spendingMonth);
+    _recordGuideChecklistStepLocal(checklistStepBackup);
     _persistLocalDeviceIfNeeded();
     notifyListeners();
     return assigned.length;

@@ -8,6 +8,7 @@ import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../widgets/toca_bento_widgets.dart';
 import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_guide_widgets.dart';
 import '../widgets/toca_motion.dart';
 import 'assistant_screen.dart';
 import 'bank_detail_screen.dart';
@@ -197,12 +198,65 @@ class HomeScreen extends StatelessWidget {
               )
             : null;
 
+        final firstUseTourBanner = !state.guideTourCompleted
+            ? TocaFirstUseTourBanner(
+                onStartTour: () => showTocaPacocaTourDialog(
+                  context: context,
+                  onSelectTab: state.selectTab,
+                  onFinishOrSkip: () => state.setGuideTourCompleted(true),
+                ),
+                onSkipTour: () => state.setGuideTourCompleted(true),
+              )
+            : null;
+
         final heroCard = TocaHeroBalanceCard(
           summaryData: s,
           essentialityShares: essShares,
           monthLabel: formatShortMonth(month),
           hideValues: state.hideValues,
         );
+
+        final firstStepsChecklist = !state.homeChecklistDismissed
+            ? TocaFirstStepsChecklistCard(
+                accountDone: state.guideChecklistStepAccountDone,
+                entryDone: state.guideChecklistStepEntryDone,
+                backupDone: state.guideChecklistStepBackupDone,
+                onToggleAccountDone: () => state.markGuideChecklistStep(
+                  AppState.checklistStepAccount,
+                  done: !state.guideChecklistStepAccountDone,
+                ),
+                onToggleEntryDone: () => state.markGuideChecklistStep(
+                  AppState.checklistStepEntry,
+                  done: !state.guideChecklistStepEntryDone,
+                ),
+                onToggleBackupDone: () => state.markGuideChecklistStep(
+                  AppState.checklistStepBackup,
+                  done: !state.guideChecklistStepBackupDone,
+                ),
+                onOpenAccountFlow: () {
+                  if (state.isLocalDeviceMode) {
+                    showAddLocalAccountSheet(context);
+                  } else {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ConnectionsScreen(),
+                      ),
+                    );
+                  }
+                },
+                onOpenEntryFlow: () => showCashEntrySheet(context),
+                onOpenBackupFlow: () => showTocaChecklistBackupActionSheet(
+                  context: context,
+                  onOpenImportReceipts: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ReceiptsExportScreen(),
+                    ),
+                  ),
+                  onOpenGpacaSettings: () => state.selectTab(4),
+                ),
+                onDismiss: () => state.setHomeChecklistDismissed(true),
+              )
+            : null;
 
         final bentoHubRow = monthPlainTxs.isEmpty
             ? null
@@ -347,12 +401,26 @@ class HomeScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (firstUseTourBanner != null) ...[
+                              firstUseTourBanner,
+                              const SizedBox(height: GranaSpacing.md),
+                            ],
                             TocaEntrance(
                               delayMs: 135,
                               durationMs: 500,
                               slideY: 32,
                               child: quickActionsCard,
                             ),
+                            if (firstStepsChecklist != null) ...[
+                              const SizedBox(height: GranaSpacing.md),
+                              TocaEntrance(
+                                delayMs: 145,
+                                durationMs: 360,
+                                slideY: 0,
+                                beginScale: 1.0,
+                                child: firstStepsChecklist,
+                              ),
+                            ],
                             const SizedBox(height: GranaSpacing.md),
                             TocaEntrance(
                               delayMs: 230,
@@ -439,6 +507,20 @@ class HomeScreen extends StatelessWidget {
                   slideY: 30,
                   child: quickActionsCard,
                 ),
+                if (firstUseTourBanner != null) ...[
+                  const SizedBox(height: GranaSpacing.md),
+                  firstUseTourBanner,
+                ],
+                if (firstStepsChecklist != null) ...[
+                  const SizedBox(height: GranaSpacing.md),
+                  TocaEntrance(
+                    delayMs: 320,
+                    durationMs: 360,
+                    slideY: 0,
+                    beginScale: 1.0,
+                    child: firstStepsChecklist,
+                  ),
+                ],
                 const SizedBox(height: GranaSpacing.md),
                 TocaEntrance(
                   delayMs: 45,

@@ -10,6 +10,7 @@ import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../theme/pacoca_mascot.dart';
 import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_guide_widgets.dart';
 import '../widgets/toca_icons.dart';
 import '../widgets/toca_motion.dart';
 import 'alerts_screen.dart';
@@ -345,6 +346,20 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _openScreenHelp(BuildContext context, AppState state) =>
+      showTocaScreenHelpSheet(
+        context: context,
+        currentTabIndex: state.selectedTab,
+        highContrast: state.highContrast,
+        textScaleFactor: state.textScaleFactor,
+        reduceAnimations: state.reduceAnimations,
+        onHighContrastChanged: state.setHighContrast,
+        onTextScaleChanged: state.setTextScaleFactor,
+        onReduceAnimationsChanged: state.setReduceAnimations,
+        onSelectTab: state.selectTab,
+        onCompleteOrSkipTour: () => state.setGuideTourCompleted(true),
+      );
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -452,6 +467,8 @@ class _AppShellState extends State<AppShell> {
                         alignment: Alignment.centerLeft,
                         child: Text(
                           _titles[selected],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(
                                 fontFamily: granaBrandFontFamily,
@@ -513,6 +530,66 @@ class _AppShellState extends State<AppShell> {
                       TocaIconKind.bell,
                       size: 19,
                       color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: GranaSpacing.xs),
+              TocaEntrance(
+                delayMs: 135,
+                durationMs: 420,
+                slideY: -8,
+                beginScale: 0.82,
+                curve: GranaMotion.springSettle,
+                child: Semantics(
+                  button: true,
+                  label: 'Ajuda da tela ${_navItems[selected].label}',
+                  onTap: () => _openScreenHelp(context, state),
+                  child: ExcludeSemantics(
+                    child: GranaFocusRing(
+                      borderRadius: BorderRadius.circular(GranaRadius.pill),
+                      builder: (context, _, onFocusChange) => Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onFocusChange: onFocusChange,
+                        child: IconButton(
+                          key: const Key('shell_help_button'),
+                          tooltip: 'Ajuda da tela',
+                          onPressed: () => _openScreenHelp(context, state),
+                          constraints: const BoxConstraints.tightFor(
+                            width: GranaSpacing.alvoDeToque,
+                            height: GranaSpacing.alvoDeToque,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tokens.highContrast
+                                  ? scheme.surfaceContainerLow
+                                  : (isDark
+                                        ? Colors.white.withValues(alpha: 0.075)
+                                        : Colors.white),
+                              border: Border.all(
+                                color: tokens.highContrast
+                                    ? scheme.outline
+                                    : (isDark
+                                          ? Colors.white.withValues(alpha: 0.11)
+                                          : Colors.black.withValues(
+                                              alpha: 0.055,
+                                            )),
+                                width: tokens.highContrast ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.help_outline_rounded,
+                              size: 19,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1614,12 +1691,16 @@ class _MeuKantoFloatingDockState extends State<_MeuKantoFloatingDock>
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
-    final dockBorder = isDark
-        ? Colors.white.withValues(alpha: 0.14)
-        : Colors.white.withValues(alpha: 0.09);
-    final inactiveColor = isDark
-        ? const Color(0xFF9E9EA8)
-        : const Color(0xFFA0A0AC);
+    final dockBorder = tokens.highContrast
+        ? scheme.outline
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.09));
+    final inactiveColor = tokens.highContrast
+        ? const Color(0xFFE4E4EC)
+        : (isDark
+              ? const Color(0xFF9E9EA8)
+              : const Color(0xFFA0A0AC));
 
     final compactIcons = widget.compactIcons;
     final dockHeight = compactIcons ? 58.0 : 68.0;
@@ -1754,7 +1835,7 @@ class _MeuKantoFloatingDockState extends State<_MeuKantoFloatingDock>
                             ),
                             border: Border.all(
                               color: activeDockBorder,
-                              width: 1.0,
+                              width: tokens.highContrast ? 1.8 : 1.0,
                             ),
                           ),
                           child: Padding(
@@ -2349,10 +2430,8 @@ class _MeuKantoDockItem extends StatelessWidget {
                       ),
                     ),
                   ),
-                  AnimatedSize(
-                    duration: dur,
-                    curve: GranaMotion.silkyOut,
-                    child: compactIcons
+                  () {
+                    final labelChild = compactIcons
                         ? const SizedBox.shrink()
                         : Padding(
                             padding: const EdgeInsets.only(top: 3),
@@ -2377,8 +2456,16 @@ class _MeuKantoDockItem extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                          ),
-                  ),
+                          );
+                    if (dur == Duration.zero) {
+                      return labelChild;
+                    }
+                    return AnimatedSize(
+                      duration: dur,
+                      curve: GranaMotion.silkyOut,
+                      child: labelChild,
+                    );
+                  }(),
                 ],
               ),
             ),

@@ -27,6 +27,10 @@ class FilePreferencesStore implements PreferencesStore {
   bool _reduceAnimations = false;
   bool _highContrast = false;
   double _textScaleFactor = 1.0;
+  bool _guideTourCompleted = false;
+  bool _homeChecklistDismissed = false;
+  List<String> _guideChecklistSteps = const [];
+  List<String> _guideChecklistSuppressedSteps = const [];
 
   @override
   bool get hasLoadError => _loadFailed;
@@ -94,6 +98,24 @@ class FilePreferencesStore implements PreferencesStore {
       if (textScale is num) {
         _textScaleFactor = normalizeTextScaleFactor(textScale.toDouble());
       }
+      final tourCompleted = decoded['guideTourCompleted'];
+      if (tourCompleted is bool) {
+        _guideTourCompleted = tourCompleted;
+      }
+      final checklistDismissed = decoded['homeChecklistDismissed'];
+      if (checklistDismissed is bool) {
+        _homeChecklistDismissed = checklistDismissed;
+      }
+      final checklistSteps = decoded['guideChecklistSteps'];
+      if (checklistSteps is List) {
+        _guideChecklistSteps = normalizeChecklistStepIds(checklistSteps);
+      }
+      final suppressedSteps = decoded['guideChecklistSuppressedSteps'];
+      if (suppressedSteps is List) {
+        _guideChecklistSuppressedSteps = normalizeChecklistStepIds(
+          suppressedSteps,
+        );
+      }
     } catch (_) {
       // Preserve the file on disk and flag load error so startup can fail
       // closed when a PIN-wrapped vault key exists.
@@ -125,6 +147,10 @@ class FilePreferencesStore implements PreferencesStore {
       'reduceAnimations': _reduceAnimations,
       'highContrast': _highContrast,
       'textScaleFactor': _textScaleFactor,
+      'guideTourCompleted': _guideTourCompleted,
+      'homeChecklistDismissed': _homeChecklistDismissed,
+      'guideChecklistSteps': _guideChecklistSteps,
+      'guideChecklistSuppressedSteps': _guideChecklistSuppressedSteps,
     });
     _pendingWrite = _pendingWrite
         .catchError((_) {})
@@ -263,6 +289,44 @@ class FilePreferencesStore implements PreferencesStore {
   @override
   Future<void> writeTextScaleFactor(double value) async {
     _textScaleFactor = normalizeTextScaleFactor(value);
+    await _save();
+  }
+
+  @override
+  bool readGuideTourCompleted() => _guideTourCompleted;
+
+  @override
+  Future<void> writeGuideTourCompleted(bool value) async {
+    _guideTourCompleted = value;
+    await _save();
+  }
+
+  @override
+  bool readHomeChecklistDismissed() => _homeChecklistDismissed;
+
+  @override
+  Future<void> writeHomeChecklistDismissed(bool value) async {
+    _homeChecklistDismissed = value;
+    await _save();
+  }
+
+  @override
+  List<String> readGuideChecklistSteps() =>
+      List<String>.unmodifiable(_guideChecklistSteps);
+
+  @override
+  Future<void> writeGuideChecklistSteps(List<String> steps) async {
+    _guideChecklistSteps = normalizeChecklistStepIds(steps);
+    await _save();
+  }
+
+  @override
+  List<String> readGuideChecklistSuppressedSteps() =>
+      List<String>.unmodifiable(_guideChecklistSuppressedSteps);
+
+  @override
+  Future<void> writeGuideChecklistSuppressedSteps(List<String> steps) async {
+    _guideChecklistSuppressedSteps = normalizeChecklistStepIds(steps);
     await _save();
   }
 }
