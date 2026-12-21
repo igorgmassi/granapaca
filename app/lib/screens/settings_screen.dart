@@ -301,15 +301,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         : 'Instância própria';
     final modeColor = state.isLocalDeviceMode ? tokens.mata : scheme.primary;
 
+    final bottomSafeArea = MediaQuery.paddingOf(context).bottom;
+
     return TocaScrollFadeEdge(
       topHeight: 14,
       bottomHeight: 24,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           GranaSpacing.lg,
           GranaSpacing.md,
           GranaSpacing.lg,
-          GranaSpacing.xxl,
+          96.0 + bottomSafeArea,
         ),
         children: [
           // Editorial identity & vault mode card
