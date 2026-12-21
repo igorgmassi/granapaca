@@ -727,10 +727,18 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                     ),
                                   ),
                                 ),
+                              ],
+                            ),
+                            Wrap(
+                              spacing: GranaSpacing.xs,
+                              runSpacing: GranaSpacing.xs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              alignment: WrapAlignment.end,
+                              children: [
                                 if (exceeded || nearAlert)
                                   Container(
                                     margin: const EdgeInsets.only(
-                                      right: GranaSpacing.sm,
+                                      right: GranaSpacing.xs,
                                     ),
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
@@ -1707,6 +1715,7 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
   Widget build(BuildContext context) {
     final existing = widget.existingBudget;
     final hideValues = widget.state.hideValues;
+    final clampedThreshold = _alertThreshold.clamp(0.5, 1.0);
     return AlertDialog(
       key: const Key('budget_form_dialog'),
       title: Text(
@@ -1719,14 +1728,9 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
           children: [
             DropdownButtonFormField<SpendingCategory>(
               key: const Key('budget_category_dropdown'),
+              isExpanded: true,
               initialValue: _selectedCategory,
-              decoration: InputDecoration(
-                labelText: 'Categoria',
-                helperMaxLines: 2,
-                helperText: _isEditing
-                    ? 'A categoria é fixa para preservar o histórico.'
-                    : null,
-              ),
+              decoration: const InputDecoration(labelText: 'Categoria'),
               items: [
                 for (final c in SpendingCategory.values)
                   DropdownMenuItem(value: c, child: Text(c.label)),
@@ -1739,50 +1743,68 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
                       }
                     },
             ),
+            if (_isEditing) ...[
+              const SizedBox(height: 6),
+              Text(
+                'A categoria é fixa para preservar o histórico.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: GranaSpacing.md),
             TextField(
               key: const Key('budget_limit_field'),
               controller: _limitController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
               decoration: InputDecoration(
                 labelText: 'Limite mensal (R\$)',
                 prefixText: 'R\$ ',
-                hintText: _isEditing && hideValues
-                    ? 'Em branco mantém o atual'
-                    : 'Ex.: 500,00',
+                hintText: 'Ex.: 500,00',
+                helperMaxLines: 3,
+                helperText: _isEditing && hideValues
+                    ? 'Em branco mantém o limite atual.'
+                    : null,
               ),
             ),
             const SizedBox(height: GranaSpacing.md),
             Text(
-              'Alerta ao atingir ${(_alertThreshold * 100).round()}% do limite',
+              'Alerta ao atingir ${(clampedThreshold * 100).round()}% do limite',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
-            Semantics(
-              label: 'Percentual de alerta do orçamento',
-              value: '${(_alertThreshold * 100).round()} por cento',
-              child: Slider(
-                key: const Key('budget_threshold_slider'),
-                min: 0.5,
-                max: 0.95,
-                value: _alertThreshold.clamp(0.5, 0.95),
-                onChanged: (v) => setState(
-                  () => _alertThreshold = (v * 100).round() / 100.0,
-                ),
+            Slider(
+              key: const Key('budget_threshold_slider'),
+              min: 0.5,
+              max: 1.0,
+              divisions: 50,
+              label: '${(clampedThreshold * 100).round()}%',
+              semanticFormatterCallback: (v) =>
+                  '${(v * 100).round()} por cento',
+              value: clampedThreshold,
+              onChanged: (v) => setState(
+                () => _alertThreshold = (v * 100).round() / 100.0,
               ),
             ),
             if (_error != null) ...[
               const SizedBox(height: GranaSpacing.sm),
-              Text(
-                _error!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 12,
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],
@@ -1809,6 +1831,10 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
             ),
           ),
           onPressed: () {
+            if (!widget.state.canEditTransactions) {
+              setState(() => _error = AppState.offlineEditBlockedMessage);
+              return;
+            }
             final raw = _limitController.text.trim();
             final cents = (existing != null && hideValues && raw.isEmpty)
                 ? existing.limitCents
@@ -1822,7 +1848,7 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
             widget.state.upsertBudget(
               category: _selectedCategory,
               limitCents: cents,
-              alertThreshold: _alertThreshold,
+              alertThreshold: clampedThreshold,
             );
             Navigator.of(context).pop();
           },
@@ -1849,6 +1875,7 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
   late final TextEditingController _currentController;
   DateTime? _targetDate;
   String? _error;
+  bool _saving = false;
 
   bool get _isEditing => widget.existingGoal != null;
 
@@ -1907,6 +1934,9 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
             TextField(
               key: const Key('goal_name_field'),
               controller: _nameController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               decoration: const InputDecoration(
                 labelText: 'Nome da meta',
                 hintText: 'Ex.: Trocar bicicleta',
@@ -1916,15 +1946,20 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
             TextField(
               key: const Key('goal_target_field'),
               controller: _targetController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
               decoration: InputDecoration(
                 labelText: 'Valor alvo (R\$)',
                 prefixText: 'R\$ ',
-                hintText: _isEditing && hideValues
-                    ? 'Em branco mantém o atual'
-                    : 'Ex.: 3.000,00',
+                hintText: 'Ex.: 3.000,00',
+                helperMaxLines: 3,
+                helperText: _isEditing && hideValues
+                    ? 'Em branco mantém o valor alvo atual.'
+                    : null,
               ),
             ),
             const SizedBox(height: GranaSpacing.md),
@@ -1999,11 +2034,14 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
             ),
             if (_error != null) ...[
               const SizedBox(height: GranaSpacing.sm),
-              Text(
-                _error!,
-                style: TextStyle(
-                  color: scheme.error,
-                  fontSize: 12,
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: scheme.error,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],
@@ -2018,7 +2056,7 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
               GranaSpacing.alvoDeToque,
             ),
           ),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancelar'),
         ),
         FilledButton(
@@ -2029,54 +2067,127 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
               GranaSpacing.alvoDeToque,
             ),
           ),
-          onPressed: () {
-            final name = _nameController.text.trim();
-            final rawTarget = _targetController.text.trim();
-            final targetCents = (existing != null && hideValues && rawTarget.isEmpty)
-                ? existing.targetCents
-                : parseBrlToCents(rawTarget);
-            if (name.isEmpty) {
-              setState(() => _error = 'Informe o nome da meta.');
-              return;
-            }
-            if (targetCents == null || targetCents <= 0) {
-              setState(() => _error = 'Informe um valor alvo maior que zero.');
-              return;
-            }
-            if (existing != null) {
-              final wasLinkedToReserve =
-                  widget.state.emergencyReserveReport.linkedGoalId ==
-                  existing.id;
-              final unchanged =
-                  name == existing.name &&
-                  targetCents == existing.targetCents &&
-                  _targetDate == existing.targetDate;
-              if (!unchanged) {
-                final updated = widget.state.addGoal(
-                  name: name,
-                  targetCents: targetCents,
-                  currentCents: existing.currentCents,
-                  targetDate: _targetDate,
-                );
-                if (updated == null) return;
-                widget.state.deleteGoal(existing.id);
-                if (wasLinkedToReserve) {
-                  widget.state.configureEmergencyReserve(
-                    linkedGoalId: updated.id,
-                  );
-                }
-              }
-            } else {
-              final currentCents = parseBrlToCents(_currentController.text) ?? 0;
-              widget.state.addGoal(
-                name: name,
-                targetCents: targetCents,
-                currentCents: currentCents < 0 ? 0 : currentCents,
-                targetDate: _targetDate,
-              );
-            }
-            Navigator.of(context).pop();
-          },
+          onPressed: _saving
+              ? null
+              : () async {
+                  final navigator = Navigator.of(context);
+                  if (!widget.state.canEditTransactions) {
+                    setState(
+                      () => _error = AppState.offlineEditBlockedMessage,
+                    );
+                    return;
+                  }
+                  final name = _nameController.text.trim();
+                  final rawTarget = _targetController.text.trim();
+                  final targetCents =
+                      (existing != null && hideValues && rawTarget.isEmpty)
+                      ? existing.targetCents
+                      : parseBrlToCents(rawTarget);
+                  if (name.isEmpty) {
+                    setState(() => _error = 'Informe o nome da meta.');
+                    return;
+                  }
+                  if (targetCents == null || targetCents <= 0) {
+                    setState(
+                      () => _error = 'Informe um valor alvo maior que zero.',
+                    );
+                    return;
+                  }
+                  if (existing != null) {
+                    final wasLinkedToReserve =
+                        widget.state.emergencyReserveReport.linkedGoalId ==
+                        existing.id;
+                    final unchanged =
+                        name == existing.name &&
+                        targetCents == existing.targetCents &&
+                        _targetDate == existing.targetDate;
+                    if (!unchanged) {
+                      if (widget.state.isServerMode) {
+                        setState(() {
+                          _saving = true;
+                          _error = null;
+                        });
+                        widget.state.clearLastMutationError();
+                        final created = widget.state.addGoal(
+                          name: name,
+                          targetCents: targetCents,
+                          currentCents: existing.currentCents,
+                          targetDate: _targetDate,
+                        );
+                        if (created == null) {
+                          if (mounted) {
+                            setState(() {
+                              _saving = false;
+                              _error = AppState.offlineEditBlockedMessage;
+                            });
+                          }
+                          return;
+                        }
+                        await widget.state.flushPendingMutations();
+                        if (!mounted) return;
+                        final serverError = widget.state.lastMutationError;
+                        if (serverError != null) {
+                          setState(() {
+                            _saving = false;
+                            _error = serverError;
+                          });
+                          return;
+                        }
+                        final persisted = widget.state.goals
+                            .where(
+                              (g) =>
+                                  g.id != existing.id &&
+                                  g.name == name &&
+                                  g.targetCents == targetCents &&
+                                  g.currentCents == existing.currentCents &&
+                                  g.targetDate == _targetDate,
+                            )
+                            .lastOrNull;
+                        if (persisted == null) {
+                          setState(() {
+                            _saving = false;
+                            _error =
+                                'Não foi possível confirmar a nova meta no '
+                                'servidor.';
+                          });
+                          return;
+                        }
+                        widget.state.deleteGoal(existing.id);
+                        if (wasLinkedToReserve) {
+                          widget.state.configureEmergencyReserve(
+                            linkedGoalId: persisted.id,
+                          );
+                        }
+                      } else {
+                        final updated = widget.state.addGoal(
+                          name: name,
+                          targetCents: targetCents,
+                          currentCents: existing.currentCents,
+                          targetDate: _targetDate,
+                        );
+                        if (updated == null) return;
+                        widget.state.deleteGoal(existing.id);
+                        if (wasLinkedToReserve) {
+                          widget.state.configureEmergencyReserve(
+                            linkedGoalId: updated.id,
+                          );
+                        }
+                      }
+                    }
+                  } else {
+                    final currentCents =
+                        parseBrlToCents(_currentController.text) ?? 0;
+                    widget.state.addGoal(
+                      name: name,
+                      targetCents: targetCents,
+                      currentCents: currentCents < 0 ? 0 : currentCents,
+                      targetDate: _targetDate,
+                    );
+                  }
+                  if (mounted) {
+                    navigator.pop();
+                  }
+                },
           child: Text(_isEditing ? 'Salvar alterações' : 'Criar meta'),
         ),
       ],

@@ -344,6 +344,7 @@ void main() {
         tester,
         state,
         textScale: 2.0,
+        surfaceSize: const Size(360, 800),
       );
 
       final editBtn = find.byKey(Key('edit_goal_${initialGoal.id}'));
@@ -357,8 +358,20 @@ void main() {
         findsNothing,
       );
       expect(
+        find.descendant(of: dialog, matching: find.textContaining('2400')),
+        findsNothing,
+      );
+      expect(
         find.descendant(of: dialog, matching: find.textContaining('6.000')),
         findsNothing,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.textContaining('6000')),
+        findsNothing,
+      );
+      expect(
+        find.text('Em branco mantém o valor alvo atual.'),
+        findsOneWidget,
       );
       await _captureEvidenceIfRequested(
         tester,
@@ -377,6 +390,51 @@ void main() {
       expect(updated.targetCents, initialGoal.targetCents);
       expect(updated.currentCents, initialGoal.currentCents);
       expect(updated.targetDate, initialGoal.targetDate);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'budget card renders without overflow at 360x800 2.0x and keeps hidden limit when blank',
+    (tester) async {
+      final state = AppState(
+        preferencesStore: InMemoryPreferencesStore()..writeHideValues(true),
+        initialMode: AppMode.demo,
+      );
+      final initialBudget = state.budgets.firstWhere(
+        (b) => b.category == SpendingCategory.food,
+      );
+      await _pumpPlanning(
+        tester,
+        state,
+        textScale: 2.0,
+        surfaceSize: const Size(360, 800),
+      );
+
+      final editBtn = find.byKey(Key('edit_budget_${initialBudget.id}'));
+      await _scrollTo(tester, editBtn);
+      await tester.tap(editBtn);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('A categoria é fixa para preservar o histórico.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Em branco mantém o limite atual.'),
+        findsOneWidget,
+      );
+      final slider = tester.widget<Slider>(
+        find.byKey(const Key('budget_threshold_slider')),
+      );
+      slider.onChanged!(0.9);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('budget_save_button')));
+      await tester.pumpAndSettle();
+
+      final updated = state.budgets.firstWhere((b) => b.id == initialBudget.id);
+      expect(updated.limitCents, initialBudget.limitCents);
+      expect(updated.alertThreshold, 0.9);
       expect(tester.takeException(), isNull);
     },
   );
