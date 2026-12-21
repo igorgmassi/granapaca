@@ -807,7 +807,9 @@ class _AppShellState extends State<AppShell> {
               ? _DraggablePacocaOverlay(
                   selectedTabIndex: selected,
                   showFloatingPacoca:
-                      state.floatingPacocaEnabled && selected != 3,
+                      state.floatingPacocaEnabled &&
+                      selected != 3 &&
+                      selected != 4,
                   pendingCount: state.pendingAssistantSuggestions.length,
                   topParkingClearance: topParkingClearance,
                   bottomParkingClearance: bottomParkingClearance,
@@ -1225,11 +1227,14 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
   }
 
   Offset _resolveDismissCenter(double maxW, double maxH) {
-    final targetBox =
-        widget.dismissTargetKey.currentContext?.findRenderObject()
-            as RenderBox?;
-    final overlayBox =
-        _overlayKey.currentContext?.findRenderObject() as RenderBox?;
+    final targetContext = widget.dismissTargetKey.currentContext;
+    final overlayContext = _overlayKey.currentContext;
+    final targetBox = targetContext != null && targetContext.mounted
+        ? targetContext.findRenderObject() as RenderBox?
+        : null;
+    final overlayBox = overlayContext != null && overlayContext.mounted
+        ? overlayContext.findRenderObject() as RenderBox?
+        : null;
     if (targetBox != null &&
         targetBox.hasSize &&
         overlayBox != null &&
@@ -1247,14 +1252,20 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.showFloatingPacoca) return widget.child;
-
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (!widget.showFloatingPacoca) {
+          return Stack(
+            key: _overlayKey,
+            fit: StackFit.expand,
+            clipBehavior: Clip.none,
+            children: [widget.child],
+          );
+        }
         final maxW = constraints.maxWidth;
         final maxH = constraints.maxHeight;
         final minX = _edgeMargin;
