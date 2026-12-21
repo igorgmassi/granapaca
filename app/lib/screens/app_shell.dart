@@ -29,6 +29,43 @@ import 'spending_screen.dart';
 
 typedef _PacocaDragState = ({bool dragging, bool overDismiss});
 
+class _SelectTabIntent extends Intent {
+  const _SelectTabIntent(this.index);
+
+  final int index;
+}
+
+class _FocusExtratoSearchIntent extends Intent {
+  const _FocusExtratoSearchIntent();
+}
+
+class _NewEntryIntent extends Intent {
+  const _NewEntryIntent();
+}
+
+class _EscapeOverlayIntent extends Intent {
+  const _EscapeOverlayIntent();
+}
+
+class _GuardedCallbackAction<T extends Intent> extends Action<T> {
+  _GuardedCallbackAction({
+    required this.isEnabledCallback,
+    required this.onInvokeCallback,
+  });
+
+  final bool Function() isEnabledCallback;
+  final void Function(T intent) onInvokeCallback;
+
+  @override
+  bool isEnabled(T intent) => isEnabledCallback();
+
+  @override
+  Object? invoke(T intent) {
+    onInvokeCallback(intent);
+    return null;
+  }
+}
+
 /// Responsive application shell with DemoBanner / OfflineBanner,
 /// MeuKanto-inspired floating pill dock (mobile) / NavigationRail (desktop),
 /// Iconsax-styled Linear/Bold icons, hide-values toggle, quick actions sheet,
@@ -42,11 +79,16 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final GlobalKey _centerActionOrbKey = GlobalKey();
+  final FocusNode _shellFocusNode = FocusNode(
+    debugLabel: 'app_shell_shortcuts',
+    skipTraversal: true,
+  );
   final ValueNotifier<_PacocaDragState> _pacocaDragNotifier =
       ValueNotifier<_PacocaDragState>((dragging: false, overDismiss: false));
 
   @override
   void dispose() {
+    _shellFocusNode.dispose();
     _pacocaDragNotifier.dispose();
     super.dispose();
   }
@@ -344,6 +386,123 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
     );
+  }
+
+  static const Map<ShortcutActivator, Intent> _shellShortcuts = {
+    SingleActivator(LogicalKeyboardKey.digit1, includeRepeats: false):
+        _SelectTabIntent(0),
+    SingleActivator(LogicalKeyboardKey.numpad1, includeRepeats: false):
+        _SelectTabIntent(0),
+    SingleActivator(LogicalKeyboardKey.digit2, includeRepeats: false):
+        _SelectTabIntent(1),
+    SingleActivator(LogicalKeyboardKey.numpad2, includeRepeats: false):
+        _SelectTabIntent(1),
+    SingleActivator(LogicalKeyboardKey.digit3, includeRepeats: false):
+        _SelectTabIntent(2),
+    SingleActivator(LogicalKeyboardKey.numpad3, includeRepeats: false):
+        _SelectTabIntent(2),
+    SingleActivator(LogicalKeyboardKey.digit4, includeRepeats: false):
+        _SelectTabIntent(3),
+    SingleActivator(LogicalKeyboardKey.numpad4, includeRepeats: false):
+        _SelectTabIntent(3),
+    SingleActivator(LogicalKeyboardKey.digit5, includeRepeats: false):
+        _SelectTabIntent(4),
+    SingleActivator(LogicalKeyboardKey.numpad5, includeRepeats: false):
+        _SelectTabIntent(4),
+    SingleActivator(LogicalKeyboardKey.slash, includeRepeats: false):
+        _FocusExtratoSearchIntent(),
+    SingleActivator(LogicalKeyboardKey.numpadDivide, includeRepeats: false):
+        _FocusExtratoSearchIntent(),
+    CharacterActivator('/', includeRepeats: false):
+        _FocusExtratoSearchIntent(),
+    SingleActivator(LogicalKeyboardKey.keyN, includeRepeats: false):
+        _NewEntryIntent(),
+    SingleActivator(
+      LogicalKeyboardKey.keyN,
+      shift: true,
+      includeRepeats: false,
+    ): _NewEntryIntent(),
+    SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+        _EscapeOverlayIntent(),
+  };
+
+  bool get _isTextInputFocused {
+    final primaryContext = FocusManager.instance.primaryFocus?.context;
+    if (primaryContext == null || !primaryContext.mounted) return false;
+    if (primaryContext.widget is EditableText) return true;
+    return primaryContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool get _isCurrentRouteActive =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  bool _canRunNavigationShortcut(AppState state) =>
+      _isCurrentRouteActive && !state.appLock.isLocked && !_isTextInputFocused;
+
+  static FocusNode? _findEditableFocusNode(Element root) {
+    FocusNode? found;
+    void visit(Element element) {
+      if (found != null) return;
+      final widget = element.widget;
+      if (widget is EditableText) {
+        found = widget.focusNode;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    visit(root);
+    return found;
+  }
+
+  static bool _requestHistorySearchFocus(Element root) {
+    FocusNode? targetNode;
+    void visit(Element element) {
+      final widget = element.widget;
+      if (widget is TextField &&
+          widget.key == const Key('history_search_field')) {
+        final node = widget.focusNode ?? _findEditableFocusNode(element);
+        if (node != null && node.canRequestFocus) {
+          targetNode = node;
+        }
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    visit(root);
+    if (targetNode == null) return false;
+    targetNode!.requestFocus();
+    return true;
+  }
+
+  void _focusHistorySearch(AppState state) {
+    if (state.selectedTab == 1) {
+      final root = context;
+      if (root is Element) {
+        _requestHistorySearchFocus(root);
+      }
+      return;
+    }
+    state.selectTab(1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isCurrentRouteActive || state.appLock.isLocked) return;
+      final root = context;
+      if (root is Element) {
+        _requestHistorySearchFocus(root);
+      }
+    });
+  }
+
+  void _handleEscape() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.maybePop();
+      return;
+    }
+    if (_isTextInputFocused) {
+      _shellFocusNode.requestFocus();
+    }
   }
 
   Future<void> _openScreenHelp(BuildContext context, AppState state) =>
@@ -802,7 +961,7 @@ class _AppShellState extends State<AppShell> {
               : null,
         );
 
-        return TocaAmbientBackdrop(
+        final shellContent = TocaAmbientBackdrop(
           child: isCompact
               ? _DraggablePacocaOverlay(
                   selectedTabIndex: selected,
@@ -836,6 +995,43 @@ class _AppShellState extends State<AppShell> {
                   child: scaffold,
                 )
               : scaffold,
+        );
+
+        final isLocked = state.appLock.isLocked;
+        return Shortcuts(
+          shortcuts: _shellShortcuts,
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              _SelectTabIntent: _GuardedCallbackAction<_SelectTabIntent>(
+                isEnabledCallback: () => _canRunNavigationShortcut(state),
+                onInvokeCallback: (intent) => state.selectTab(intent.index),
+              ),
+              _FocusExtratoSearchIntent:
+                  _GuardedCallbackAction<_FocusExtratoSearchIntent>(
+                    isEnabledCallback: () => _canRunNavigationShortcut(state),
+                    onInvokeCallback: (_) => _focusHistorySearch(state),
+                  ),
+              _NewEntryIntent: _GuardedCallbackAction<_NewEntryIntent>(
+                isEnabledCallback: () => _canRunNavigationShortcut(state),
+                onInvokeCallback: (_) => showCashEntrySheet(context),
+              ),
+              _EscapeOverlayIntent:
+                  _GuardedCallbackAction<_EscapeOverlayIntent>(
+                    isEnabledCallback: () =>
+                        mounted &&
+                        !state.appLock.isLocked &&
+                        (Navigator.of(context).canPop() || _isTextInputFocused),
+                    onInvokeCallback: (_) => _handleEscape(),
+                  ),
+            },
+            child: Focus(
+              focusNode: _shellFocusNode,
+              autofocus: !isLocked,
+              canRequestFocus: !isLocked,
+              skipTraversal: true,
+              child: shellContent,
+            ),
+          ),
         );
       },
     );
