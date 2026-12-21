@@ -51,3 +51,9 @@ As migrações novas rodam na subida, e os volumes e segredos continuam os mesmo
 ## Backup cifrado
 
 Para configurar cópias diárias cifradas fora da máquina com `restic` e testar a restauração em máquina nova, siga [BACKUP.md](BACKUP.md).
+
+## Guias de implantação e acesso
+
+- [DEPLOY-GRATUITO.md](DEPLOY-GRATUITO.md) — passo a passo para hospedar a API `.NET 10` + `PostgreSQL 18` com custo gratuito ou baixo (Oracle Cloud Always Free, imagem no `ghcr.io`, Tailscale, atualizações e backup).
+- [TAILSCALE.md](TAILSCALE.md) — acesso privado pela *tailnet* (`tailscale serve`) e proxy reverso opcional com Caddy.
+- [BACKUP.md](BACKUP.md) — backup diário cifrado com `restic` e teste de restauração.
