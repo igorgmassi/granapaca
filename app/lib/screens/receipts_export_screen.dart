@@ -10,6 +10,7 @@ import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../storage/encrypted_cache.dart';
+import '../storage/file_transfer_helper.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 
@@ -47,6 +48,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   bool _submittingServer = false;
 
   String? _exportFormatLabel;
+  String? _exportFileName;
+  String? _exportMimeType;
   String? _exportPreview;
   bool _revealExportPreview = false;
 
@@ -208,11 +211,18 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateIrpfExport(AppState state, String format) async {
-    final content = await state.generateIrpfExport(format);
+    final normalized = switch (format.trim().toLowerCase()) {
+      'csv' => 'csv',
+      'html' => 'html',
+      _ => 'json',
+    };
+    final year = state.selectedIrpfYear;
+    final content = await state.generateIrpfExport(normalized);
     if (!mounted) return;
     setState(() {
-      _exportFormatLabel =
-          'Dossiê IRPF ${state.selectedIrpfYear} (${format.toUpperCase()})';
+      _exportFormatLabel = 'Dossiê IRPF $year (${normalized.toUpperCase()})';
+      _exportFileName = 'granapaca-irpf-$year.$normalized';
+      _exportMimeType = inferMimeTypeFromFileName(_exportFileName!);
       _exportPreview = content;
       _revealExportPreview = false;
     });
@@ -236,8 +246,13 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       );
     }
     if (!mounted) return;
+    final now = DateTime.now();
+    final dateTag =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
     setState(() {
       _exportFormatLabel = 'CSV (RFC 4180)';
+      _exportFileName = 'granapaca-transacoes-$dateTag.csv';
+      _exportMimeType = 'text/csv; charset=utf-8';
       _exportPreview = csv;
       _revealExportPreview = false;
     });
@@ -284,11 +299,39 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       jsonText = buildLocalBackup();
     }
     if (!mounted) return;
+    final now = DateTime.now();
+    final dateTag =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
     setState(() {
       _exportFormatLabel = 'Backup JSON completo';
+      _exportFileName = 'granapaca-backup-$dateTag.json';
+      _exportMimeType = 'application/json; charset=utf-8';
       _exportPreview = jsonText;
       _revealExportPreview = false;
     });
+  }
+
+  Future<void> _downloadExportPreview() async {
+    final content = _exportPreview;
+    if (content == null || content.isEmpty) return;
+    final fileName = _exportFileName ?? 'granapaca-export.txt';
+    final mimeType = _exportMimeType ?? inferMimeTypeFromFileName(fileName);
+    try {
+      final result = await saveTextFile(
+        fileName: fileName,
+        content: content,
+        mimeType: mimeType,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(describeFileSaveSuccess(result))),
+      );
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message)),
+      );
+    }
   }
 
   Future<void> _openImportDialog(BuildContext context, AppState state) {
@@ -917,41 +960,78 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                             ),
                             if (_exportPreview != null) ...[
                               const SizedBox(height: GranaSpacing.lg),
-                              Wrap(
-                                alignment: WrapAlignment.spaceBetween,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 8,
-                                runSpacing: 4,
-                                children: [
-                                  Text(
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final stackHeader =
+                                      MediaQuery.textScalerOf(context).scale(1.0) >=
+                                          1.5 ||
+                                      constraints.maxWidth < 460;
+                                  final title = Text(
                                     'Prévia: $_exportFormatLabel',
+                                    key: const Key('export_preview_title'),
+                                    softWrap: true,
                                     style: textTheme.labelLarge?.copyWith(
                                       fontFamily: granaBrandFontFamily,
                                       fontWeight: FontWeight.w700,
                                     ),
-                                  ),
-                                  TextButton.icon(
-                                    key: const Key('export_copy_button'),
-                                    onPressed: () async {
-                                      await Clipboard.setData(
-                                        ClipboardData(text: _exportPreview!),
-                                      );
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            '$_exportFormatLabel copiado para a '
-                                            'área de transferência.',
-                                          ),
+                                  );
+                                  final actions = Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      FilledButton.tonalIcon(
+                                        key: const Key('export_download_button'),
+                                        onPressed: _downloadExportPreview,
+                                        icon: const Icon(
+                                          Icons.download_rounded,
+                                          size: 18,
                                         ),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.copy_rounded),
-                                    label: const Text('Copiar'),
-                                  ),
-                                ],
+                                        label: const Text('Baixar arquivo'),
+                                      ),
+                                      TextButton.icon(
+                                        key: const Key('export_copy_button'),
+                                        onPressed: () async {
+                                          await Clipboard.setData(
+                                            ClipboardData(text: _exportPreview!),
+                                          );
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                '$_exportFormatLabel copiado para a '
+                                                'área de transferência.',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        icon: const Icon(Icons.copy_rounded),
+                                        label: const Text('Copiar'),
+                                      ),
+                                    ],
+                                  );
+                                  if (stackHeader) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        title,
+                                        const SizedBox(height: GranaSpacing.xs),
+                                        actions,
+                                      ],
+                                    );
+                                  }
+                                  return Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(child: title),
+                                      const SizedBox(width: GranaSpacing.sm),
+                                      Flexible(child: actions),
+                                    ],
+                                  );
+                                },
                               ),
                               const SizedBox(height: GranaSpacing.xs),
                               if (state.hideValues && !_revealExportPreview)
@@ -983,8 +1063,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                             child: Text(
                                               'Prévia ocultada porque o modo '
                                               '"Esconder valores" está ativo. '
-                                              'Você ainda pode copiar o conteúdo '
-                                              'ou revelar temporariamente.',
+                                              'Você ainda pode baixar, copiar '
+                                              'o conteúdo ou revelar temporariamente.',
                                               style: TextStyle(fontSize: 13),
                                             ),
                                           ),
@@ -1059,8 +1139,41 @@ class _RestoreBackupDialog extends StatefulWidget {
 
 class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
   final TextEditingController _controller = TextEditingController();
+  String? _selectedFileLabel;
   String? _error;
   bool _restoring = false;
+
+  Future<void> _pickBackupFile() async {
+    setState(() => _error = null);
+    try {
+      final picked = await fileTransferDriver.pickFile(
+        allowedExtensions: const ['.json'],
+        maxBytes: maxStatementFileBytes,
+      );
+      if (picked == null || !mounted) return;
+      validateFileExtension(picked.fileName, const ['.json']);
+      validateFileSize(picked.bytes.length, maxStatementFileBytes);
+      final text = picked.decodeUtf8();
+      if (text.trim().isEmpty) {
+        throw const FileTransferException(
+          code: 'empty_file',
+          message: 'O arquivo selecionado está vazio.',
+        );
+      }
+      setState(() {
+        _controller.text = text;
+        _selectedFileLabel =
+            '${picked.fileName} (${formatByteSizePtBr(picked.bytes.length)})';
+      });
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _controller.clear();
+        _selectedFileLabel = null;
+        _error = error.message;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -1115,19 +1228,41 @@ class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'Cole o JSON gerado anteriormente pelo botão "Gerar Backup '
-                'JSON". Todos os bancos, contas, transações, regras, '
-                'orçamentos e metas serão restaurados e salvos cifrados neste '
-                'aparelho.',
+                'Selecione um arquivo JSON gerado pelo botão "Gerar Backup '
+                'JSON" ou cole o conteúdo abaixo. Todos os bancos, contas, '
+                'transações, regras, orçamentos e metas serão restaurados e '
+                'salvos cifrados neste aparelho.',
                 style: TextStyle(fontSize: 13),
               ),
               const SizedBox(height: GranaSpacing.md),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const Key('restore_backup_pick_file_button'),
+                  onPressed: _restoring ? null : _pickBackupFile,
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: const Text('Escolher arquivo JSON'),
+                ),
+              ),
+              if (_selectedFileLabel != null) ...[
+                const SizedBox(height: GranaSpacing.xs),
+                Text(
+                  'Arquivo selecionado: $_selectedFileLabel',
+                  key: const Key('restore_backup_selected_file_label'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: GranaSpacing.sm),
               TextField(
                 key: const Key('restore_backup_json_field'),
                 controller: _controller,
                 maxLines: 7,
                 decoration: const InputDecoration(
-                  labelText: 'Conteúdo do Backup JSON',
+                  labelText: 'Conteúdo do Backup JSON (ou cole aqui)',
                   hintText: 'Cole o JSON do backup aqui...',
                 ),
               ),
@@ -1176,7 +1311,51 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
   final TextEditingController _controller = TextEditingController();
   List<Transaction> _preview = const [];
   String? _selectedAccountId;
+  String? _selectedFileLabel;
   String? _error;
+
+  Future<void> _pickStatementFile(String fallbackAccountId) async {
+    setState(() => _error = null);
+    try {
+      final picked = await fileTransferDriver.pickFile(
+        allowedExtensions: const ['.ofx', '.csv', '.txt'],
+        maxBytes: maxStatementFileBytes,
+      );
+      if (picked == null || !mounted) return;
+      validateFileExtension(picked.fileName, const ['.ofx', '.csv', '.txt']);
+      validateFileSize(picked.bytes.length, maxStatementFileBytes);
+      final text = picked.decodeUtf8(allowLatin1Fallback: true);
+      if (text.trim().isEmpty) {
+        throw const FileTransferException(
+          code: 'empty_file',
+          message: 'O arquivo selecionado está vazio.',
+        );
+      }
+      final accounts = _selectableAccounts(widget.state);
+      final resolvedAccountId =
+          accounts.any((a) => a.id == _selectedAccountId)
+          ? _selectedAccountId!
+          : fallbackAccountId;
+      final parsed = parseStatementImport(text, accountId: resolvedAccountId);
+      setState(() {
+        _controller.text = text;
+        _selectedFileLabel =
+            '${picked.fileName} (${formatByteSizePtBr(picked.bytes.length)})';
+        _preview = parsed;
+        _error = parsed.isEmpty
+            ? 'Nenhuma transação reconhecida neste arquivo. Confira o formato OFX ou CSV (data,descrição,valor).'
+            : null;
+      });
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _controller.clear();
+        _selectedFileLabel = null;
+        _preview = const [];
+        _error = error.message;
+      });
+    }
+  }
 
   List<Account> _selectableAccounts(AppState state) {
     final all = state.originalDataset.accounts;
@@ -1253,9 +1432,8 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
                 ),
                 child: Text(
                   'Passo rápido: no app ou site do banco, exporte o extrato '
-                  'em OFX ou CSV, abra o arquivo, copie todo o texto e cole '
-                  'abaixo. Toque em "Pré-visualizar" para conferir antes de '
-                  'importar.',
+                  'em OFX ou CSV, escolha o arquivo abaixo (ou cole o texto) '
+                  'e confira a prévia antes de importar.',
                   style: TextStyle(
                     fontFamily: granaUiFontFamily,
                     fontSize: 12,
@@ -1291,12 +1469,34 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
                 ),
               ],
               const SizedBox(height: GranaSpacing.md),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const Key('import_statement_pick_file_button'),
+                  onPressed: () => _pickStatementFile(targetAccountId),
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: const Text('Escolher arquivo OFX / CSV'),
+                ),
+              ),
+              if (_selectedFileLabel != null) ...[
+                const SizedBox(height: GranaSpacing.xs),
+                Text(
+                  'Arquivo selecionado: $_selectedFileLabel',
+                  key: const Key('import_statement_selected_file_label'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: GranaSpacing.sm),
               TextField(
                 key: const Key('import_statement_field'),
                 controller: _controller,
                 maxLines: 6,
                 decoration: const InputDecoration(
-                  labelText: 'Conteúdo OFX ou CSV',
+                  labelText: 'Conteúdo OFX ou CSV (ou cole aqui)',
                   hintText:
                       '2026-03-26,Mercado Bairro,-45.90\n'
                       '2026-03-27,Padaria Central,-18.50',
