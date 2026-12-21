@@ -67,6 +67,21 @@ class ServerReceipt {
   final DateTime createdAt;
   final List<ServerReceiptItem> items;
 
+  ServerReceipt copyWith({String? transactionId}) => ServerReceipt(
+    id: id,
+    transactionId: transactionId ?? this.transactionId,
+    fileName: fileName,
+    contentType: contentType,
+    fileSizeBytes: fileSizeBytes,
+    hasStoredFile: hasStoredFile,
+    nfceAccessKey: nfceAccessKey,
+    issuerName: issuerName,
+    issuedOn: issuedOn,
+    totalCents: totalCents,
+    createdAt: createdAt,
+    items: items,
+  );
+
   factory ServerReceipt.fromJson(Map<String, dynamic> json) {
     final rawItems = (json['items'] as List<dynamic>?) ?? const [];
     return ServerReceipt(
@@ -364,9 +379,12 @@ class ReportsReceiptsClient {
         .first
         .trim()
         .toLowerCase();
-    final contentType = (rawContentType != null && rawContentType.isNotEmpty)
+    final candidateType = (rawContentType != null && rawContentType.isNotEmpty)
         ? rawContentType
-        : (fallbackContentType ?? inferMimeTypeFromFileName(resolvedName));
+        : (fallbackContentType?.split(';').first.trim().toLowerCase() ?? '');
+    final contentType = allowedReceiptContentTypes.contains(candidateType)
+        ? candidateType
+        : 'application/octet-stream';
 
     return DownloadedReceiptFile(
       fileName: resolvedName,
@@ -422,34 +440,46 @@ class ReportsReceiptsClient {
     final media = contentType.split(';').first.trim().toLowerCase();
     if (allowedReceiptContentTypes.contains(media)) return media;
     if (media == 'image/jpg') return 'image/jpeg';
-    final inferred = inferMimeTypeFromFileName(fileName)
-        .split(';')
-        .first
-        .trim()
-        .toLowerCase();
-    return inferred;
+    if (media.isEmpty || media == 'application/octet-stream') {
+      return inferMimeTypeFromFileName(fileName)
+          .split(';')
+          .first
+          .trim()
+          .toLowerCase();
+    }
+    return media;
   }
 
   String? _extractFileNameFromDisposition(String? header) {
     if (header == null || header.trim().isEmpty) return null;
     final utf8Match = RegExp(
-      r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)",
+      r"(?:^|;)\s*filename\*\s*=\s*utf-8''([^;]+)",
+      caseSensitive: false,
     ).firstMatch(header);
     if (utf8Match != null) {
       final raw = utf8Match.group(1)?.trim() ?? '';
       if (raw.isNotEmpty) {
         try {
-          return Uri.decodeComponent(raw);
+          final decoded = Uri.decodeComponent(raw).trim();
+          if (decoded.isNotEmpty) return decoded;
         } catch (_) {
           return raw;
         }
       }
     }
-    final plainMatch = RegExp(
-      r'filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\s]+)',
+    final plainQuoted = RegExp(
+      r'(?:^|;)\s*filename\s*=\s*"([^"]*)"',
       caseSensitive: false,
     ).firstMatch(header);
-    final value = (plainMatch?.group(1) ?? plainMatch?.group(2))?.trim();
+    if (plainQuoted != null) {
+      final value = plainQuoted.group(1)?.trim() ?? '';
+      return value.isEmpty ? null : value;
+    }
+    final plainToken = RegExp(
+      r'(?:^|;)\s*filename\s*=\s*([^;\s"]+)',
+      caseSensitive: false,
+    ).firstMatch(header);
+    final value = plainToken?.group(1)?.trim();
     return (value == null || value.isEmpty) ? null : value;
   }
 
@@ -459,7 +489,9 @@ class ReportsReceiptsClient {
         trimmed == '.' ||
         trimmed == '..' ||
         trimmed.contains('/') ||
-        trimmed.contains('\\')) {
+        trimmed.contains('\\') ||
+        trimmed.contains('%') ||
+        RegExp(r'[\x00-\x1F\x7F]').hasMatch(trimmed)) {
       throw const ApiException(
         code: 'invalid_path_segment',
         message: 'Identificador de comprovante inválido.',

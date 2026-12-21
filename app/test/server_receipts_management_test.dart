@@ -381,6 +381,60 @@ void main() {
       final file = await client.downloadReceipt('rcpt-ok', fallbackFileName: 'ok.pdf');
       expect(file.fileName, equals('ok.pdf'));
       expect(binary.uris, hasLength(2));
+
+      binary.queue.add(
+        BinaryHttpResponse(
+          statusCode: 200,
+          headers: const {
+            'content-type': 'text/html; charset=utf-8',
+            'content-disposition':
+                'attachment; otherfilename="bad.txt"; filename=""',
+          },
+          bytes: Uint8List.fromList(utf8.encode('<html></html>')),
+        ),
+      );
+      final sanitized = await client.downloadReceipt(
+        'rcpt-safe',
+        fallbackFileName: 'safe.pdf',
+      );
+      expect(sanitized.fileName, equals('safe.pdf'));
+      expect(sanitized.contentType, equals('application/octet-stream'));
+
+      binary.queue.add(
+        BinaryHttpResponse(
+          statusCode: 200,
+          headers: const {
+            'content-type': 'image/png',
+            'content-disposition':
+                "attachment; FILENAME*=utf-8''nota%20fiscal.png",
+          },
+          bytes: Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47]),
+        ),
+      );
+      final rfc5987 = await client.downloadReceipt('rcpt-rfc');
+      expect(rfc5987.fileName, equals('nota fiscal.png'));
+
+      binary.queue.add(
+        BinaryHttpResponse(
+          statusCode: 404,
+          bytes: Uint8List.fromList(utf8.encode('{"title":"Nao encontrado"}')),
+        ),
+      );
+      await expectLater(
+        () => client.downloadReceipt('rcpt-missing'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 404)),
+      );
+
+      await expectLater(
+        () => client.uploadReceipt(
+          fileName: 'nota.pdf',
+          contentType: 'text/html',
+          bytes: Uint8List.fromList(utf8.encode('%PDF-1.4 fake')),
+        ),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'invalid_receipt_type'),
+        ),
+      );
     });
   });
 
@@ -584,7 +638,38 @@ void main() {
           dark2xKey,
           '02_server_receipts_dark_2x.png',
         );
+
+        state.toggleHideValues();
+        await tester.pumpAndSettle();
+        expect(find.text(r'R$ 49,00'), findsNothing);
       },
     );
+
+    testWidgets('hides server receipts card in local device mode', (tester) async {
+      final state = AppState(
+        preferencesStore: InMemoryPreferencesStore(),
+        encryptedCache: EncryptedCacheStore(
+          storage: InMemoryCacheStorage(),
+          keyStorage: InMemoryCacheStorage(),
+        ),
+      );
+      addTearDown(state.dispose);
+      await state.startLocalDeviceMode(
+        initialBankName: 'Banco Horizonte',
+        initialAccountName: 'Conta Principal',
+        openingBalanceCents: 100000,
+      );
+      await tester.pumpWidget(
+        AppScope(
+          state: state,
+          child: MaterialApp(
+            theme: granaLightTheme(),
+            home: const ReceiptsExportScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('server_receipts_section')), findsNothing);
+    });
   });
 }

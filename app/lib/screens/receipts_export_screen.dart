@@ -74,6 +74,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   int _receiptsRequestSeq = 0;
   String? _serverReceiptsError;
   final Set<String> _busyReceiptIds = <String>{};
+  GranaPaCaApiClient? _receiptsBoundApiClient;
 
   @override
   void didChangeDependencies() {
@@ -83,10 +84,22 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       state.selectedMonth.year,
       state.selectedMonth.month,
     );
-    if (!_receiptsLoadedOnce &&
-        state.isServerMode &&
-        !state.isOffline &&
-        state.isAuthenticated) {
+    final canReachServer =
+        state.isServerMode && !state.isOffline && state.isAuthenticated;
+    final apiChanged =
+        widget.reportsReceiptsClient == null &&
+        _receiptsBoundApiClient != null &&
+        _receiptsBoundApiClient != state.apiClient;
+    if (!state.isServerMode || !state.isAuthenticated || apiChanged) {
+      _receiptsRequestSeq++;
+      _receiptsLoadedOnce = false;
+      _loadingReceipts = false;
+      _serverReceipts = const [];
+      _serverReceiptsError = null;
+      _busyReceiptIds.clear();
+    }
+    _receiptsBoundApiClient = state.apiClient;
+    if (!_receiptsLoadedOnce && canReachServer) {
       _receiptsLoadedOnce = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _loadServerReceipts(state);
@@ -155,7 +168,12 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _serverReceipts = [created, ..._serverReceipts];
+        _receiptsRequestSeq++;
+        _loadingReceipts = false;
+        _serverReceipts = [
+          created,
+          ..._serverReceipts.where((r) => r.id != created.id),
+        ];
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -180,6 +198,9 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     ServerReceipt receipt,
   ) async {
     if (_busyReceiptIds.contains(receipt.id)) return;
+    if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
+      return;
+    }
     setState(() {
       _busyReceiptIds.add(receipt.id);
       _serverReceiptsError = null;
@@ -190,6 +211,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         fallbackFileName: receipt.fileName,
         fallbackContentType: receipt.contentType,
       );
+      if (!mounted) return;
       final saved = await fileTransferDriver.saveBytes(
         fileName: file.fileName,
         bytes: file.bytes,
@@ -215,6 +237,9 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     ServerReceipt receipt,
   ) async {
     if (_busyReceiptIds.contains(receipt.id)) return;
+    if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -237,6 +262,9 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
+      return;
+    }
 
     setState(() {
       _busyReceiptIds.add(receipt.id);
@@ -246,6 +274,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       await _reportsClientFor(state).deleteReceipt(receipt.id);
       if (!mounted) return;
       setState(() {
+        _receiptsRequestSeq++;
+        _loadingReceipts = false;
         _serverReceipts = _serverReceipts
             .where((r) => r.id != receipt.id)
             .toList(growable: false);
@@ -266,6 +296,9 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     ServerReceipt receipt,
   ) async {
     if (_busyReceiptIds.contains(receipt.id)) return;
+    if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
+      return;
+    }
     final resolvedTxUuid =
         receipt.transactionId ??
         (_selectedTxId != null ? state.transactionUuidFor(_selectedTxId!) : null);
@@ -286,12 +319,30 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         receipt.id,
         transactionId: resolvedTxUuid,
       );
-      await state.syncFromServer(triggerBankSync: false);
+      if (!mounted) return;
+      setState(() {
+        _receiptsRequestSeq++;
+        _serverReceipts = _serverReceipts
+            .map(
+              (r) => r.id == receipt.id
+                  ? r.copyWith(transactionId: result.transactionId)
+                  : r,
+            )
+            .toList(growable: false);
+      });
+      var syncFailed = false;
+      try {
+        await state.syncFromServer(triggerBankSync: false);
+      } on ApiException {
+        syncFailed = true;
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${result.splitsApplied} item(ns) aplicados como divisão no servidor.',
+            syncFailed
+                ? '${result.splitsApplied} item(ns) aplicados no servidor. Atualize o extrato para ver a mudança.'
+                : '${result.splitsApplied} item(ns) aplicados como divisão no servidor.',
           ),
         ),
       );
@@ -1278,6 +1329,10 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                       _ServerReceiptsCard(
                         state: state,
                         receipts: _serverReceipts,
+                        spendingTxs: dropdownTxs,
+                        selectedTxId: effectiveSelectedTxId,
+                        onSelectTx: (val) =>
+                            setState(() => _selectedTxId = val),
                         loading: _loadingReceipts,
                         uploading: _uploadingReceipt,
                         busyIds: _busyReceiptIds,
@@ -2113,6 +2168,9 @@ class _ServerReceiptsCard extends StatelessWidget {
   const _ServerReceiptsCard({
     required this.state,
     required this.receipts,
+    required this.spendingTxs,
+    required this.selectedTxId,
+    required this.onSelectTx,
     required this.loading,
     required this.uploading,
     required this.busyIds,
@@ -2126,6 +2184,9 @@ class _ServerReceiptsCard extends StatelessWidget {
 
   final AppState state;
   final List<ServerReceipt> receipts;
+  final List<EffectiveTransaction> spendingTxs;
+  final int? selectedTxId;
+  final ValueChanged<int?> onSelectTx;
   final bool loading;
   final bool uploading;
   final Set<String> busyIds;
@@ -2250,6 +2311,32 @@ class _ServerReceiptsCard extends StatelessWidget {
                 ),
               ),
             ] else if (receipts.isNotEmpty) ...[
+              if (spendingTxs.isNotEmpty &&
+                  receipts.any(
+                    (r) => r.items.isNotEmpty && r.transactionId == null,
+                  )) ...[
+                const SizedBox(height: GranaSpacing.md),
+                DropdownButtonFormField<int>(
+                  key: const Key('server_receipts_target_tx_dropdown'),
+                  initialValue: selectedTxId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Transação de destino para aplicar divisão',
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final tx in spendingTxs)
+                      DropdownMenuItem(
+                        value: tx.id,
+                        child: Text(
+                          '${formatShortDate(tx.date)} · ${tx.description}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: canReachServer ? onSelectTx : null,
+                ),
+              ],
               const SizedBox(height: GranaSpacing.md),
               for (final receipt in receipts)
                 Container(
@@ -2263,34 +2350,48 @@ class _ServerReceiptsCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              receipt.issuerName?.trim().isNotEmpty == true
-                                  ? receipt.issuerName!.trim()
-                                  : receipt.fileName,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: granaUiFontFamily,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                              ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final title = Text(
+                            receipt.issuerName?.trim().isNotEmpty == true
+                                ? receipt.issuerName!.trim()
+                                : receipt.fileName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                          ),
-                          if (receipt.totalCents != null &&
-                              receipt.totalCents! > 0) ...[
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: MoneyText(
-                                cents: receipt.totalCents!,
-                                hideValues: state.hideValues,
-                                style: tokens.valorLinha.copyWith(fontSize: 13),
-                              ),
-                            ),
-                          ],
-                        ],
+                          );
+                          final hasTotal =
+                              receipt.totalCents != null &&
+                              receipt.totalCents! > 0;
+                          if (!hasTotal) return title;
+                          final amount = MoneyText(
+                            cents: receipt.totalCents!,
+                            hideValues: state.hideValues,
+                            style: tokens.valorLinha.copyWith(fontSize: 13),
+                          );
+                          if (MediaQuery.textScalerOf(context).scale(1.0) >=
+                              1.5) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                title,
+                                const SizedBox(height: 2),
+                                amount,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: title),
+                              const SizedBox(width: 8),
+                              amount,
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -2317,7 +2418,9 @@ class _ServerReceiptsCard extends StatelessWidget {
                           if (receipt.hasStoredFile)
                             OutlinedButton.icon(
                               key: Key('receipt_download_${receipt.id}'),
-                              onPressed: busyIds.contains(receipt.id)
+                              onPressed:
+                                  (!canReachServer ||
+                                      busyIds.contains(receipt.id))
                                   ? null
                                   : () => onDownload(receipt),
                               icon: const Icon(
@@ -2329,7 +2432,9 @@ class _ServerReceiptsCard extends StatelessWidget {
                           if (receipt.items.isNotEmpty)
                             FilledButton.tonalIcon(
                               key: Key('receipt_apply_splits_${receipt.id}'),
-                              onPressed: busyIds.contains(receipt.id)
+                              onPressed:
+                                  (!canReachServer ||
+                                      busyIds.contains(receipt.id))
                                   ? null
                                   : () => onApplySplits(receipt),
                               icon: const Icon(
@@ -2340,7 +2445,9 @@ class _ServerReceiptsCard extends StatelessWidget {
                             ),
                           TextButton.icon(
                             key: Key('receipt_delete_${receipt.id}'),
-                            onPressed: busyIds.contains(receipt.id)
+                            onPressed:
+                                (!canReachServer ||
+                                    busyIds.contains(receipt.id))
                                 ? null
                                 : () => onDelete(receipt),
                             icon: const Icon(

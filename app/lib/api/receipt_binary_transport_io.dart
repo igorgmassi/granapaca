@@ -11,6 +11,25 @@ class IoReceiptBinaryTransport extends ReceiptBinaryTransport {
 
   final HttpClient Function() _clientFactory;
 
+  Future<Uint8List> _readBoundedBytes(
+    HttpClientResponse response,
+    int maxBytes,
+  ) async {
+    final builder = BytesBuilder(copy: false);
+    var total = 0;
+    await for (final chunk in response) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        throw HttpTransportException(
+          kind: HttpTransportErrorKind.network,
+          message: 'Binary response exceeded max size ($maxBytes bytes)',
+        );
+      }
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
+
   @override
   Future<BinaryHttpResponse> getBytes({
     required Uri uri,
@@ -36,18 +55,7 @@ class IoReceiptBinaryTransport extends ReceiptBinaryTransport {
         );
       }
 
-      final builder = BytesBuilder(copy: false);
-      var total = 0;
-      await for (final chunk in response.timeout(timeout)) {
-        total += chunk.length;
-        if (total > maxBytes) {
-          throw HttpTransportException(
-            kind: HttpTransportErrorKind.network,
-            message: 'Binary response exceeded max size ($maxBytes bytes)',
-          );
-        }
-        builder.add(chunk);
-      }
+      final bytes = await _readBoundedBytes(response, maxBytes).timeout(timeout);
 
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {
@@ -57,7 +65,7 @@ class IoReceiptBinaryTransport extends ReceiptBinaryTransport {
       return BinaryHttpResponse(
         statusCode: response.statusCode,
         headers: responseHeaders,
-        bytes: builder.takeBytes(),
+        bytes: bytes,
       );
     } on HandshakeException catch (error) {
       throw HttpTransportException(
