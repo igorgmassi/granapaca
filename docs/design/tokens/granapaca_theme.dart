@@ -74,6 +74,8 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     required this.flexivel,
     required this.grafico,
     required this.outros,
+    required this.graficoIcone,
+    required this.outrosIcone,
     required this.valorDestaque,
     required this.valorGrande,
     required this.valorLinha,
@@ -97,6 +99,11 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
   final List<Color> grafico;
   final Color outros;
 
+  /// Cores dos ícones de cada grupo dentro do círculo de 14% da cor do grupo,
+  /// na mesma ordem fixa da rosca, garantindo contraste mínimo de 3:1.
+  final List<Color> graficoIcone;
+  final Color outrosIcone;
+
   /// Valores em Inter com algarismos tabulares; os centavos usam [TextStyle.fontSize] menor.
   final TextStyle valorDestaque, valorGrande, valorLinha;
   final TextStyle falaPacoca;
@@ -114,6 +121,11 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       Color(0xFFFE903C), Color(0xFF7F4B9D), Color(0xFFD54573), Color(0xFF02A8AA),
     ],
     outros: const Color(0xFFA3958A),
+    graficoIcone: const [
+      Color(0xFF8B3E05), Color(0xFF277BD0), Color(0xFFA08011), Color(0xFF267E4E),
+      Color(0xFFC77333), Color(0xFF7F4B9D), Color(0xFFD54573), Color(0xFF079394),
+    ],
+    outrosIcone: const Color(0xFF908379),
     valorDestaque: _estilo(_interface, 38, 46, FontWeight.w700).copyWith(fontFeatures: _tnum),
     valorGrande: _estilo(_interface, 24, 32, FontWeight.w600).copyWith(fontFeatures: _tnum),
     valorLinha: _estilo(_interface, 16, 24, FontWeight.w600).copyWith(fontFeatures: _tnum),
@@ -132,6 +144,11 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       Color(0xFFD67B16), Color(0xFF7A56B0), Color(0xFFCE436A), Color(0xFF008E97),
     ],
     outros: const Color(0xFF8A7D73),
+    graficoIcone: const [
+      Color(0xFFAA5B28), Color(0xFF2B7DDA), Color(0xFF8D741C), Color(0xFF31AD6D),
+      Color(0xFFD67B16), Color(0xFF805EB3), Color(0xFFCE436A), Color(0xFF008E97),
+    ],
+    outrosIcone: const Color(0xFF8A7D73),
   );
 
   @override
@@ -139,6 +156,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     Color? mata, Color? milho, Color? sobreMilho, Color? rio,
     Color? essencial, Color? importante, Color? flexivel,
     List<Color>? grafico, Color? outros,
+    List<Color>? graficoIcone, Color? outrosIcone,
     TextStyle? valorDestaque, TextStyle? valorGrande, TextStyle? valorLinha, TextStyle? falaPacoca,
   }) =>
       GranaTokens(
@@ -151,6 +169,8 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
         flexivel: flexivel ?? this.flexivel,
         grafico: grafico ?? this.grafico,
         outros: outros ?? this.outros,
+        graficoIcone: graficoIcone ?? this.graficoIcone,
+        outrosIcone: outrosIcone ?? this.outrosIcone,
         valorDestaque: valorDestaque ?? this.valorDestaque,
         valorGrande: valorGrande ?? this.valorGrande,
         valorLinha: valorLinha ?? this.valorLinha,
@@ -172,6 +192,8 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
       flexivel: c(flexivel, other.flexivel),
       grafico: [for (var i = 0; i < grafico.length; i++) c(grafico[i], other.grafico[i])],
       outros: c(outros, other.outros),
+      graficoIcone: [for (var i = 0; i < graficoIcone.length; i++) c(graficoIcone[i], other.graficoIcone[i])],
+      outrosIcone: c(outrosIcone, other.outrosIcone),
       valorDestaque: s(valorDestaque, other.valorDestaque),
       valorGrande: s(valorGrande, other.valorGrande),
       valorLinha: s(valorLinha, other.valorLinha),

@@ -50,9 +50,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
-      - name: Check design token contrast
+      - name: Check design tokens
         working-directory: .
-        run: node docs/design/tokens/check-contrast.mjs
+        run: |
+          node docs/design/tokens/check-contrast.mjs
+          node docs/design/tokens/check-categorias.mjs
+          node docs/design/tokens/check-tema.mjs
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}

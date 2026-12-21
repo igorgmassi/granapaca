@@ -2,7 +2,7 @@
 
 O que já foi medido por script, o que o desenho garante sem depender de cor, e o que ainda precisa de aparelho de verdade. Os números desta página saem dos três scripts da pasta [`tokens`](tokens/), e nenhum foi medido no olho.
 
-- **Data:** 2026-11-26
+- **Data:** 2026-11-26; ícones de categoria e trava de CI atualizados em 2026-12-17
 - **Para conferir:** `node docs/design/tokens/check-contrast.mjs`, `node docs/design/tokens/check-categorias.mjs` e `node docs/design/tokens/check-daltonismo.mjs`. O quarto script da pasta, `check-tema.mjs`, compara o tema Dart com o JSON ([Parte 12](12-passagem-flutter.md))
 - **Referência:** WCAG 2.2, nível AA [Conferir: w3.org/TR/WCAG22]. Texto com 4,5:1 e componentes com 3:1, nos dois temas.
 - **Marcas:** [Suposição] e [Conferir: fonte], como na [Parte 1](01-revisao-das-decisoes.md).
@@ -13,7 +13,7 @@ O que já foi medido por script, o que o desenho garante sem depender de cor, e 
 | Item | Como foi conferido | Resultado |
 |---|---|---|
 | Contraste dos pares de cor | `check-contrast.mjs`, 54 pares por tema (108 no total) | Todos passam |
-| Ícone dentro do círculo da categoria | `check-categorias.mjs` | **5 de 18 ficam abaixo de 3:1** (proposta na seção própria) |
+| Ícone dentro do círculo da categoria | `check-categorias.mjs` | **Todos passam (18 de 18 ≥ 3:1 nos dois temas)** |
 | Distinção entre cores sem ver cor | `check-daltonismo.mjs` | Passa no claro. No escuro, a distância cai e a rosca depende de rótulo e ordem |
 | Cor como único sinal | Revisão do desenho das Partes 5 a 8 | Nenhum caso: toda cor tem nome, ícone, sinal ou pintas junto |
 | Texto até 200%, alvos de 48, foco, `Semantics` | Regras e checklist abaixo | Definido no desenho, **a medir no app** |
@@ -29,7 +29,7 @@ escuro: 54 pares conferidos; gráfico com rótulo obrigatório: caramelo 2.61:1
 Todos os pares passam.
 ```
 
-O script sai com código 1 se qualquer par ficar abaixo do mínimo, então serve de trava. Hoje nenhum workflow do CI roda os scripts de design [Suposição: ligar o `check-contrast.mjs` e o `check-tema.mjs` num workflow próprio]. Os pares que mais pesam no dia a dia, com a razão medida:
+Os três scripts (`check-contrast.mjs`, `check-categorias.mjs` e `check-tema.mjs`) saem com código 1 se houver falha e rodam como trava no CI (`.github/workflows/app.yml`, job `app-test`). Os pares que mais pesam no dia a dia, com a razão medida:
 
 | Par | Claro | Escuro | Mínimo |
 |---|---|---|---|
@@ -58,43 +58,37 @@ O script sai com código 1 se qualquer par ficar abaixo do mínimo, então serve
 
 ### Ícones de categoria no círculo
 
-A [Parte 5](05-componentes.md) deixou uma pergunta em aberto: a cor de gráfico de algumas categorias perde contraste dentro do círculo de 14% da própria cor. O `check-categorias.mjs` mede o ícone (a cor cheia do grupo) contra o círculo (a mesma cor a 14% sobre o cartão), com mínimo de 3:1:
+A [Parte 5](05-componentes.md) deixou uma pergunta em aberto: a cor de gráfico de algumas categorias perdia contraste dentro do círculo de 14% da própria cor (5 de 18 combinações ficavam abaixo de 3:1 — Compras, Assinaturas e serviços e Outros no claro; Moradia e Educação no escuro — e Alimentação no claro ficava em 3,01:1).
+
+Para resolver mantendo a cor de gráfico e o círculo de 14% intactos na rosca e no ranking, `tokens.json` passou a definir o mapa dedicado `cor.grafico.icone` (espelhado em `GranaTokens.graficoIcone` e `outrosIcone` no [`granapaca_theme.dart`](tokens/granapaca_theme.dart)), ajustando os 5 casos abaixo de 3:1 e dando folga à Alimentação no claro (`#A08011`, 3,24:1). O `check-categorias.mjs` confere os 18 ícones contra o círculo de 14% sobre `surfaceContainerLow` e sai com código 1 se algum token faltar ou ficar abaixo de 3:1:
 
 ```text
 claro (círculo = cor a 14% sobre #FFFFFF, mínimo 3:1 para ícone)
-categoria               cor      círculo  no círculo  na superfície  situação
-Moradia                 #8B3E05  #EFE4DC  6.02:1      7.53:1         ok
-Transporte              #277BD0  #E1EDF8  3.66:1      4.35:1         ok
-Alimentação             #A78511  #F3EEDE  3.01:1      3.50:1         ok
-Saúde                   #267E4E  #E1EDE6  4.18:1      5.03:1         ok
-Compras                 #FE903C  #FFEFE4  2.02:1      2.27:1         abaixo; ícone sugerido #C77333 (3.16:1)
-Educação                #7F4B9D  #EDE6F1  5.06:1      6.18:1         ok
-Lazer                   #D54573  #F9E5EB  3.54:1      4.26:1         ok
-Assinaturas e serviços  #02A8AA  #DCF3F3  2.53:1      2.92:1         abaixo; ícone sugerido #079394 (3.24:1)
-Outros                  #A3958A  #F2F0EF  2.56:1      2.91:1         abaixo; ícone sugerido #908379 (3.24:1)
+categoria               cor      ícone    círculo  no círculo  na superfície  situação
+Moradia                 #8B3E05  #8B3E05  #EFE4DC  6.02:1      7.53:1         ok
+Transporte              #277BD0  #277BD0  #E1EDF8  3.66:1      4.35:1         ok
+Alimentação             #A78511  #A08011  #F3EEDE  3.24:1      3.76:1         ok
+Saúde                   #267E4E  #267E4E  #E1EDE6  4.18:1      5.03:1         ok
+Compras                 #FE903C  #C77333  #FFEFE4  3.16:1      3.54:1         ok
+Educação                #7F4B9D  #7F4B9D  #EDE6F1  5.06:1      6.18:1         ok
+Lazer                   #D54573  #D54573  #F9E5EB  3.54:1      4.26:1         ok
+Assinaturas e serviços  #02A8AA  #079394  #DCF3F3  3.24:1      3.74:1         ok
+Outros                  #A3958A  #908379  #F2F0EF  3.24:1      3.68:1         ok
 
 escuro (círculo = cor a 14% sobre #1E1A17, mínimo 3:1 para ícone)
-categoria               cor      círculo  no círculo  na superfície  situação
-Moradia                 #9D4005  #301F14  2.38:1      2.61:1         abaixo; ícone sugerido #AA5B28 (3.18:1)
-Transporte              #2B7DDA  #202832  3.58:1      4.15:1         ok
-Alimentação             #8D741C  #2E2718  3.27:1      3.82:1         ok
-Saúde                   #31AD6D  #212F23  4.90:1      6.03:1         ok
-Compras                 #D67B16  #382817  4.52:1      5.52:1         ok
-Educação                #7A56B0  #2B222C  2.77:1      3.11:1         abaixo; ícone sugerido #805EB3 (3.05:1)
-Lazer                   #CE436A  #372023  3.33:1      3.81:1         ok
-Assinaturas e serviços  #008E97  #1A2A29  3.78:1      4.37:1         ok
-Outros                  #8A7D73  #2D2824  3.65:1      4.33:1         ok
+categoria               cor      ícone    círculo  no círculo  na superfície  situação
+Moradia                 #9D4005  #AA5B28  #301F14  3.18:1      3.49:1         ok
+Transporte              #2B7DDA  #2B7DDA  #202832  3.58:1      4.15:1         ok
+Alimentação             #8D741C  #8D741C  #2E2718  3.27:1      3.82:1         ok
+Saúde                   #31AD6D  #31AD6D  #212F23  4.90:1      6.03:1         ok
+Compras                 #D67B16  #D67B16  #382817  4.52:1      5.52:1         ok
+Educação                #7A56B0  #805EB3  #2B222C  3.05:1      3.43:1         ok
+Lazer                   #CE436A  #CE436A  #372023  3.33:1      3.81:1         ok
+Assinaturas e serviços  #008E97  #008E97  #1A2A29  3.78:1      4.37:1         ok
+Outros                  #8A7D73  #8A7D73  #2D2824  3.65:1      4.33:1         ok
 
-5 ícone(s) abaixo de 3:1 dentro do círculo
+Todos os ícones passam dentro do círculo.
 ```
-
-O nome da categoria sempre vem junto do ícone, então ninguém perde informação. Mesmo assim, a regra do projeto é 3:1 para ícone, e **cinco combinações não chegam lá**: Compras, Assinaturas e serviços e Outros no claro; Moradia e Educação no escuro. Alimentação no claro passa por 0,01 (3,01:1) e não tem folga.
-
-**Proposta** (não aplicada, porque mexe em `tokens.json` e pede nova rodada do `check-contrast.mjs`):
-
-1. Criar o token `icone` por categoria, usado só no desenho do ícone, com o tom sugerido na tabela acima. O círculo e o gráfico continuam com a cor do grupo, para a cor seguir sendo a mesma em toda parte.
-2. Dar folga à Alimentação no claro, com um tom `icone` um pouco mais escuro.
-3. Acrescentar ao `check-categorias.mjs` uma checagem do token novo, para o script falhar se alguém trocar uma cor sem rever o ícone [Suposição].
 
 ## Daltonismo e cor como único sinal
 
@@ -264,7 +258,7 @@ Em todas as folhas, os sufixos são `-claro` e `-escuro`. Os links das Partes [7
 
 Pendências antes de dar a acessibilidade por fechada:
 
-- [ ] Aplicar a proposta dos ícones de categoria e rodar de novo os três scripts.
+- [x] Aplicar a proposta dos ícones de categoria e rodar de novo os três scripts.
 - [ ] Testar com **TalkBack** no Android e **VoiceOver** no iOS, em Início, Extrato, Detalhe, Gastos e Chat [Conferir: em aparelho real].
 - [ ] Testar o desktop só com teclado, incluindo foco ao abrir e fechar o detalhe e a folha.
 - [ ] Testar com texto a 200% em tela de 360 de largura, nas telas da tabela acima.
