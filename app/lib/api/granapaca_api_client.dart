@@ -1078,6 +1078,50 @@ class GranaPaCaApiClient {
         .toList(growable: false);
   }
 
+  /// Fetches the server-side categorization profile catalog and current
+  /// household selection (`GET /api/v1/profiles/catalog`).
+  Future<ProfileCatalogResponse> fetchProfileCatalog() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/profiles/catalog',
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar o catálogo de perfis no servidor.',
+    );
+    return ProfileCatalogResponse.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Previews the profile rules generated for a given profile selection
+  /// without saving (`POST /api/v1/profiles/preview`).
+  Future<List<ProfileRuleTemplateDto>> previewProfileRules({
+    required List<String> occupations,
+    required List<String> homeTraits,
+    required List<String> transportModes,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/profiles/preview',
+      body: {
+        'occupations': occupations,
+        'homeTraits': homeTraits,
+        'transportModes': transportModes,
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível gerar a prévia de regras para este perfil.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final rawRules = (map['rules'] as List<dynamic>?) ?? const [];
+    return rawRules
+        .whereType<Map<String, dynamic>>()
+        .map(ProfileRuleTemplateDto.fromJson)
+        .toList(growable: false);
+  }
+
   /// Persists the guided profile selection and returns saved profile rules
   /// (`PUT /api/v1/profiles`).
   Future<List<UserRule>> saveProfileSelection({
@@ -2479,6 +2523,134 @@ class TagItemDto {
       color: normalizeColor(json['color'] as String?),
       transactionCount: (json['transactionCount'] as num?)?.toInt() ?? 0,
       createdAt: createdRaw is String ? DateTime.tryParse(createdRaw) : null,
+    );
+  }
+}
+
+/// Rule template returned by `/api/v1/profiles/catalog` and `/profiles/preview`.
+class ProfileRuleTemplateDto {
+  const ProfileRuleTemplateDto({
+    required this.templateId,
+    required this.sourceType,
+    required this.sourceId,
+    required this.name,
+    required this.explanation,
+    required this.matchPattern,
+    this.category,
+    this.essentiality,
+    this.brand,
+    required this.priority,
+  });
+
+  final String templateId;
+  final String sourceType;
+  final String sourceId;
+  final String name;
+  final String explanation;
+  final String matchPattern;
+  final SpendingCategory? category;
+  final Essentiality? essentiality;
+  final String? brand;
+  final int priority;
+
+  factory ProfileRuleTemplateDto.fromJson(Map<String, dynamic> json) =>
+      ProfileRuleTemplateDto(
+        templateId: (json['templateId'] ?? '').toString(),
+        sourceType: (json['sourceType'] as String?) ?? '',
+        sourceId: (json['sourceId'] as String?) ?? '',
+        name: (json['name'] as String?) ?? 'Regra de perfil',
+        explanation: (json['explanation'] as String?) ?? '',
+        matchPattern: (json['matchPattern'] as String?) ?? '',
+        category: parseSpendingCategory(json['category'] as String?),
+        essentiality: parseEssentiality(json['essentiality'] as String?),
+        brand: json['brand'] as String?,
+        priority: (json['priority'] as num?)?.toInt() ?? 200,
+      );
+}
+
+/// Single profile entry returned inside `GET /api/v1/profiles/catalog`.
+class ProfileCatalogEntryDto {
+  const ProfileCatalogEntryDto({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.description,
+    required this.rules,
+  });
+
+  final String id;
+  final String kind;
+  final String label;
+  final String description;
+  final List<ProfileRuleTemplateDto> rules;
+
+  factory ProfileCatalogEntryDto.fromJson(Map<String, dynamic> json) {
+    final rawRules = (json['rules'] as List<dynamic>?) ?? const [];
+    return ProfileCatalogEntryDto(
+      id: (json['id'] ?? '').toString(),
+      kind: (json['kind'] as String?) ?? '',
+      label: (json['label'] as String?) ?? '',
+      description: (json['description'] as String?) ?? '',
+      rules: rawRules
+          .whereType<Map<String, dynamic>>()
+          .map(ProfileRuleTemplateDto.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// Current household profile selection returned by `GET /api/v1/profiles/catalog`.
+class ProfileSelectionDto {
+  const ProfileSelectionDto({
+    this.occupations = const [],
+    this.homeTraits = const [],
+    this.transportModes = const [],
+  });
+
+  final List<String> occupations;
+  final List<String> homeTraits;
+  final List<String> transportModes;
+
+  factory ProfileSelectionDto.fromJson(Map<String, dynamic> json) {
+    List<String> readList(String key) =>
+        ((json[key] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList(growable: false);
+    return ProfileSelectionDto(
+      occupations: readList('occupations'),
+      homeTraits: readList('homeTraits'),
+      transportModes: readList('transportModes'),
+    );
+  }
+}
+
+/// Response from `GET /api/v1/profiles/catalog`.
+class ProfileCatalogResponse {
+  const ProfileCatalogResponse({
+    required this.occupations,
+    required this.homeTraits,
+    required this.transportModes,
+    required this.currentSelection,
+  });
+
+  final List<ProfileCatalogEntryDto> occupations;
+  final List<ProfileCatalogEntryDto> homeTraits;
+  final List<ProfileCatalogEntryDto> transportModes;
+  final ProfileSelectionDto currentSelection;
+
+  factory ProfileCatalogResponse.fromJson(Map<String, dynamic> json) {
+    List<ProfileCatalogEntryDto> readEntries(String key) =>
+        ((json[key] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ProfileCatalogEntryDto.fromJson)
+            .toList(growable: false);
+    return ProfileCatalogResponse(
+      occupations: readEntries('occupations'),
+      homeTraits: readEntries('homeTraits'),
+      transportModes: readEntries('transportModes'),
+      currentSelection: ProfileSelectionDto.fromJson(
+        (json['currentSelection'] as Map<String, dynamic>?) ?? const {},
+      ),
     );
   }
 }
