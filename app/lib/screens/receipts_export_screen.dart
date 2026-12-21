@@ -14,6 +14,7 @@ import '../storage/encrypted_cache.dart';
 import '../storage/file_transfer_helper.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
+import '../widgets/nfce_qr_scanner.dart';
 
 /// Receipts / NFC-e item parser & transaction splitter (RN-24), RFC 4180 CSV &
 /// full JSON backup export, and OFX/CSV statement import screen.
@@ -55,6 +56,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   String _selectedSampleUf = 'ES';
   int? _selectedTxId;
   bool _submittingServer = false;
+  bool _scanningNfceQr = false;
+  String? _nfceScannerNotice;
 
   String? _exportFormatLabel;
   String? _exportFileName;
@@ -492,8 +495,61 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   @override
   void dispose() {
+    if (_scanningNfceQr) {
+      nfceQrScanner.cancelActiveScan();
+    }
     _nfceController.dispose();
     super.dispose();
+  }
+
+  Future<void> _scanNfceQr(AppState state) async {
+    if (_scanningNfceQr || _submittingServer) return;
+    setState(() {
+      _scanningNfceQr = true;
+      _nfceScannerNotice = null;
+    });
+    try {
+      final result = await nfceQrScanner.scan(context);
+      if (!mounted || _submittingServer) return;
+      switch (result.status) {
+        case NfceQrScanStatus.scanned:
+          final normalized = validateAndNormalizeScannedNfce(
+            result.rawValue ?? '',
+          );
+          if (normalized == null) {
+            setState(() {
+              _nfceError =
+                  'O QR Code lido não parece ser uma URL da SEFAZ, chave de 44 dígitos ou XML válido de NFC-e.';
+            });
+            return;
+          }
+          setState(() {
+            _nfceController.text = normalized;
+            _nfceError = null;
+            _nfceScannerNotice = null;
+          });
+          if (state.receiptConsentAccepted) {
+            await _parseNfce(state);
+          } else {
+            setState(() {
+              _nfceScannerNotice =
+                  'QR Code capturado. Confirme o consentimento acima para analisar os itens da nota.';
+            });
+          }
+        case NfceQrScanStatus.cancelled:
+          break;
+        case NfceQrScanStatus.unsupported:
+        case NfceQrScanStatus.permissionDenied:
+        case NfceQrScanStatus.error:
+          setState(() {
+            _nfceError = null;
+            _nfceScannerNotice =
+                result.message ?? nfceQrScanner.unsupportedReason;
+          });
+      }
+    } finally {
+      if (mounted) setState(() => _scanningNfceQr = false);
+    }
   }
 
   Future<void> _parseNfce(AppState state) async {
@@ -1039,6 +1095,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                         _nfceController.text =
                                             buildSampleNfceXmlForUf(uf);
                                         _nfceError = null;
+                                        _nfceScannerNotice = null;
                                       });
                                     },
                                   ),
@@ -1061,7 +1118,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                               children: [
                                 FilledButton.icon(
                                   key: const Key('nfce_parse_button'),
-                                  onPressed: _submittingServer
+                                  onPressed:
+                                      (_submittingServer || _scanningNfceQr)
                                       ? null
                                       : () => _parseNfce(state),
                                   icon: const Icon(
@@ -1072,15 +1130,37 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                 OutlinedButton.icon(
                                   key: const Key('nfce_load_sample_button'),
                                   onPressed: () {
-                                    _nfceController.text = _sampleNfceXml;
+                                    setState(() {
+                                      _nfceController.text = _sampleNfceXml;
+                                      _nfceError = null;
+                                      _nfceScannerNotice = null;
+                                    });
                                   },
                                   icon: const Icon(Icons.description_outlined),
                                   label: const Text(
                                     'Carregar exemplo fictício',
                                   ),
                                 ),
+                                NfceQrScanButton(
+                                  busy: _scanningNfceQr,
+                                  disabled: _submittingServer,
+                                  onPressed: () => _scanNfceQr(state),
+                                ),
                               ],
                             ),
+                            if (_nfceScannerNotice != null) ...[
+                              const SizedBox(height: GranaSpacing.sm),
+                              Text(
+                                _nfceScannerNotice!,
+                                key: const Key('nfce_qr_scanner_notice'),
+                                style: TextStyle(
+                                  fontFamily: granaUiFontFamily,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                             if (_nfceError != null) ...[
                               const SizedBox(height: GranaSpacing.md),
                               Text(
