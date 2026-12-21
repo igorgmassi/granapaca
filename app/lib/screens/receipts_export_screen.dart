@@ -216,12 +216,12 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       'html' => 'html',
       _ => 'json',
     };
+    final year = state.selectedIrpfYear;
     final content = await state.generateIrpfExport(normalized);
     if (!mounted) return;
     setState(() {
-      _exportFormatLabel =
-          'Dossiê IRPF ${state.selectedIrpfYear} (${normalized.toUpperCase()})';
-      _exportFileName = 'granapaca-irpf-${state.selectedIrpfYear}.$normalized';
+      _exportFormatLabel = 'Dossiê IRPF $year (${normalized.toUpperCase()})';
+      _exportFileName = 'granapaca-irpf-$year.$normalized';
       _exportMimeType = inferMimeTypeFromFileName(_exportFileName!);
       _exportPreview = content;
       _revealExportPreview = false;
@@ -1028,7 +1028,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                     children: [
                                       Expanded(child: title),
                                       const SizedBox(width: GranaSpacing.sm),
-                                      actions,
+                                      Flexible(child: actions),
                                     ],
                                   );
                                 },
@@ -1063,8 +1063,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                             child: Text(
                                               'Prévia ocultada porque o modo '
                                               '"Esconder valores" está ativo. '
-                                              'Você ainda pode copiar o conteúdo '
-                                              'ou revelar temporariamente.',
+                                              'Você ainda pode baixar, copiar '
+                                              'o conteúdo ou revelar temporariamente.',
                                               style: TextStyle(fontSize: 13),
                                             ),
                                           ),
@@ -1154,6 +1154,12 @@ class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
       validateFileExtension(picked.fileName, const ['.json']);
       validateFileSize(picked.bytes.length, maxStatementFileBytes);
       final text = picked.decodeUtf8();
+      if (text.trim().isEmpty) {
+        throw const FileTransferException(
+          code: 'empty_file',
+          message: 'O arquivo selecionado está vazio.',
+        );
+      }
       setState(() {
         _controller.text = text;
         _selectedFileLabel =
@@ -1161,7 +1167,11 @@ class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
       });
     } on FileTransferException catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.message);
+      setState(() {
+        _controller.clear();
+        _selectedFileLabel = null;
+        _error = error.message;
+      });
     }
   }
 
@@ -1304,7 +1314,7 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
   String? _selectedFileLabel;
   String? _error;
 
-  Future<void> _pickStatementFile(String targetAccountId) async {
+  Future<void> _pickStatementFile(String fallbackAccountId) async {
     setState(() => _error = null);
     try {
       final picked = await fileTransferDriver.pickFile(
@@ -1315,7 +1325,18 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
       validateFileExtension(picked.fileName, const ['.ofx', '.csv', '.txt']);
       validateFileSize(picked.bytes.length, maxStatementFileBytes);
       final text = picked.decodeUtf8(allowLatin1Fallback: true);
-      final parsed = parseStatementImport(text, accountId: targetAccountId);
+      if (text.trim().isEmpty) {
+        throw const FileTransferException(
+          code: 'empty_file',
+          message: 'O arquivo selecionado está vazio.',
+        );
+      }
+      final accounts = _selectableAccounts(widget.state);
+      final resolvedAccountId =
+          accounts.any((a) => a.id == _selectedAccountId)
+          ? _selectedAccountId!
+          : fallbackAccountId;
+      final parsed = parseStatementImport(text, accountId: resolvedAccountId);
       setState(() {
         _controller.text = text;
         _selectedFileLabel =
@@ -1328,6 +1349,8 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
     } on FileTransferException catch (error) {
       if (!mounted) return;
       setState(() {
+        _controller.clear();
+        _selectedFileLabel = null;
         _preview = const [];
         _error = error.message;
       });

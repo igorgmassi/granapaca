@@ -98,8 +98,9 @@ String sanitizeTransferFileName(
   if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
     return fallback;
   }
-  final noLeadingDots = cleaned.replaceFirst(RegExp(r'^\.+'), '');
-  final candidate = noLeadingDots.isEmpty ? fallback : noLeadingDots;
+  final noLeadingDots = cleaned.replaceFirst(RegExp(r'^[.\s]+'), '').trim();
+  final rawCandidate = noLeadingDots.isEmpty ? fallback : noLeadingDots;
+  final candidate = _neutralizeReservedFileName(rawCandidate);
   if (candidate.length <= 160) {
     return candidate;
   }
@@ -110,6 +111,39 @@ String sanitizeTransferFileName(
     return '$stem$ext';
   }
   return candidate.substring(0, 160);
+}
+
+String _neutralizeReservedFileName(String name) {
+  final dot = name.indexOf('.');
+  final stem = (dot > 0 ? name.substring(0, dot) : name).trim().toUpperCase();
+  const reserved = {
+    'CON',
+    'PRN',
+    'AUX',
+    'NUL',
+    'COM1',
+    'COM2',
+    'COM3',
+    'COM4',
+    'COM5',
+    'COM6',
+    'COM7',
+    'COM8',
+    'COM9',
+    'LPT1',
+    'LPT2',
+    'LPT3',
+    'LPT4',
+    'LPT5',
+    'LPT6',
+    'LPT7',
+    'LPT8',
+    'LPT9',
+  };
+  if (reserved.contains(stem)) {
+    return '_$name';
+  }
+  return name;
 }
 
 String normalizeExtension(String extension) {
@@ -155,11 +189,14 @@ void validateFileSize(int byteLength, int maxBytes) {
     );
   }
   if (byteLength > maxBytes) {
+    final maxLabel = formatByteSizePtBr(maxBytes);
+    final actualLabel = formatByteSizePtBr(byteLength);
+    final detail = maxLabel == actualLabel
+        ? '$actualLabel ($byteLength bytes)'
+        : actualLabel;
     throw FileTransferException(
       code: 'file_too_large',
-      message:
-          'O arquivo excede o limite de ${formatByteSizePtBr(maxBytes)} '
-          '(selecionado: ${formatByteSizePtBr(byteLength)}).',
+      message: 'O arquivo excede o limite de $maxLabel (selecionado: $detail).',
     );
   }
 }

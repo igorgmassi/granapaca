@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -58,27 +59,23 @@ class IoFileTransferDriver extends FileTransferDriver {
     return Directory.systemTemp;
   }
 
-  File _resolveUniqueTarget(Directory directory, String safeName) {
-    final basePath = '${directory.path}${Platform.pathSeparator}$safeName';
-    var candidate = File(basePath);
-    if (!candidate.existsSync()) {
-      return candidate;
-    }
-
+  Future<File> _createUniqueTarget(Directory directory, String safeName) async {
     final dot = safeName.lastIndexOf('.');
     final stem = dot > 0 ? safeName.substring(0, dot) : safeName;
     final ext = dot > 0 ? safeName.substring(dot) : '';
-    for (var suffix = 2; suffix < 1000; suffix++) {
-      candidate = File(
-        '${directory.path}${Platform.pathSeparator}$stem-$suffix$ext',
-      );
-      if (!candidate.existsSync()) {
-        return candidate;
+    for (var suffix = 1; suffix < 1000; suffix++) {
+      final name = suffix == 1 ? safeName : '$stem-$suffix$ext';
+      final candidate = File('${directory.path}${Platform.pathSeparator}$name');
+      try {
+        return await candidate.create(exclusive: true);
+      } on PathExistsException {
+        continue;
       }
     }
-    return File(
+    final fallback = File(
       '${directory.path}${Platform.pathSeparator}$stem-${DateTime.now().millisecondsSinceEpoch}$ext',
     );
+    return fallback.create(exclusive: true);
   }
 
   @override
@@ -95,22 +92,31 @@ class IoFileTransferDriver extends FileTransferDriver {
       );
     }
 
+    File? createdTarget;
     try {
       final directory = _resolveOutputDirectory();
       if (!directory.existsSync()) {
         await directory.create(recursive: true);
       }
-      final target = _resolveUniqueTarget(directory, safeName);
+      final target = await _createUniqueTarget(directory, safeName);
+      createdTarget = target;
       await target.writeAsBytes(bytes, flush: true);
       return FileSaveResult(
         fileName: target.uri.pathSegments.last,
         savedPath: target.path,
       );
     } on FileSystemException {
+      if (createdTarget != null) {
+        try {
+          if (createdTarget.existsSync()) {
+            await createdTarget.delete();
+          }
+        } catch (_) {}
+      }
       throw const FileTransferException(
         code: 'save_failed',
         message:
-            'Não foi possível gravar o arquivo na pasta de Downloads. '
+            'Não foi possível salvar o arquivo neste dispositivo. '
             'Você pode usar o botão "Copiar" como alternativa.',
       );
     }
@@ -121,26 +127,35 @@ class IoFileTransferDriver extends FileTransferDriver {
     required List<String> allowedExtensions,
     required int maxBytes,
   }) async {
-    final file = File(path);
-    if (!await file.exists()) {
+    try {
+      final file = File(path);
+      if (!await file.exists()) {
+        throw const FileTransferException(
+          code: 'file_not_found',
+          message: 'O arquivo selecionado não foi encontrado.',
+        );
+      }
+      final fileName = sanitizeTransferFileName(
+        file.uri.pathSegments.isEmpty ? path : file.uri.pathSegments.last,
+      );
+      validateFileExtension(fileName, allowedExtensions);
+      final length = await file.length();
+      validateFileSize(length, maxBytes);
+      final bytes = await file.readAsBytes();
+      validateFileSize(bytes.length, maxBytes);
+      return PickedFilePayload(
+        fileName: fileName,
+        bytes: bytes,
+        mimeType: inferMimeTypeFromFileName(fileName),
+      );
+    } on FileSystemException {
       throw const FileTransferException(
-        code: 'file_not_found',
-        message: 'O arquivo selecionado não foi encontrado.',
+        code: 'read_failed',
+        message:
+            'Não foi possível ler o arquivo selecionado. '
+            'Confira as permissões e tente novamente.',
       );
     }
-    final fileName = sanitizeTransferFileName(
-      file.uri.pathSegments.isEmpty ? path : file.uri.pathSegments.last,
-    );
-    validateFileExtension(fileName, allowedExtensions);
-    final length = await file.length();
-    validateFileSize(length, maxBytes);
-    final bytes = await file.readAsBytes();
-    validateFileSize(bytes.length, maxBytes);
-    return PickedFilePayload(
-      fileName: fileName,
-      bytes: bytes,
-      mimeType: inferMimeTypeFromFileName(fileName),
-    );
   }
 
   @override
@@ -208,7 +223,9 @@ class IoFileTransferDriver extends FileTransferDriver {
       final args = <String>[
         '--file-selection',
         '--title=Selecione o arquivo para o GranaPaCa',
-        if (normalized.isNotEmpty) '--file-filter=Arquivos ($normalized) | $normalized',
+        if (normalized.isNotEmpty)
+          '--file-filter=Arquivos ($normalized) | $normalized',
+        '--file-filter=Todos os arquivos | *',
       ];
       final result = await Process.run('zenity', args);
       if (result.exitCode != 0) {
@@ -227,9 +244,10 @@ class IoFileTransferDriver extends FileTransferDriver {
   }
 
   Future<String?> _pickOnWindows(List<String> allowedExtensions) async {
+    final safeExt = RegExp(r'^\.[a-z0-9]+$');
     final patterns = allowedExtensions
         .map(normalizeExtension)
-        .where((e) => e.isNotEmpty)
+        .where(safeExt.hasMatch)
         .map((e) => '*$e')
         .join(';');
     final filter = patterns.isEmpty
@@ -237,17 +255,22 @@ class IoFileTransferDriver extends FileTransferDriver {
         : 'Arquivos suportados ($patterns)|$patterns|Todos os arquivos (*.*)|*.*';
     final safeFilter = filter.replaceAll("'", "''");
     final script =
+        '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(\$false); '
         'Add-Type -AssemblyName System.Windows.Forms; '
         r'$d = New-Object System.Windows.Forms.OpenFileDialog; '
         "\$d.Filter = '$safeFilter'; "
         r'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }';
     try {
-      final result = await Process.run('powershell', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        script,
-      ]);
+      final result = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          script,
+        ],
+        stdoutEncoding: utf8,
+      );
       if (result.exitCode != 0) {
         return null;
       }

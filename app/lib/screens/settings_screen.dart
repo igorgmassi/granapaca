@@ -2434,6 +2434,7 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
     setState(() {
       _busy = true;
       _error = null;
+      _savedNotice = null;
     });
     try {
       final armored = await widget.controller.exportGpacaArmored(
@@ -2614,6 +2615,12 @@ class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
       validateFileExtension(picked.fileName, const ['.gpaca']);
       validateFileSize(picked.bytes.length, maxGpacaBackupBytes);
       final text = picked.decodeUtf8();
+      if (text.trim().isEmpty) {
+        throw const FileTransferException(
+          code: 'empty_file',
+          message: 'O arquivo selecionado está vazio.',
+        );
+      }
       setState(() {
         _payloadController.text = text;
         _selectedFileLabel =
@@ -2621,7 +2628,11 @@ class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
       });
     } on FileTransferException catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.message);
+      setState(() {
+        _payloadController.clear();
+        _selectedFileLabel = null;
+        _error = error.message;
+      });
     }
   }
 

@@ -43,6 +43,7 @@ class WebFileTransferDriver extends FileTransferDriver {
         .toDart;
 
     JSObject? anchor;
+    var scheduledRevoke = false;
     try {
       anchor = _document.callMethod<JSObject>('createElement'.toJS, 'a'.toJS);
       anchor.setProperty('href'.toJS, objectUrl.toJS);
@@ -55,6 +56,10 @@ class WebFileTransferDriver extends FileTransferDriver {
       final body = _document.getProperty<JSObject?>('body'.toJS);
       body?.callMethod<JSAny?>('appendChild'.toJS, anchor);
       anchor.callMethod<JSAny?>('click'.toJS);
+      scheduledRevoke = true;
+      Timer(const Duration(seconds: 1), () {
+        _urlApi.callMethod<JSAny?>('revokeObjectURL'.toJS, objectUrl.toJS);
+      });
       return FileSaveResult(fileName: safeName, downloadedInBrowser: true);
     } catch (_) {
       throw const FileTransferException(
@@ -64,7 +69,9 @@ class WebFileTransferDriver extends FileTransferDriver {
       );
     } finally {
       anchor?.callMethod<JSAny?>('remove'.toJS);
-      _urlApi.callMethod<JSAny?>('revokeObjectURL'.toJS, objectUrl.toJS);
+      if (!scheduledRevoke) {
+        _urlApi.callMethod<JSAny?>('revokeObjectURL'.toJS, objectUrl.toJS);
+      }
     }
   }
 
@@ -92,11 +99,27 @@ class WebFileTransferDriver extends FileTransferDriver {
     final body = _document.getProperty<JSObject?>('body'.toJS);
     body?.callMethod<JSAny?>('appendChild'.toJS, input);
 
+    late final JSFunction onChange;
+    late final JSFunction onCancel;
+    var cleaned = false;
+
     void cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      input.callMethod<JSAny?>(
+        'removeEventListener'.toJS,
+        'change'.toJS,
+        onChange,
+      );
+      input.callMethod<JSAny?>(
+        'removeEventListener'.toJS,
+        'cancel'.toJS,
+        onCancel,
+      );
       input.callMethod<JSAny?>('remove'.toJS);
     }
 
-    final onChange = ((JSObject _) async {
+    Future<void> handleChange() async {
       if (completer.isCompleted) return;
       try {
         final files = input.getProperty<JSObject?>('files'.toJS);
@@ -145,18 +168,35 @@ class WebFileTransferDriver extends FileTransferDriver {
       } finally {
         cleanup();
       }
-    }).toJS;
+    }
 
-    final onCancel = ((JSObject _) {
+    void onChangeCallback(JSObject _) {
+      unawaited(handleChange());
+    }
+
+    void onCancelCallback(JSObject _) {
       if (!completer.isCompleted) {
         completer.complete(null);
       }
       cleanup();
-    }).toJS;
+    }
+
+    onChange = onChangeCallback.toJS;
+    onCancel = onCancelCallback.toJS;
 
     input.callMethod<JSAny?>('addEventListener'.toJS, 'change'.toJS, onChange);
     input.callMethod<JSAny?>('addEventListener'.toJS, 'cancel'.toJS, onCancel);
-    input.callMethod<JSAny?>('click'.toJS);
+    try {
+      input.callMethod<JSAny?>('click'.toJS);
+    } catch (_) {
+      cleanup();
+      throw const FileTransferException(
+        code: 'picker_unavailable',
+        message:
+            'O navegador bloqueou a abertura do seletor de arquivos. '
+            'Cole o conteúdo diretamente no campo de texto.',
+      );
+    }
 
     return completer.future;
   }

@@ -192,7 +192,7 @@ Future<AppState> _buildLocalState({
 
 void main() {
   group('file_transfer_helper validation and IO driver', () {
-    test('sanitizes traversal names and infers MIME types', () {
+    test('sanitizes traversal, control, reserved and long names and infers MIME types', () {
       expect(
         sanitizeTransferFileName('../../etc/passwd'),
         equals('passwd'),
@@ -202,6 +202,13 @@ void main() {
         equals('extrato_01.ofx'),
       );
       expect(sanitizeTransferFileName('..'), equals('granapaca-arquivo'));
+      expect(sanitizeTransferFileName('.. .csv'), equals('csv'));
+      expect(sanitizeTransferFileName('CON.csv'), equals('_CON.csv'));
+      expect(sanitizeTransferFileName('file\x00name.ofx'), equals('file_name.ofx'));
+      final longName = '${'a' * 200}.json';
+      final sanitizedLong = sanitizeTransferFileName(longName);
+      expect(sanitizedLong.length, equals(160));
+      expect(sanitizedLong, endsWith('.json'));
       expect(
         inferMimeTypeFromFileName('transacoes.CSV'),
         equals('text/csv; charset=utf-8'),
@@ -216,7 +223,7 @@ void main() {
       );
     });
 
-    test('validates allowed extensions and file sizes with pt-BR messages', () {
+    test('validates allowed extensions, UTF-8/BOM and file sizes with pt-BR messages', () {
       expect(
         () => validateFileExtension('backup.GPACA', const ['.gpaca']),
         returnsNormally,
@@ -236,11 +243,30 @@ void main() {
         ),
       );
       expect(
-        () => validateFileSize(2 * 1024 * 1024, 1024 * 1024),
+        () => validateFileSize(10 * 1024 * 1024 + 1, 10 * 1024 * 1024),
         throwsA(
           isA<FileTransferException>()
               .having((e) => e.code, 'code', 'file_too_large')
-              .having((e) => e.message, 'message', contains('1,0 MB')),
+              .having((e) => e.message, 'message', contains('bytes')),
+        ),
+      );
+      final bomOnly = PickedFilePayload(
+        fileName: 'bom.json',
+        bytes: Uint8List.fromList(const [0xEF, 0xBB, 0xBF]),
+      );
+      expect(bomOnly.decodeUtf8(), isEmpty);
+      final badUtf8 = PickedFilePayload(
+        fileName: 'bad.json',
+        bytes: Uint8List.fromList(const [0xFF, 0xFE, 0xFD]),
+      );
+      expect(
+        () => badUtf8.decodeUtf8(),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_encoding',
+          ),
         ),
       );
     });
@@ -291,6 +317,15 @@ void main() {
             'file_too_large',
           ),
         ),
+      );
+
+      await expectLater(
+        () => driver.readValidatedFile(
+          tempDir.path,
+          allowedExtensions: const ['.csv'],
+          maxBytes: 1024,
+        ),
+        throwsA(isA<FileTransferException>()),
       );
     });
   });
@@ -405,12 +440,33 @@ void main() {
           find.byKey(const Key('gpaca_restore_error_text')),
           findsNothing,
         );
+        expect(fakeDriver.lastAllowedExtensions, equals(const ['.gpaca']));
+        expect(fakeDriver.lastMaxBytes, equals(maxGpacaBackupBytes));
 
         await _captureEvidenceIfRequested(
           tester,
           boundaryKey,
           '02_gpaca_restore_dialog_light.png',
         );
+
+        fakeDriver.nextPick = PickedFilePayload(
+          fileName: 'bom.gpaca',
+          bytes: Uint8List.fromList(const [0xEF, 0xBB, 0xBF]),
+        );
+        await tester.tap(find.byKey(const Key('gpaca_pick_file_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('gpaca_selected_file_label')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('gpaca_restore_error_text')),
+          findsOneWidget,
+        );
+        final payloadField = tester.widget<TextField>(
+          find.byKey(const Key('gpaca_restore_payload_field')),
+        );
+        expect(payloadField.controller!.text, isEmpty);
 
         await tester.tap(find.text('Cancelar'));
         await tester.pumpAndSettle();
@@ -487,6 +543,51 @@ void main() {
           '03_receipts_export_preview_2x.png',
         );
 
+        final csvBtn = find.byKey(const Key('export_csv_button'));
+        await tester.scrollUntilVisible(
+          csvBtn,
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(csvBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(csvBtn);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          downloadBtn,
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(downloadBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(downloadBtn);
+        await tester.pumpAndSettle();
+        expect(fakeDriver.saved, hasLength(2));
+        expect(fakeDriver.saved.last.fileName, endsWith('.csv'));
+
+        final jsonBtn = find.byKey(const Key('export_json_button'));
+        await tester.scrollUntilVisible(
+          jsonBtn,
+          -240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(jsonBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(jsonBtn);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          downloadBtn,
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(downloadBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(downloadBtn);
+        await tester.pumpAndSettle();
+        expect(fakeDriver.saved, hasLength(3));
+        expect(fakeDriver.saved.last.fileName, endsWith('.json'));
+        final savedBackupBytes = fakeDriver.saved.last.bytes;
+
         final darkKey = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(
@@ -532,7 +633,19 @@ void main() {
           find.byKey(const Key('import_statement_selected_file_label')),
           findsOneWidget,
         );
-        expect(find.textContaining('Café Central São Paulo'), findsWidgets);
+        expect(
+          find.text('1 transação(ões) pronta(s) para importar:'),
+          findsOneWidget,
+        );
+        final confirmImportBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('import_statement_confirm_button')),
+        );
+        expect(confirmImportBtn.onPressed, isNotNull);
+        expect(
+          fakeDriver.lastAllowedExtensions,
+          equals(const ['.ofx', '.csv', '.txt']),
+        );
+        expect(fakeDriver.lastMaxBytes, equals(maxStatementFileBytes));
 
         await _captureEvidenceIfRequested(
           tester,
@@ -562,6 +675,26 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('10,0 MB'), findsOneWidget);
+
+        fakeDriver.pickError = null;
+        fakeDriver.nextPick = PickedFilePayload(
+          fileName: 'backup-valido.json',
+          bytes: savedBackupBytes,
+        );
+        await tester.tap(
+          find.byKey(const Key('restore_backup_pick_file_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('restore_backup_selected_file_label')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('restore_backup_error_text')),
+          findsNothing,
+        );
+        expect(fakeDriver.lastAllowedExtensions, equals(const ['.json']));
+        expect(fakeDriver.lastMaxBytes, equals(maxStatementFileBytes));
 
         await tester.tap(find.text('Cancelar'));
         await tester.pumpAndSettle();
