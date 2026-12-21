@@ -8,6 +8,7 @@ import '../finance/shared_expenses.dart';
 import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
 import '../state/vault_and_shared_state.dart';
+import '../storage/file_transfer_helper.dart';
 import '../storage/gpaca_backup_codec.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
@@ -2419,6 +2420,7 @@ class _ExportGpacaDialog extends StatefulWidget {
 class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
   final TextEditingController _passphraseController = TextEditingController();
   String? _exportedArmored;
+  String? _savedNotice;
   String? _error;
   bool _busy = false;
 
@@ -2445,6 +2447,34 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
       setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _downloadGpacaFile() async {
+    final armored = _exportedArmored;
+    if (armored == null || armored.isEmpty) return;
+    final now = DateTime.now();
+    final dateTag =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    setState(() {
+      _error = null;
+      _savedNotice = null;
+    });
+    try {
+      final result = await saveTextFile(
+        fileName: 'granapaca-backup-$dateTag.gpaca',
+        content: armored,
+        mimeType: 'application/octet-stream',
+      );
+      if (!mounted) return;
+      final message = describeFileSaveSuccess(result);
+      setState(() => _savedNotice = message);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
     }
   }
 
@@ -2475,6 +2505,18 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
                   labelText: 'Frase-senha (mínimo 8 caracteres)',
                 ),
               ),
+              if (_savedNotice != null) ...[
+                const SizedBox(height: GranaSpacing.xs),
+                Text(
+                  _savedNotice!,
+                  key: const Key('gpaca_export_saved_notice'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: GranaSpacing.sm),
                 Text(
@@ -2496,21 +2538,33 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
                   style: const TextStyle(fontSize: 11.5),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
-                OutlinedButton.icon(
-                  key: const Key('gpaca_copy_output_button'),
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: _exportedArmored!),
-                    );
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Pacote .gpaca copiado.'),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.copy_rounded, size: 17),
-                  label: const Text('Copiar pacote .gpaca'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const Key('gpaca_download_file_button'),
+                      onPressed: _downloadGpacaFile,
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('Baixar arquivo .gpaca'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('gpaca_copy_output_button'),
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: _exportedArmored!),
+                        );
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Pacote .gpaca copiado.'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('Copiar pacote .gpaca'),
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -2545,8 +2599,31 @@ class _RestoreGpacaDialog extends StatefulWidget {
 class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
   final TextEditingController _payloadController = TextEditingController();
   final TextEditingController _passphraseController = TextEditingController();
+  String? _selectedFileLabel;
   String? _error;
   bool _busy = false;
+
+  Future<void> _pickGpacaFile() async {
+    setState(() => _error = null);
+    try {
+      final picked = await fileTransferDriver.pickFile(
+        allowedExtensions: const ['.gpaca'],
+        maxBytes: maxGpacaBackupBytes,
+      );
+      if (picked == null || !mounted) return;
+      validateFileExtension(picked.fileName, const ['.gpaca']);
+      validateFileSize(picked.bytes.length, maxGpacaBackupBytes);
+      final text = picked.decodeUtf8();
+      setState(() {
+        _payloadController.text = text;
+        _selectedFileLabel =
+            '${picked.fileName} (${formatByteSizePtBr(picked.bytes.length)})';
+      });
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
+    }
+  }
 
   @override
   void dispose() {
@@ -2602,12 +2679,34 @@ class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
                 style: TextStyle(fontSize: 13),
               ),
               const SizedBox(height: GranaSpacing.md),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const Key('gpaca_pick_file_button'),
+                  onPressed: _busy ? null : _pickGpacaFile,
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: const Text('Escolher arquivo .gpaca'),
+                ),
+              ),
+              if (_selectedFileLabel != null) ...[
+                const SizedBox(height: GranaSpacing.xs),
+                Text(
+                  'Arquivo selecionado: $_selectedFileLabel',
+                  key: const Key('gpaca_selected_file_label'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: GranaSpacing.sm),
               TextField(
                 key: const Key('gpaca_restore_payload_field'),
                 controller: _payloadController,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  labelText: 'Conteúdo do arquivo .gpaca',
+                  labelText: 'Conteúdo do arquivo .gpaca (ou cole aqui)',
                 ),
               ),
               const SizedBox(height: GranaSpacing.sm),
