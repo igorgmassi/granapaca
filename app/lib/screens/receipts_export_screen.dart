@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
 import '../api/granapaca_api_client.dart';
+import '../api/reports_receipts_client.dart';
 import '../demo/demo_data.dart';
 import '../finance/irpf_nfce_engine.dart';
 import '../finance/model.dart';
@@ -17,11 +18,19 @@ import '../theme/grana_widgets.dart';
 /// Receipts / NFC-e item parser & transaction splitter (RN-24), RFC 4180 CSV &
 /// full JSON backup export, and OFX/CSV statement import screen.
 class ReceiptsExportScreen extends StatefulWidget {
-  const ReceiptsExportScreen({super.key, this.targetTransactionId});
+  const ReceiptsExportScreen({
+    super.key,
+    this.targetTransactionId,
+    this.reportsReceiptsClient,
+  });
 
   /// Optional preselected transaction ID when opened from
   /// [TransactionDetailSheet].
   final int? targetTransactionId;
+
+  /// Optional modular client for `/api/v1/export/report.html` and server
+  /// receipts management (`/api/v1/receipts*`).
+  final ReportsReceiptsClient? reportsReceiptsClient;
 
   @override
   State<ReceiptsExportScreen> createState() => _ReceiptsExportScreenState();
@@ -52,6 +61,146 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   String? _exportMimeType;
   String? _exportPreview;
   bool _revealExportPreview = false;
+  DateTime? _reportMonth;
+  bool _loadingMonthlyReport = false;
+  int _exportRequestSeq = 0;
+  ReportsReceiptsClient? _cachedReportsClient;
+  GranaPaCaApiClient? _cachedApiClient;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppScope.of(context);
+    _reportMonth ??= DateTime(
+      state.selectedMonth.year,
+      state.selectedMonth.month,
+    );
+  }
+
+  ReportsReceiptsClient _reportsClientFor(AppState state) {
+    final injected = widget.reportsReceiptsClient;
+    if (injected != null) return injected;
+    if (_cachedReportsClient == null || _cachedApiClient != state.apiClient) {
+      _cachedApiClient = state.apiClient;
+      _cachedReportsClient = ReportsReceiptsClient.fromApiClient(state.apiClient);
+    }
+    return _cachedReportsClient!;
+  }
+
+  void _shiftReportMonth(int delta) {
+    final current = _reportMonth ?? DateTime.now();
+    final candidate = DateTime(current.year, current.month + delta);
+    final minMonth = DateTime(1900, 1);
+    final maxMonth = DateTime(2100, 12);
+    final clamped = candidate.isBefore(minMonth)
+        ? minMonth
+        : (candidate.isAfter(maxMonth) ? maxMonth : candidate);
+    setState(() {
+      _reportMonth = clamped;
+    });
+  }
+
+  String _escapeHtml(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+
+  String _buildLocalMonthlyReportHtml(AppState state, DateTime month) {
+    final monthTitle = _escapeHtml(formatMonthYear(month));
+    final totals = summary(state.effectiveDataset, month);
+    final monthTxs = state.effectiveTransactions
+        .where(
+          (tx) => tx.date.year == month.year && tx.date.month == month.month,
+        )
+        .toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final receivedCents = totals.receivedCents;
+    final spentCents = totals.spentCents;
+    final leftoverCents = totals.leftoverCents;
+
+    final rows = StringBuffer();
+    if (monthTxs.isEmpty) {
+      rows.writeln(
+        '<tr><td colspan="4">Nenhum lançamento registrado neste mês.</td></tr>',
+      );
+    } else {
+      for (final tx in monthTxs) {
+        final dateText = _escapeHtml(formatFullDate(tx.date));
+        final desc = _escapeHtml(tx.description);
+        final cat = _escapeHtml(spendingCategoryLabel(tx.category));
+        final amount = _escapeHtml(formatBrl(tx.amountCents));
+        rows.writeln(
+          '<tr><td>$dateText</td><td>$desc</td><td>$cat</td><td class="num">$amount</td></tr>',
+        );
+      }
+    }
+
+    return '<!DOCTYPE html>\n'
+        '<html lang="pt-BR">\n'
+        '<head>\n'
+        '  <meta charset="utf-8" />\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
+        '  <title>GranaPaCá — Relatório de $monthTitle</title>\n'
+        '  <style>'
+        'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#FAF7F2;color:#1F1B18;margin:0;padding:24px;}'
+        '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0;}'
+        '.card{background:#fff;border:1px solid #E6DDD2;border-radius:10px;padding:12px;}'
+        'table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #E6DDD2;}'
+        'th,td{padding:8px 10px;border-bottom:1px solid #E6DDD2;text-align:left;font-size:13px;}'
+        '.num{text-align:right;white-space:nowrap;}'
+        '</style>\n'
+        '</head>\n'
+        '<body>\n'
+        '  <h1>GranaPaCá — Relatório de $monthTitle</h1>\n'
+        '  <div class="grid">\n'
+        '    <div class="card"><div>Entradas</div><strong>${_escapeHtml(formatBrl(receivedCents))}</strong></div>\n'
+        '    <div class="card"><div>Saídas</div><strong>${_escapeHtml(formatBrl(spentCents))}</strong></div>\n'
+        '    <div class="card"><div>Resultado</div><strong>${_escapeHtml(formatBrl(leftoverCents))}</strong></div>\n'
+        '  </div>\n'
+        '  <table>\n'
+        '    <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="num">Valor</th></tr></thead>\n'
+        '    <tbody>\n$rows    </tbody>\n'
+        '  </table>\n'
+        '</body>\n'
+        '</html>';
+  }
+
+  Future<void> _generateMonthlyReportHtml(AppState state) async {
+    if (_loadingMonthlyReport) return;
+    final requestId = ++_exportRequestSeq;
+    final targetMonth = _reportMonth ?? state.selectedMonth;
+    final monthParam = ReportsReceiptsClient.formatMonthParam(targetMonth);
+    final monthLabel = formatMonthYear(targetMonth);
+
+    setState(() => _loadingMonthlyReport = true);
+    try {
+      String html;
+      if (state.isServerMode && !state.isOffline && state.isAuthenticated) {
+        html = await _reportsClientFor(state).exportMonthlyReportHtml(
+          month: monthParam,
+        );
+      } else {
+        html = _buildLocalMonthlyReportHtml(state, targetMonth);
+      }
+      if (!mounted || requestId != _exportRequestSeq) return;
+      setState(() {
+        _exportFormatLabel = 'Relatório mensal ($monthLabel · HTML)';
+        _exportFileName = 'granapaca-relatorio-$monthParam.html';
+        _exportMimeType = 'text/html; charset=utf-8';
+        _exportPreview = html;
+        _revealExportPreview = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || requestId != _exportRequestSeq) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted) setState(() => _loadingMonthlyReport = false);
+    }
+  }
 
   @override
   void initState() {
@@ -211,6 +360,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateIrpfExport(AppState state, String format) async {
+    final requestId = ++_exportRequestSeq;
     final normalized = switch (format.trim().toLowerCase()) {
       'csv' => 'csv',
       'html' => 'html',
@@ -218,7 +368,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     };
     final year = state.selectedIrpfYear;
     final content = await state.generateIrpfExport(normalized);
-    if (!mounted) return;
+    if (!mounted || requestId != _exportRequestSeq) return;
     setState(() {
       _exportFormatLabel = 'Dossiê IRPF $year (${normalized.toUpperCase()})';
       _exportFileName = 'granapaca-irpf-$year.$normalized';
@@ -229,6 +379,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateCsv(AppState state) async {
+    final requestId = ++_exportRequestSeq;
     String csv;
     if (state.isServerMode && !state.isOffline && state.isAuthenticated) {
       try {
@@ -245,7 +396,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         state.effectiveDataset,
       );
     }
-    if (!mounted) return;
+    if (!mounted || requestId != _exportRequestSeq) return;
     final now = DateTime.now();
     final dateTag =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
@@ -259,6 +410,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateJson(AppState state) async {
+    final requestId = ++_exportRequestSeq;
     String buildLocalBackup() {
       final splitsByTxId = <int, List<TxSplit>>{
         for (final tx in state.effectiveTransactions)
@@ -298,7 +450,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     } else {
       jsonText = buildLocalBackup();
     }
-    if (!mounted) return;
+    if (!mounted || requestId != _exportRequestSeq) return;
     final now = DateTime.now();
     final dateTag =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
@@ -955,6 +1107,80 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                       _openImportDialog(context, state),
                                   icon: const Icon(Icons.file_upload_outlined),
                                   label: const Text('Importar OFX / CSV'),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: GranaSpacing.xl),
+                            Text(
+                              'Relatório mensal para impressão ou arquivo (HTML)',
+                              style: textTheme.labelLarge?.copyWith(
+                                fontFamily: granaBrandFontFamily,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: GranaSpacing.xs),
+                            Wrap(
+                              spacing: GranaSpacing.sm,
+                              runSpacing: GranaSpacing.sm,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Wrap(
+                                  key: const Key('export_report_month_picker'),
+                                  spacing: 2,
+                                  runSpacing: 2,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    IconButton(
+                                      key: const Key('export_report_prev_month'),
+                                      tooltip: 'Mês anterior',
+                                      onPressed: _loadingMonthlyReport
+                                          ? null
+                                          : () => _shiftReportMonth(-1),
+                                      icon: const Icon(
+                                        Icons.chevron_left_rounded,
+                                      ),
+                                    ),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 110,
+                                      ),
+                                      child: Text(
+                                        formatMonthYear(
+                                          _reportMonth ?? state.selectedMonth,
+                                        ),
+                                        key: const Key(
+                                          'export_report_month_label',
+                                        ),
+                                        textAlign: TextAlign.center,
+                                        style: textTheme.labelLarge?.copyWith(
+                                          fontFamily: granaBrandFontFamily,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      key: const Key('export_report_next_month'),
+                                      tooltip: 'Próximo mês',
+                                      onPressed: _loadingMonthlyReport
+                                          ? null
+                                          : () => _shiftReportMonth(1),
+                                      icon: const Icon(
+                                        Icons.chevron_right_rounded,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                FilledButton.tonalIcon(
+                                  key: const Key('export_monthly_html_button'),
+                                  onPressed: _loadingMonthlyReport
+                                      ? null
+                                      : () => _generateMonthlyReportHtml(state),
+                                  icon: const Icon(Icons.summarize_outlined),
+                                  label: Text(
+                                    _loadingMonthlyReport
+                                        ? 'Gerando relatório...'
+                                        : 'Relatório mensal HTML',
+                                  ),
                                 ),
                               ],
                             ),
