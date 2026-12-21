@@ -276,85 +276,131 @@ class DemoBanner extends StatelessWidget {
           GranaSpacing.lg,
           6,
         ),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(11, 5, 5, 5),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(GranaRadius.pill),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.10)
-                  : Colors.black.withValues(alpha: 0.06),
-              width: 0.85,
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 6.5,
-                height: 6.5,
-                decoration: BoxDecoration(
-                  color: scheme.primary,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: scheme.primary.withValues(alpha: 0.7),
-                      blurRadius: 6,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final textScale =
+                MediaQuery.textScalerOf(context).scale(10.8) / 10.8;
+            final stackBanner =
+                onExploreGuide != null &&
+                (textScale >= 1.4 || constraints.maxWidth < 320);
+            final dot = Container(
+              width: 6.5,
+              height: 6.5,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: scheme.primary.withValues(alpha: 0.7),
+                    blurRadius: 6,
+                  ),
+                ],
+              ),
+            );
+            final message = Text(
+              'Modo demonstração: todos os dados são fictícios.',
+              maxLines: stackBanner ? 4 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                color: fg,
+                fontSize: 10.8,
+                letterSpacing: -0.1,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+              ),
+            );
+            final guideButton = onExploreGuide == null
+                ? null
+                : TextButton(
+                    onPressed: onExploreGuide,
+                    style: TextButton.styleFrom(
+                      backgroundColor: pillBg,
+                      foregroundColor: scheme.primary,
+                      shape: const StadiumBorder(),
+                      minimumSize: Size(
+                        GranaSpacing.alvoDeToque,
+                        stackBanner ? GranaSpacing.alvoDeToque : 28,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      textStyle: const TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ],
+                    child: const Text(
+                      'Primeiro acesso',
+                      textAlign: TextAlign.center,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  );
+
+            return Container(
+              padding: stackBanner
+                  ? const EdgeInsets.fromLTRB(12, 8, 12, 8)
+                  : const EdgeInsets.fromLTRB(11, 5, 5, 5),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(
+                  stackBanner ? GranaRadius.card : GranaRadius.pill,
+                ),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.10)
+                      : Colors.black.withValues(alpha: 0.06),
+                  width: 0.85,
                 ),
               ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  'Modo demonstração: todos os dados são fictícios.',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: granaUiFontFamily,
-                    color: fg,
-                    fontSize: 10.8,
-                    letterSpacing: -0.1,
-                    fontWeight: FontWeight.w600,
-                    height: 1.2,
-                  ),
-                ),
-              ),
-              if (onExploreGuide != null) ...[
-                const SizedBox(width: 6),
-                TextButton(
-                  onPressed: onExploreGuide,
-                  style: TextButton.styleFrom(
-                    backgroundColor: pillBg,
-                    foregroundColor: scheme.primary,
-                    shape: const StadiumBorder(),
-                    minimumSize: const Size(
-                      GranaSpacing.alvoDeToque,
-                      28,
+              child: stackBanner
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            dot,
+                            const SizedBox(width: 7),
+                            Expanded(child: message),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: (constraints.maxWidth - 24).clamp(
+                                0.0,
+                                double.infinity,
+                              ),
+                            ),
+                            child: guideButton!,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        dot,
+                        const SizedBox(width: 7),
+                        Expanded(child: message),
+                        if (guideButton != null) ...[
+                          const SizedBox(width: 6),
+                          guideButton,
+                        ],
+                      ],
                     ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3,
-                    ),
-                    tapTargetSize: MaterialTapTargetSize.padded,
-                    textStyle: const TextStyle(
-                      fontFamily: granaUiFontFamily,
-                      fontSize: 10.8,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  child: const Text(
-                    'Primeiro acesso',
-                    style: TextStyle(
-                      fontFamily: granaUiFontFamily,
-                      fontSize: 10.8,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

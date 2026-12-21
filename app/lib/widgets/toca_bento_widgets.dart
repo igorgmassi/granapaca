@@ -1500,45 +1500,78 @@ class BankVisualCardsGrid extends StatelessWidget {
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
 
+    final headerTitle = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'PATRIMÔNIO POR BANCO',
+          style: granaSectionEyebrowStyle(
+            scheme,
+            fontFamily: tokens.uiFontFamily,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Seus bancos',
+          style: textTheme.titleMedium?.copyWith(
+            fontFamily: tokens.brandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'PATRIMÔNIO POR BANCO',
-                  style: granaSectionEyebrowStyle(
-                    scheme,
-                    fontFamily: tokens.uiFontFamily,
+        LayoutBuilder(
+          builder: (context, headerConstraints) {
+            return SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: GranaSpacing.sm,
+                runSpacing: GranaSpacing.xs,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: headerConstraints.maxWidth,
+                    ),
+                    child: headerTitle,
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Seus bancos',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontFamily: tokens.brandFontFamily,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            const Spacer(),
-            if (onAddLocalAccount != null)
-              TextButton.icon(
-                key: const Key('home_add_local_account_button'),
-                onPressed: onAddLocalAccount,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Adicionar conta'),
+                  if (onAddLocalAccount != null)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: headerConstraints.maxWidth,
+                      ),
+                      child: TextButton.icon(
+                        key: const Key('home_add_local_account_button'),
+                        onPressed: onAddLocalAccount,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(
+                            GranaSpacing.alvoDeToque,
+                            GranaSpacing.alvoDeToque,
+                          ),
+                        ),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text(
+                          'Adicionar conta',
+                          softWrap: true,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-          ],
+            );
+          },
         ),
         const SizedBox(height: GranaSpacing.md),
         LayoutBuilder(
           builder: (context, constraints) {
-            final twoColumns = constraints.maxWidth >= 320;
+            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final twoColumns = constraints.maxWidth >= 320 && textScale < 1.4;
             final spacing = GranaSpacing.md;
             final cardWidth = twoColumns
                 ? (constraints.maxWidth - spacing) / 2
@@ -1710,50 +1743,67 @@ class _InteractiveBankVisualCardState
                             ],
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              const CustomPaint(
-                                size: Size(28, 20),
-                                painter: _EmvChipPainter(),
-                              ),
-                              const Spacer(),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2.5,
+                          LayoutBuilder(
+                            builder: (context, chipRowConstraints) {
+                              return SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    const CustomPaint(
+                                      size: Size(28, 20),
+                                      painter: _EmvChipPainter(),
+                                    ),
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth: chipRowConstraints.maxWidth,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: needsReconnect
+                                              ? const Color(0xFFFEE2E2)
+                                              : (isExpiring
+                                                    ? const Color(0xFFF3C35A)
+                                                    : Colors.black.withValues(
+                                                        alpha: 0.26,
+                                                      )),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          needsReconnect
+                                              ? 'Reconectar'
+                                              : (isExpiring
+                                                    ? 'Renovar'
+                                                    : compactAccountLabel),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: needsReconnect
+                                                ? const Color(0xFF7F1D1D)
+                                                : (isExpiring
+                                                      ? const Color(0xFF231C16)
+                                                      : Colors.white.withValues(
+                                                          alpha: 0.92,
+                                                        )),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                decoration: BoxDecoration(
-                                  color: needsReconnect
-                                      ? const Color(0xFFFEE2E2)
-                                      : (isExpiring
-                                            ? const Color(0xFFF3C35A)
-                                            : Colors.black.withValues(
-                                                alpha: 0.26,
-                                              )),
-                                  borderRadius: BorderRadius.circular(
-                                    GranaRadius.pill,
-                                  ),
-                                ),
-                                child: Text(
-                                  needsReconnect
-                                      ? 'Reconectar'
-                                      : (isExpiring
-                                            ? 'Renovar'
-                                            : compactAccountLabel),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: needsReconnect
-                                        ? const Color(0xFF7F1D1D)
-                                        : (isExpiring
-                                              ? const Color(0xFF231C16)
-                                              : Colors.white.withValues(
-                                                  alpha: 0.92,
-                                                )),
-                                  ),
-                                ),
-                              ),
-                            ],
+                              );
+                            },
                           ),
                           const SizedBox(height: 14),
                           FittedBox(
@@ -1777,28 +1827,29 @@ class _InteractiveBankVisualCardState
                           ),
                           const SizedBox(height: 3),
                           if (widget.bankSummary.cardBillCents > 0)
-                            Row(
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 2,
+                              runSpacing: 1,
                               children: [
                                 Text(
-                                  'Fatura ',
+                                  'Fatura',
                                   style: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w500,
                                     color: Colors.white.withValues(alpha: 0.74),
                                   ),
                                 ),
-                                Flexible(
-                                  child: MoneyText(
-                                    cents: widget.bankSummary.cardBillCents,
-                                    hideValues: widget.hideValues,
-                                    colorOverride: Colors.white.withValues(
-                                      alpha: 0.90,
-                                    ),
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: GranaTokens.tabularFeatures,
-                                    ),
+                                MoneyText(
+                                  cents: widget.bankSummary.cardBillCents,
+                                  hideValues: widget.hideValues,
+                                  colorOverride: Colors.white.withValues(
+                                    alpha: 0.90,
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: GranaTokens.tabularFeatures,
                                   ),
                                 ),
                               ],
@@ -1927,7 +1978,8 @@ class _AddBankDashedCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          height: 112,
+          constraints: const BoxConstraints(minHeight: 112),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
@@ -1954,6 +2006,7 @@ class _AddBankDashedCard extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 'Adicionar uma conta',
+                textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -2370,12 +2423,16 @@ class BentoAsymmetricHubRow extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'Abrir fila',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.primary,
+                Flexible(
+                  child: Text(
+                    'Abrir fila',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -2488,6 +2545,34 @@ class BentoAsymmetricHubRow extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final stackAllVertically =
+            (constraints.maxWidth < 460 &&
+                (constraints.maxWidth < 340 || textScale >= 1.35)) ||
+            (constraints.maxWidth < 680 && textScale >= 1.5);
+
+        if (stackAllVertically) {
+          final stackedCalendarDueCard = _MiniBinderCalendarCard(
+            nextDueDay: nextDueDay,
+            cardLabel: cardLabel,
+            upcomingBills: upcomingBills,
+            hideValues: hideValues,
+            onTap: onOpenCard,
+            onTapBillBank: onOpenBillBank,
+            expandBody: false,
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              pacocaCard,
+              const SizedBox(height: GranaSpacing.md),
+              reviewCard,
+              const SizedBox(height: GranaSpacing.md),
+              stackedCalendarDueCard,
+            ],
+          );
+        }
+
         if (constraints.maxWidth < 460) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2541,6 +2626,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
     required this.hideValues,
     required this.onTap,
     this.onTapBillBank,
+    this.expandBody = true,
   });
 
   final int? nextDueDay;
@@ -2549,6 +2635,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
   final bool hideValues;
   final VoidCallback? onTap;
   final ValueChanged<String>? onTapBillBank;
+  final bool expandBody;
 
   @override
   Widget build(BuildContext context) {
@@ -2657,8 +2744,14 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        width: 40,
-                        height: 40,
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: scheme.primaryContainer,
                           borderRadius: BorderRadius.circular(12),
@@ -2810,12 +2903,16 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Ver ${upcomingBills.length} faturas',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
+                    Flexible(
+                      child: Text(
+                        'Ver ${upcomingBills.length} faturas',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -2853,8 +2950,14 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      width: 42,
-                      height: 42,
+                      constraints: const BoxConstraints(
+                        minWidth: 42,
+                        minHeight: 42,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: scheme.primaryContainer,
                         borderRadius: BorderRadius.circular(13),
@@ -2974,12 +3077,16 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Ver fatura',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
+                    Flexible(
+                      child: Text(
+                        'Ver fatura',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -3006,6 +3113,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
           glowAlignment: const Alignment(0.85, 0.85),
           onTap: onTap,
           child: Column(
+            mainAxisSize: expandBody ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
@@ -3029,7 +3137,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Expanded(child: buildBody()),
+              if (expandBody) Expanded(child: buildBody()) else buildBody(),
             ],
           ),
         ),
