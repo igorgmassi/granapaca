@@ -154,7 +154,9 @@ class _SpendingScreenState extends State<SpendingScreen> {
                       color: _selectedSubTab == 0
                           ? Colors.white
                           : scheme.onSurfaceVariant,
-                      cutoutColor: const Color(0xFFEF5D1B),
+                      cutoutColor: _selectedSubTab == 0
+                          ? tokens.accentPillEnd
+                          : scheme.surfaceContainerLow,
                     ),
                   ),
                   buildSubTabPill(
