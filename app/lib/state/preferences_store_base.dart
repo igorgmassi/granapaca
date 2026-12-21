@@ -1,5 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 
+/// Supported in-app accessibility text scale factors.
+const List<double> supportedTextScaleFactors = [1.0, 1.25, 1.5, 2.0];
+
+/// Snaps any persisted or user-supplied scale factor to the nearest supported
+/// value in [supportedTextScaleFactors].
+double normalizeTextScaleFactor(double? value) {
+  if (value == null || !value.isFinite) return 1.0;
+  var best = 1.0;
+  var bestDiff = double.infinity;
+  for (final candidate in supportedTextScaleFactors) {
+    final diff = (value - candidate).abs();
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 /// Visual style for the centerpiece "+" quick-actions button on the mobile
 /// floating navigation dock.
 enum DockActionStyle {
@@ -100,9 +119,16 @@ abstract class PreferencesStore {
 
   bool readReduceAnimations();
   Future<void> writeReduceAnimations(bool value);
+
+  bool readHighContrast();
+  Future<void> writeHighContrast(bool value);
+
+  double readTextScaleFactor();
+  Future<void> writeTextScaleFactor(double value);
 }
 
-/// In-memory store used on web and for deterministic restart tests.
+/// In-memory store used for deterministic restart tests and non-IO/non-web
+/// fallbacks.
 class InMemoryPreferencesStore implements PreferencesStore {
   InMemoryPreferencesStore({
     this._hideValues = false,
@@ -116,7 +142,9 @@ class InMemoryPreferencesStore implements PreferencesStore {
     this._dockCompactIcons = false,
     this._ambientGlowEnabled = true,
     this._reduceAnimations = false,
-  });
+    this._highContrast = false,
+    double textScaleFactor = 1.0,
+  }) : _textScaleFactor = normalizeTextScaleFactor(textScaleFactor);
 
   bool _hideValues;
   ThemeMode _themeMode;
@@ -129,6 +157,8 @@ class InMemoryPreferencesStore implements PreferencesStore {
   bool _dockCompactIcons;
   bool _ambientGlowEnabled;
   bool _reduceAnimations;
+  bool _highContrast;
+  double _textScaleFactor;
 
   @override
   bool get hasLoadError => false;
@@ -219,5 +249,21 @@ class InMemoryPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeReduceAnimations(bool value) async {
     _reduceAnimations = value;
+  }
+
+  @override
+  bool readHighContrast() => _highContrast;
+
+  @override
+  Future<void> writeHighContrast(bool value) async {
+    _highContrast = value;
+  }
+
+  @override
+  double readTextScaleFactor() => _textScaleFactor;
+
+  @override
+  Future<void> writeTextScaleFactor(double value) async {
+    _textScaleFactor = normalizeTextScaleFactor(value);
   }
 }

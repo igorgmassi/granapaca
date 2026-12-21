@@ -25,6 +25,8 @@ class FilePreferencesStore implements PreferencesStore {
   bool _dockCompactIcons = false;
   bool _ambientGlowEnabled = true;
   bool _reduceAnimations = false;
+  bool _highContrast = false;
+  double _textScaleFactor = 1.0;
 
   @override
   bool get hasLoadError => _loadFailed;
@@ -86,6 +88,12 @@ class FilePreferencesStore implements PreferencesStore {
       if (ambientGlow is bool) _ambientGlowEnabled = ambientGlow;
       final reduceAnim = decoded['reduceAnimations'];
       if (reduceAnim is bool) _reduceAnimations = reduceAnim;
+      final highContrast = decoded['highContrast'];
+      if (highContrast is bool) _highContrast = highContrast;
+      final textScale = decoded['textScaleFactor'];
+      if (textScale is num) {
+        _textScaleFactor = normalizeTextScaleFactor(textScale.toDouble());
+      }
     } catch (_) {
       // Preserve the file on disk and flag load error so startup can fail
       // closed when a PIN-wrapped vault key exists.
@@ -115,6 +123,8 @@ class FilePreferencesStore implements PreferencesStore {
       'dockCompactIcons': _dockCompactIcons,
       'ambientGlowEnabled': _ambientGlowEnabled,
       'reduceAnimations': _reduceAnimations,
+      'highContrast': _highContrast,
+      'textScaleFactor': _textScaleFactor,
     });
     _pendingWrite = _pendingWrite
         .catchError((_) {})
@@ -235,6 +245,24 @@ class FilePreferencesStore implements PreferencesStore {
   @override
   Future<void> writeReduceAnimations(bool value) async {
     _reduceAnimations = value;
+    await _save();
+  }
+
+  @override
+  bool readHighContrast() => _highContrast;
+
+  @override
+  Future<void> writeHighContrast(bool value) async {
+    _highContrast = value;
+    await _save();
+  }
+
+  @override
+  double readTextScaleFactor() => _textScaleFactor;
+
+  @override
+  Future<void> writeTextScaleFactor(double value) async {
+    _textScaleFactor = normalizeTextScaleFactor(value);
     await _save();
   }
 }

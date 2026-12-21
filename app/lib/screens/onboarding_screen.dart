@@ -144,8 +144,107 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         _index--;
       });
     } else {
-      Navigator.of(context).pop();
+      Navigator.of(context).maybePop();
     }
+  }
+
+  Future<void> _showAccessibilitySheet(BuildContext context) {
+    final state = AppScope.of(context);
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          final scheme = Theme.of(context).colorScheme;
+          final tokens = GranaTokens.of(context);
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  GranaSpacing.lg,
+                  0,
+                  GranaSpacing.lg,
+                  GranaSpacing.xl,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              'Acessibilidade',
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(
+                                    fontFamily: granaBrandFontFamily,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key(
+                            'onboarding_accessibility_close_button',
+                          ),
+                          tooltip: 'Fechar acessibilidade',
+                          constraints: const BoxConstraints(
+                            minWidth: GranaSpacing.alvoDeToque,
+                            minHeight: GranaSpacing.alvoDeToque,
+                          ),
+                          onPressed: () => Navigator.of(sheetContext).pop(),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: GranaSpacing.sm),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        key: const Key('onboarding_accessibility_sheet'),
+                        child: Material(
+                          color: scheme.surfaceContainerLow,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.bento,
+                            ),
+                            side: BorderSide(
+                              color: tokens.highContrast
+                                  ? scheme.outline
+                                  : scheme.outlineVariant,
+                              width: tokens.highContrast ? 1.6 : 1.0,
+                            ),
+                          ),
+                          child: AccessibilityControlsPanel(
+                            highContrast: state.highContrast,
+                            textScaleFactor: state.textScaleFactor,
+                            reduceAnimations: state.reduceAnimations,
+                            onHighContrastChanged: state.setHighContrast,
+                            onTextScaleChanged: state.setTextScaleFactor,
+                            onReduceAnimationsChanged:
+                                state.setReduceAnimations,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _skipReviewRules() {
@@ -325,7 +424,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         IconButton(
                           onPressed: _back,
                           tooltip: _index == 0 ? 'Fechar' : 'Voltar',
-                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: GranaSpacing.alvoDeToque,
+                            minHeight: GranaSpacing.alvoDeToque,
+                          ),
                           icon: Icon(
                             _index == 0
                                 ? Icons.close_rounded
@@ -351,17 +453,39 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 12),
-                                Text(
-                                  'Etapa $stepNumber de $totalSteps',
-                                  key: const Key('onboarding_step_label'),
-                                  style: TextStyle(
-                                    fontFamily: granaBrandFontFamily,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: scheme.onSurfaceVariant,
+                                Flexible(
+                                  child: Text(
+                                    'Etapa $stepNumber de $totalSteps',
+                                    key: const Key('onboarding_step_label'),
+                                    maxLines: 2,
+                                    style: TextStyle(
+                                      fontFamily: granaBrandFontFamily,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
                               ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Semantics(
+                          button: true,
+                          label: 'Controles de acessibilidade',
+                          child: IconButton(
+                            key: const Key('onboarding_accessibility_button'),
+                            onPressed: () => _showAccessibilitySheet(context),
+                            tooltip: 'Acessibilidade',
+                            constraints: const BoxConstraints(
+                              minWidth: GranaSpacing.alvoDeToque,
+                              minHeight: GranaSpacing.alvoDeToque,
+                            ),
+                            icon: Icon(
+                              Icons.accessibility_new_rounded,
+                              size: 22,
+                              color: scheme.onSurface,
                             ),
                           ),
                         ),
@@ -660,151 +784,178 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       return Semantics(
         button: true,
         selected: selected,
+        label: '$title. $subtitle',
         child: TocaPressScale(
           pressedScale: 0.985,
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: optionKey,
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(18),
-              child: AnimatedContainer(
-                duration: GranaMotion.duration(context, GranaMotion.fast),
-                constraints: const BoxConstraints(
-                  minHeight: GranaSpacing.alvoDeToque,
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 13,
-                ),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? scheme.primary.withValues(alpha: isDark ? 0.14 : 0.08)
-                      : (isDark ? const Color(0xFF17171B) : Colors.white),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: selected
-                        ? scheme.primary.withValues(alpha: 0.85)
-                        : (isDark
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : Colors.black.withValues(alpha: 0.09)),
-                    width: selected ? 1.6 : 1.0,
+          child: GranaFocusRing(
+            borderRadius: BorderRadius.circular(18),
+            builder: (context, focused, onFocusChange) => Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: optionKey,
+                onTap: onTap,
+                onFocusChange: onFocusChange,
+                borderRadius: BorderRadius.circular(18),
+                child: AnimatedContainer(
+                  duration: GranaMotion.duration(context, GranaMotion.fast),
+                  constraints: const BoxConstraints(
+                    minHeight: GranaSpacing.alvoDeToque,
                   ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: selected
-                            ? scheme.primary.withValues(
-                                alpha: isDark ? 0.22 : 0.14,
-                              )
-                            : (isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : Colors.black.withValues(alpha: 0.05)),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 19,
-                        color: selected
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 13,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? scheme.primary.withValues(
+                            alpha: tokens.highContrast
+                                ? 0.16
+                                : (isDark ? 0.14 : 0.08),
+                          )
+                        : (tokens.highContrast
+                              ? scheme.surfaceContainerLow
+                              : (isDark
+                                    ? const Color(0xFF17171B)
+                                    : Colors.white)),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: selected
+                          ? scheme.primary
+                          : (tokens.highContrast
+                                ? scheme.outline
+                                : (isDark
+                                      ? Colors.white.withValues(alpha: 0.12)
+                                      : Colors.black.withValues(alpha: 0.09))),
+                      width: selected
+                          ? (tokens.highContrast ? 2.4 : 1.6)
+                          : (tokens.highContrast ? 1.6 : 1.0),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                title,
-                                style: TextStyle(
-                                  fontFamily: granaBrandFontFamily,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                              if (badgeLabel != null)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.mata.withValues(
-                                      alpha: isDark ? 0.18 : 0.12,
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      GranaRadius.pill,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    badgeLabel,
-                                    style: TextStyle(
-                                      fontFamily: granaBrandFontFamily,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: tokens.mata,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            subtitle,
-                            style: TextStyle(
-                              fontFamily: granaUiFontFamily,
-                              fontSize: 12.8,
-                              color: scheme.onSurfaceVariant,
-                              height: 1.35,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: AnimatedContainer(
-                        duration: GranaMotion.duration(
-                          context,
-                          GranaMotion.fast,
-                        ),
-                        width: 22,
-                        height: 22,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: selected ? scheme.primary : Colors.transparent,
-                          border: Border.all(
+                          color: selected
+                              ? scheme.primary.withValues(
+                                  alpha: isDark ? 0.22 : 0.14,
+                                )
+                              : (isDark
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : Colors.black.withValues(alpha: 0.05)),
+                        ),
+                        child: Icon(
+                          icon,
+                          size: 19,
+                          color: selected
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  title,
+                                  style: TextStyle(
+                                    fontFamily: granaBrandFontFamily,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                                if (badgeLabel != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.mata.withValues(
+                                        alpha: isDark ? 0.18 : 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        GranaRadius.pill,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      badgeLabel,
+                                      style: TextStyle(
+                                        fontFamily: granaBrandFontFamily,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.mata,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 12.8,
+                                color: scheme.onSurfaceVariant,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: AnimatedContainer(
+                          duration: GranaMotion.duration(
+                            context,
+                            GranaMotion.fast,
+                          ),
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
                             color: selected
                                 ? scheme.primary
-                                : (isDark
-                                      ? Colors.white.withValues(alpha: 0.34)
-                                      : Colors.black.withValues(alpha: 0.28)),
-                            width: 1.8,
+                                : Colors.transparent,
+                            border: Border.all(
+                              color: selected
+                                  ? scheme.primary
+                                  : (tokens.highContrast
+                                        ? scheme.outline
+                                        : (isDark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.34,
+                                                )
+                                              : Colors.black.withValues(
+                                                  alpha: 0.28,
+                                                ))),
+                              width: 1.8,
+                            ),
                           ),
+                          child: selected
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  size: 14,
+                                  color: tokens.highContrast
+                                      ? scheme.onPrimary
+                                      : Colors.white,
+                                )
+                              : null,
                         ),
-                        child: selected
-                            ? const Icon(
-                                Icons.check_rounded,
-                                size: 14,
-                                color: Colors.white,
-                              )
-                            : null,
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1035,63 +1186,75 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ),
         const SizedBox(height: 14),
         TocaPressScale(
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: const Key('demo_password_peek_toggle'),
-              onTap: () =>
-                  setState(() => _demoPasswordPeek = !_demoPasswordPeek),
-              borderRadius: BorderRadius.circular(GranaRadius.pill),
-              child: AnimatedContainer(
-                duration: GranaMotion.duration(context, GranaMotion.fast),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: _demoPasswordPeek
-                      ? scheme.primary.withValues(alpha: isDark ? 0.20 : 0.12)
-                      : (isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : Colors.black.withValues(alpha: 0.04)),
-                  borderRadius: BorderRadius.circular(GranaRadius.pill),
-                  border: Border.all(
-                    color: _demoPasswordPeek
-                        ? scheme.primary.withValues(alpha: 0.65)
-                        : scheme.outlineVariant,
+          child: GranaFocusRing(
+            borderRadius: BorderRadius.circular(GranaRadius.pill),
+            builder: (context, focused, onFocusChange) => Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const Key('demo_password_peek_toggle'),
+                onTap: () =>
+                    setState(() => _demoPasswordPeek = !_demoPasswordPeek),
+                onFocusChange: onFocusChange,
+                borderRadius: BorderRadius.circular(GranaRadius.pill),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: GranaSpacing.alvoDeToque,
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _demoPasswordPeek
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      size: 17,
-                      color: _demoPasswordPeek
-                          ? scheme.primary
-                          : scheme.onSurface,
+                  child: AnimatedContainer(
+                    duration: GranaMotion.duration(context, GranaMotion.fast),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        _demoPasswordPeek
-                            ? 'Voltar a cobrir os olhos'
-                            : 'Ver a espiadinha da Paçoca',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: granaBrandFontFamily,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
+                    decoration: BoxDecoration(
+                      color: _demoPasswordPeek
+                          ? scheme.primary.withValues(
+                              alpha: isDark ? 0.20 : 0.12,
+                            )
+                          : (isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.black.withValues(alpha: 0.04)),
+                      borderRadius: BorderRadius.circular(GranaRadius.pill),
+                      border: Border.all(
+                        color: _demoPasswordPeek
+                            ? scheme.primary
+                            : (GranaTokens.of(context).highContrast
+                                  ? scheme.outline
+                                  : scheme.outlineVariant),
+                        width: GranaTokens.of(context).highContrast ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _demoPasswordPeek
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 17,
                           color: _demoPasswordPeek
                               ? scheme.primary
                               : scheme.onSurface,
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _demoPasswordPeek
+                                ? 'Voltar a cobrir os olhos'
+                                : 'Ver a espiadinha da Paçoca',
+                            style: TextStyle(
+                              fontFamily: granaBrandFontFamily,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: _demoPasswordPeek
+                                  ? scheme.primary
+                                  : scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1160,16 +1323,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   slideY: 12,
                   beginScale: 0.92,
                   child: Container(
-                    height: 58,
+                    constraints: const BoxConstraints(minHeight: 58),
                     margin: EdgeInsets.only(right: i == 2 || i == 5 ? 0 : 6),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
                     decoration: BoxDecoration(
                       color: isDark
                           ? tokens.mata.withValues(alpha: 0.11)
                           : tokens.mata.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: tokens.mata.withValues(alpha: 0.50),
-                        width: 1.4,
+                        color: tokens.highContrast
+                            ? tokens.mata
+                            : tokens.mata.withValues(alpha: 0.50),
+                        width: tokens.highContrast ? 1.8 : 1.4,
                       ),
                     ),
                     child: Center(
@@ -1267,109 +1433,143 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         for (final (i, item) in items.indexed) ...[
           () {
             final isSelected = selected.contains(item);
-            return TocaEntrance(
-              delayMs: math.min(i * 35, 160),
-              durationMs: 320,
-              slideY: 12,
-              child: TocaPressScale(
-                pressedScale: 0.985,
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () => onToggle(item),
+            return Semantics(
+              button: true,
+              checked: isSelected,
+              label: '${labelOf(item)}. ${descriptionOf(item)}',
+              child: TocaEntrance(
+                delayMs: math.min(i * 35, 160),
+                durationMs: 320,
+                slideY: 12,
+                child: TocaPressScale(
+                  pressedScale: 0.985,
+                  child: GranaFocusRing(
                     borderRadius: BorderRadius.circular(16),
-                    child: AnimatedContainer(
-                      duration: GranaMotion.duration(context, GranaMotion.fast),
-                      curve: Curves.easeOutCubic,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 15,
-                        vertical: compact ? 10 : 12.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? scheme.primary.withValues(
-                                alpha: isDark ? 0.16 : 0.09,
-                              )
-                            : (isDark
-                                  ? const Color(0xFF17171B)
-                                  : Colors.white),
+                    builder: (context, focused, onFocusChange) => Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => onToggle(item),
+                        onFocusChange: onFocusChange,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isSelected
-                              ? scheme.primary
-                              : (isDark
-                                    ? Colors.white.withValues(alpha: 0.14)
-                                    : Colors.black.withValues(alpha: 0.10)),
-                          width: isSelected ? 1.8 : 1.1,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          AnimatedContainer(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: GranaSpacing.alvoDeToque,
+                          ),
+                          child: AnimatedContainer(
                             duration: GranaMotion.duration(
                               context,
                               GranaMotion.fast,
                             ),
-                            width: compact ? 38 : 42,
-                            height: compact ? 38 : 42,
+                            curve: Curves.easeOutCubic,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 15,
+                              vertical: compact ? 10 : 12.5,
+                            ),
                             decoration: BoxDecoration(
                               color: isSelected
                                   ? scheme.primary.withValues(
-                                      alpha: isDark ? 0.20 : 0.12,
+                                      alpha: tokens.highContrast
+                                          ? 0.16
+                                          : (isDark ? 0.16 : 0.09),
                                     )
-                                  : (isDark
-                                        ? Colors.white.withValues(alpha: 0.055)
-                                        : Colors.black.withValues(alpha: 0.04)),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Center(
-                              child: Image.asset(
-                                clayAssetOf(item),
-                                width: compact ? 30 : 34,
-                                height: compact ? 30 : 34,
-                                fit: BoxFit.contain,
-                                filterQuality: FilterQuality.medium,
-                                gaplessPlayback: true,
-                                errorBuilder: (_, _, _) => Icon(
-                                  iconOf(item),
-                                  size: 20,
-                                  color: isSelected
-                                      ? scheme.primary
-                                      : scheme.onSurfaceVariant,
-                                ),
+                                  : (tokens.highContrast
+                                        ? scheme.surfaceContainerLow
+                                        : (isDark
+                                              ? const Color(0xFF17171B)
+                                              : Colors.white)),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isSelected
+                                    ? scheme.primary
+                                    : (tokens.highContrast
+                                          ? scheme.outline
+                                          : (isDark
+                                                ? Colors.white.withValues(
+                                                    alpha: 0.14,
+                                                  )
+                                                : Colors.black.withValues(
+                                                    alpha: 0.10,
+                                                  ))),
+                                width: isSelected
+                                    ? (tokens.highContrast ? 2.2 : 1.8)
+                                    : (tokens.highContrast ? 1.6 : 1.1),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 13),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            child: Row(
                               children: [
-                                Text(
-                                  labelOf(item),
-                                  style: TextStyle(
-                                    fontFamily: granaBrandFontFamily,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: scheme.onSurface,
-                                    height: 1.22,
+                                AnimatedContainer(
+                                  duration: GranaMotion.duration(
+                                    context,
+                                    GranaMotion.fast,
+                                  ),
+                                  width: compact ? 38 : 42,
+                                  height: compact ? 38 : 42,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? scheme.primary.withValues(
+                                            alpha: isDark ? 0.20 : 0.12,
+                                          )
+                                        : (isDark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.055,
+                                                )
+                                              : Colors.black.withValues(
+                                                  alpha: 0.04,
+                                                )),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Center(
+                                    child: Image.asset(
+                                      clayAssetOf(item),
+                                      width: compact ? 30 : 34,
+                                      height: compact ? 30 : 34,
+                                      fit: BoxFit.contain,
+                                      filterQuality: FilterQuality.medium,
+                                      gaplessPlayback: true,
+                                      errorBuilder: (_, _, _) => Icon(
+                                        iconOf(item),
+                                        size: 20,
+                                        color: isSelected
+                                            ? scheme.primary
+                                            : scheme.onSurfaceVariant,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  descriptionOf(item),
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    color: scheme.onSurfaceVariant,
-                                    height: 1.32,
+                                const SizedBox(width: 13),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        labelOf(item),
+                                        style: TextStyle(
+                                          fontFamily: granaBrandFontFamily,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: scheme.onSurface,
+                                          height: 1.22,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        descriptionOf(item),
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: scheme.onSurfaceVariant,
+                                          height: 1.32,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
+                                const SizedBox(width: 12),
+                                _SquareCheckbox(selected: isSelected),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          _SquareCheckbox(selected: isSelected),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -1409,8 +1609,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           Flexible(
                             child: Text(
                               '$ruleCount regra(s) inteligente(s) pronta(s)',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontFamily: granaBrandFontFamily,
                                 fontSize: 12,
@@ -1971,45 +2169,74 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     required String label,
     required VoidCallback onPressed,
   }) {
+    final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return TocaPressScale(
-      pressedScale: 0.975,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [tokens.accentPillStart, tokens.accentPillEnd],
-          ),
+    return Semantics(
+      button: true,
+      label: label,
+      child: TocaPressScale(
+        pressedScale: 0.975,
+        child: GranaFocusRing(
           borderRadius: BorderRadius.circular(GranaRadius.pill),
-          boxShadow: [
-            BoxShadow(
-              color: tokens.accentGlow.withValues(alpha: isDark ? 0.36 : 0.28),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
+          onPrimary: true,
+          builder: (context, focused, onFocusChange) => DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [tokens.accentPillStart, tokens.accentPillEnd],
+              ),
+              borderRadius: BorderRadius.circular(GranaRadius.pill),
+              border: tokens.highContrast
+                  ? Border.all(
+                      color: isDark ? scheme.primary : scheme.onSurface,
+                      width: 2.0,
+                    )
+                  : null,
+              boxShadow: tokens.highContrast
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: tokens.accentGlow.withValues(
+                          alpha: isDark ? 0.36 : 0.28,
+                        ),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
             ),
-          ],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: buttonKey,
-            onTap: onPressed,
-            borderRadius: BorderRadius.circular(GranaRadius.pill),
-            child: SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: Center(
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    fontFamily: granaBrandFontFamily,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.1,
-                    color: Colors.white,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: buttonKey,
+                onTap: onPressed,
+                onFocusChange: onFocusChange,
+                borderRadius: BorderRadius.circular(GranaRadius.pill),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 52,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    child: Center(
+                      child: Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.1,
+                          color: granaOnAccentColor(context),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2508,6 +2735,7 @@ class _SquareCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
     return AnimatedContainer(
@@ -2520,9 +2748,11 @@ class _SquareCheckbox extends StatelessWidget {
         border: Border.all(
           color: selected
               ? scheme.primary
-              : (isDark
-                    ? Colors.white.withValues(alpha: 0.34)
-                    : Colors.black.withValues(alpha: 0.28)),
+              : (tokens.highContrast
+                    ? scheme.outline
+                    : (isDark
+                          ? Colors.white.withValues(alpha: 0.34)
+                          : Colors.black.withValues(alpha: 0.28))),
           width: 1.8,
         ),
       ),
@@ -2530,7 +2760,11 @@ class _SquareCheckbox extends StatelessWidget {
         scale: selected ? 1.0 : 0.0,
         duration: GranaMotion.duration(context, const Duration(milliseconds: 160)),
         curve: Curves.easeOutBack,
-        child: const Icon(Icons.check_rounded, size: 16, color: Colors.white),
+        child: Icon(
+          Icons.check_rounded,
+          size: 16,
+          color: tokens.highContrast ? scheme.onPrimary : Colors.white,
+        ),
       ),
     );
   }

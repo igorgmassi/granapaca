@@ -122,29 +122,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final reviewGroupCount = state.reviewQueueGroups.length;
     final lock = state.appLock;
 
-    final discBg = isDark
-        ? Colors.white.withValues(alpha: 0.065)
-        : const Color(0xFFF2F2F6);
+    final discBg = tokens.highContrast
+        ? scheme.surfaceContainerHigh
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.065)
+              : const Color(0xFFF2F2F6));
 
     Widget iconDisc(Widget icon, {Color? bg}) => Container(
       width: 38,
       height: 38,
-      decoration: BoxDecoration(color: bg ?? discBg, shape: BoxShape.circle),
+      decoration: BoxDecoration(
+        color: bg ?? discBg,
+        shape: BoxShape.circle,
+        border: tokens.highContrast
+            ? Border.all(color: scheme.outline, width: 1.2)
+            : null,
+      ),
       child: Center(child: icon),
     );
 
     Widget sectionEyebrow(String text) => Padding(
       padding: const EdgeInsets.only(left: 4, bottom: GranaSpacing.sm),
-      child: Text(
-        text.toUpperCase(),
-        style: granaSectionEyebrowStyle(scheme),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text.toUpperCase(),
+          style: granaSectionEyebrowStyle(scheme),
+        ),
       ),
     );
 
     Widget groupedCard(List<Widget> children) => DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(GranaRadius.bento),
-        boxShadow: isDark
+        boxShadow: isDark || tokens.highContrast
             ? null
             : [
                 BoxShadow(
@@ -155,15 +166,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
       ),
       child: Material(
-        color: isDark ? scheme.surfaceContainerLow : Colors.white,
+        color: tokens.highContrast
+            ? scheme.surfaceContainerLow
+            : (isDark ? scheme.surfaceContainerLow : Colors.white),
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(GranaRadius.bento),
           side: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.black.withValues(alpha: 0.045),
-            width: 0.9,
+            color: tokens.highContrast
+                ? scheme.outline
+                : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.045)),
+            width: tokens.highContrast ? 1.6 : 0.9,
           ),
         ),
         child: Column(
@@ -177,75 +192,105 @@ class _SettingsScreenState extends State<SettingsScreen> {
       height: 1,
       indent: 66,
       endIndent: 16,
-      color: scheme.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.65),
+      color: tokens.highContrast
+          ? scheme.outlineVariant
+          : scheme.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.65),
     );
 
-    Widget themePill(ThemeMode mode, String label, IconData icon) {
+    Widget themePill(
+      ThemeMode mode,
+      String label,
+      IconData icon, {
+      required bool expand,
+    }) {
       final selected = state.themeMode == mode;
-      return Expanded(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () => state.setThemeMode(mode),
-            borderRadius: BorderRadius.circular(GranaRadius.pill),
-            child: AnimatedContainer(
-              duration: GranaMotion.duration(context, GranaMotion.fast),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-              decoration: BoxDecoration(
-                gradient: selected
-                    ? LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [tokens.accentPillStart, tokens.accentPillEnd],
-                      )
-                    : null,
-                borderRadius: BorderRadius.circular(GranaRadius.pill),
-                boxShadow: selected
-                    ? [
-                        BoxShadow(
-                          color: tokens.accentGlow.withValues(
-                            alpha: isDark ? 0.34 : 0.28,
-                          ),
-                          blurRadius: 12,
-                          offset: const Offset(0, 3),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 16,
-                    color: selected ? Colors.white : scheme.onSurfaceVariant,
+      final pill = Semantics(
+        button: true,
+        selected: selected,
+        excludeSemantics: true,
+        label: 'Tema $label',
+        child: GranaFocusRing(
+          borderRadius: BorderRadius.circular(GranaRadius.pill),
+          onPrimary: selected,
+          builder: (context, focused, onFocusChange) => Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: Key('settings_theme_${mode.name}_pill'),
+              onTap: () => state.setThemeMode(mode),
+              onFocusChange: onFocusChange,
+              borderRadius: BorderRadius.circular(GranaRadius.pill),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minWidth: GranaSpacing.alvoDeToque,
+                  minHeight: GranaSpacing.alvoDeToque,
+                ),
+                child: AnimatedContainer(
+                  duration: GranaMotion.duration(context, GranaMotion.fast),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 10,
                   ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: selected
-                            ? granaBrandFontFamily
-                            : granaUiFontFamily,
-                        fontSize: 12.5,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w600,
+                  decoration: selected
+                      ? granaFlamePillDecoration(context, selected: true)
+                      : (tokens.highContrast
+                            ? BoxDecoration(
+                                color: scheme.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(
+                                  GranaRadius.pill,
+                                ),
+                                border: Border.all(
+                                  color: scheme.outline,
+                                  width: 1.4,
+                                ),
+                              )
+                            : null),
+                  child: Row(
+                    mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 16,
                         color: selected
-                            ? Colors.white
-                            : scheme.onSurfaceVariant,
+                            ? granaOnAccentColor(context)
+                            : (tokens.highContrast
+                                  ? scheme.onSurface
+                                  : scheme.onSurfaceVariant),
                       ),
-                    ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: expand ? 1 : 2,
+                          overflow: expand
+                              ? TextOverflow.ellipsis
+                              : TextOverflow.visible,
+                          style: TextStyle(
+                            fontFamily: selected
+                                ? granaBrandFontFamily
+                                : granaUiFontFamily,
+                            fontSize: 12.5,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: selected
+                                ? granaOnAccentColor(context)
+                                : (tokens.highContrast
+                                      ? scheme.onSurface
+                                      : scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
       );
+      return expand ? Expanded(child: pill) : pill;
     }
 
     final modeLabel = state.isDemoMode
@@ -361,8 +406,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           TocaEntrance(
             delayMs: 120,
-            durationMs: 500,
-            slideY: 34,
+            durationMs: 360,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -428,9 +474,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: GranaSpacing.xl),
 
           TocaEntrance(
-            delayMs: 205,
-            durationMs: 500,
-            slideY: 34,
+            delayMs: 160,
+            durationMs: 360,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -509,33 +556,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ],
                         ),
                         const SizedBox(height: GranaSpacing.md),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: discBg,
-                            borderRadius: BorderRadius.circular(
-                              GranaRadius.pill,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              themePill(
-                                ThemeMode.system,
-                                'Sistema',
-                                Icons.brightness_auto_outlined,
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final useWrap =
+                                constraints.maxWidth < 300 ||
+                                MediaQuery.textScalerOf(context).scale(14) >
+                                    16.5;
+                            if (useWrap) {
+                              return Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  themePill(
+                                    ThemeMode.system,
+                                    'Sistema',
+                                    Icons.brightness_auto_outlined,
+                                    expand: false,
+                                  ),
+                                  themePill(
+                                    ThemeMode.light,
+                                    'Claro',
+                                    Icons.light_mode_outlined,
+                                    expand: false,
+                                  ),
+                                  themePill(
+                                    ThemeMode.dark,
+                                    'Escuro',
+                                    Icons.dark_mode_outlined,
+                                    expand: false,
+                                  ),
+                                ],
+                              );
+                            }
+                            return Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: discBg,
+                                borderRadius: BorderRadius.circular(
+                                  GranaRadius.pill,
+                                ),
+                                border: tokens.highContrast
+                                    ? Border.all(
+                                        color: scheme.outlineVariant,
+                                        width: 1.2,
+                                      )
+                                    : null,
                               ),
-                              themePill(
-                                ThemeMode.light,
-                                'Claro',
-                                Icons.light_mode_outlined,
+                              child: Row(
+                                children: [
+                                  themePill(
+                                    ThemeMode.system,
+                                    'Sistema',
+                                    Icons.brightness_auto_outlined,
+                                    expand: true,
+                                  ),
+                                  themePill(
+                                    ThemeMode.light,
+                                    'Claro',
+                                    Icons.light_mode_outlined,
+                                    expand: true,
+                                  ),
+                                  themePill(
+                                    ThemeMode.dark,
+                                    'Escuro',
+                                    Icons.dark_mode_outlined,
+                                    expand: true,
+                                  ),
+                                ],
                               ),
-                              themePill(
-                                ThemeMode.dark,
-                                'Escuro',
-                                Icons.dark_mode_outlined,
-                              ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -616,133 +706,193 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ],
                         ),
                         const SizedBox(height: GranaSpacing.md),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: discBg,
-                            borderRadius: BorderRadius.circular(
-                              GranaRadius.pill,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              for (final option in [
-                                (
-                                  style: DockActionStyle.integratedPearl,
-                                  key: const Key('settings_dock_style_pearl'),
-                                  label: 'Pérola integrado',
-                                  icon: Icons.adjust_rounded,
-                                ),
-                                (
-                                  style: DockActionStyle.elevatedFlame,
-                                  key: const Key(
-                                    'settings_dock_style_elevated',
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final useWrap =
+                                constraints.maxWidth < 300 ||
+                                MediaQuery.textScalerOf(context).scale(14) >
+                                    16.5;
+                            final options = [
+                              (
+                                style: DockActionStyle.integratedPearl,
+                                key: const Key('settings_dock_style_pearl'),
+                                label: 'Pérola integrado',
+                                icon: Icons.adjust_rounded,
+                              ),
+                              (
+                                style: DockActionStyle.elevatedFlame,
+                                key: const Key('settings_dock_style_elevated'),
+                                label: 'Laranja elevado',
+                                icon: Icons.add_circle_rounded,
+                              ),
+                            ];
+
+                            Widget buildDockOption(
+                              ({
+                                DockActionStyle style,
+                                Key key,
+                                String label,
+                                IconData icon,
+                              })
+                              option, {
+                              required bool expand,
+                            }) {
+                              final selected =
+                                  state.dockActionStyle == option.style;
+                              final item = Semantics(
+                                button: true,
+                                selected: selected,
+                                excludeSemantics: true,
+                                label: 'Estilo do botão mais: ${option.label}',
+                                child: GranaFocusRing(
+                                  borderRadius: BorderRadius.circular(
+                                    GranaRadius.pill,
                                   ),
-                                  label: 'Laranja elevado',
-                                  icon: Icons.add_circle_rounded,
-                                ),
-                              ])
-                                Expanded(
-                                  child: Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      key: option.key,
-                                      onTap: () => state.setDockActionStyle(
-                                        option.style,
-                                      ),
-                                      borderRadius: BorderRadius.circular(
-                                        GranaRadius.pill,
-                                      ),
-                                      child: AnimatedContainer(
-                                        duration: GranaMotion.duration(
-                                          context,
-                                          GranaMotion.fast,
-                                        ),
-                                        curve: Curves.easeOutCubic,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 9,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          gradient:
-                                              state.dockActionStyle ==
-                                                  option.style
-                                              ? LinearGradient(
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                  colors: [
-                                                    tokens.accentPillStart,
-                                                    tokens.accentPillEnd,
-                                                  ],
-                                                )
-                                              : null,
+                                  onPrimary: selected,
+                                  builder: (context, focused, onFocusChange) =>
+                                      Material(
+                                        color: Colors.transparent,
+                                        child: InkWell(
+                                          key: option.key,
+                                          onTap: () => state.setDockActionStyle(
+                                            option.style,
+                                          ),
+                                          onFocusChange: onFocusChange,
                                           borderRadius: BorderRadius.circular(
                                             GranaRadius.pill,
                                           ),
-                                          boxShadow:
-                                              state.dockActionStyle ==
-                                                  option.style
-                                              ? [
-                                                  BoxShadow(
-                                                    color: tokens.accentGlow
-                                                        .withValues(
-                                                          alpha: isDark
-                                                              ? 0.34
-                                                              : 0.28,
-                                                        ),
-                                                    blurRadius: 12,
-                                                    offset: const Offset(0, 3),
-                                                  ),
-                                                ]
-                                              : null,
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              option.icon,
-                                              size: 16,
-                                              color:
-                                                  state.dockActionStyle ==
-                                                      option.style
-                                                  ? Colors.white
-                                                  : scheme.onSurfaceVariant,
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              minWidth:
+                                                  GranaSpacing.alvoDeToque,
+                                              minHeight:
+                                                  GranaSpacing.alvoDeToque,
                                             ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                option.label,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily:
-                                                      state.dockActionStyle ==
-                                                          option.style
-                                                      ? granaBrandFontFamily
-                                                      : granaUiFontFamily,
-                                                  fontSize: 12.5,
-                                                  fontWeight:
-                                                      state.dockActionStyle ==
-                                                          option.style
-                                                      ? FontWeight.w700
-                                                      : FontWeight.w600,
-                                                  color:
-                                                      state.dockActionStyle ==
-                                                          option.style
-                                                      ? Colors.white
-                                                      : scheme.onSurfaceVariant,
-                                                ),
+                                            child: AnimatedContainer(
+                                              duration: GranaMotion.duration(
+                                                context,
+                                                GranaMotion.fast,
+                                              ),
+                                              curve: Curves.easeOutCubic,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 10,
+                                                  ),
+                                              decoration: selected
+                                                  ? granaFlamePillDecoration(
+                                                      context,
+                                                      selected: true,
+                                                    )
+                                                  : (tokens.highContrast
+                                                        ? BoxDecoration(
+                                                            color: scheme
+                                                                .surfaceContainerLow,
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  GranaRadius
+                                                                      .pill,
+                                                                ),
+                                                            border: Border.all(
+                                                              color: scheme
+                                                                  .outline,
+                                                              width: 1.4,
+                                                            ),
+                                                          )
+                                                        : null),
+                                              child: Row(
+                                                mainAxisSize: expand
+                                                    ? MainAxisSize.max
+                                                    : MainAxisSize.min,
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(
+                                                    option.icon,
+                                                    size: 16,
+                                                    color: selected
+                                                        ? granaOnAccentColor(
+                                                            context,
+                                                          )
+                                                        : (tokens.highContrast
+                                                              ? scheme.onSurface
+                                                              : scheme
+                                                                    .onSurfaceVariant),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Flexible(
+                                                    child: Text(
+                                                      option.label,
+                                                      maxLines: expand ? 1 : 2,
+                                                      overflow: expand
+                                                          ? TextOverflow
+                                                                .ellipsis
+                                                          : TextOverflow
+                                                                .visible,
+                                                      style: TextStyle(
+                                                        fontFamily: selected
+                                                            ? granaBrandFontFamily
+                                                            : granaUiFontFamily,
+                                                        fontSize: 12.5,
+                                                        fontWeight: selected
+                                                            ? FontWeight.w700
+                                                            : FontWeight.w600,
+                                                        color: selected
+                                                            ? granaOnAccentColor(
+                                                                context,
+                                                              )
+                                                            : (tokens
+                                                                      .highContrast
+                                                                  ? scheme
+                                                                        .onSurface
+                                                                  : scheme
+                                                                        .onSurfaceVariant),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
-                                          ],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ),
                                 ),
-                            ],
-                          ),
+                              );
+                              return expand ? Expanded(child: item) : item;
+                            }
+
+                            if (useWrap) {
+                              return Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final option in options)
+                                    buildDockOption(option, expand: false),
+                                ],
+                              );
+                            }
+                            return Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: discBg,
+                                borderRadius: BorderRadius.circular(
+                                  GranaRadius.pill,
+                                ),
+                                border: tokens.highContrast
+                                    ? Border.all(
+                                        color: scheme.outlineVariant,
+                                        width: 1.2,
+                                      )
+                                    : null,
+                              ),
+                              child: Row(
+                                children: [
+                                  for (final option in options)
+                                    buildDockOption(option, expand: true),
+                                ],
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -779,37 +929,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: state.ambientGlowEnabled,
                     onChanged: state.setAmbientGlowEnabled,
                   ),
-                  insetDivider(),
-                  SwitchListTile(
-                    key: const Key('settings_reduce_animations_switch'),
-                    secondary: iconDisc(
-                      Icon(
-                        state.reduceAnimations
-                            ? Icons.bolt_rounded
-                            : Icons.animation_rounded,
-                        size: 19,
-                        color: state.reduceAnimations
-                            ? scheme.primary
-                            : scheme.onSurface,
-                      ),
-                    ),
-                    title: Text(
-                      'Desativar animações',
-                      style: TextStyle(
-                        fontFamily: granaBrandFontFamily,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    subtitle: Text(
-                      state.reduceAnimations
-                          ? 'Transições e efeitos internos desativados '
-                                '(entrada mantida) para máxima leveza.'
-                          : 'Desativa transições e efeitos do app (mantendo '
-                                'a entrada) para melhorar o desempenho.',
-                    ),
-                    value: state.reduceAnimations,
-                    onChanged: state.setReduceAnimations,
+                ]),
+              ],
+            ),
+          ),
+          const SizedBox(height: GranaSpacing.xl),
+
+          TocaEntrance(
+            delayMs: 210,
+            durationMs: 360,
+            slideY: 0,
+            beginScale: 1.0,
+            child: Column(
+              key: const Key('settings_accessibility_section'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                sectionEyebrow('Acessibilidade'),
+                groupedCard([
+                  AccessibilityControlsPanel(
+                    highContrast: state.highContrast,
+                    textScaleFactor: state.textScaleFactor,
+                    reduceAnimations: state.reduceAnimations,
+                    onHighContrastChanged: state.setHighContrast,
+                    onTextScaleChanged: state.setTextScaleFactor,
+                    onReduceAnimationsChanged: state.setReduceAnimations,
                   ),
                 ]),
               ],
@@ -818,9 +961,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: GranaSpacing.xl),
 
           TocaEntrance(
-            delayMs: 215,
-            durationMs: 480,
-            slideY: 28,
+            delayMs: 60,
+            durationMs: 320,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -838,9 +982,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: GranaSpacing.xl),
 
           TocaEntrance(
-            delayMs: 220,
-            durationMs: 480,
-            slideY: 28,
+            delayMs: 60,
+            durationMs: 320,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -858,9 +1003,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: GranaSpacing.xl),
 
           TocaEntrance(
-            delayMs: 225,
-            durationMs: 500,
-            slideY: 34,
+            delayMs: 60,
+            durationMs: 320,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -961,8 +1107,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           TocaEntrance(
             delayMs: 45,
-            durationMs: 420,
-            slideY: 24,
+            durationMs: 320,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1155,8 +1302,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: GranaSpacing.xl),
             TocaEntrance(
               delayMs: 45,
-              durationMs: 380,
-              slideY: 16,
+              durationMs: 320,
+              slideY: 0,
+              beginScale: 1.0,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1268,8 +1416,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           TocaEntrance(
             delayMs: 45,
-            durationMs: 380,
-            slideY: 16,
+            durationMs: 320,
+            slideY: 0,
+            beginScale: 1.0,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1713,25 +1862,63 @@ class _SharedExpensesCardBody extends StatelessWidget {
 
     Widget modeChip(SharedSplitMode mode, Key key) {
       final selected = shared.splitMode == mode;
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: key,
-          onTap: () => controller.configureSharedHousehold(splitMode: mode),
+      return Semantics(
+        button: true,
+        selected: selected,
+        excludeSemantics: true,
+        label: 'Regra de divisão ${mode.label}',
+        child: GranaFocusRing(
           borderRadius: BorderRadius.circular(GranaRadius.pill),
-          child: AnimatedContainer(
-            duration: GranaMotion.duration(context, GranaMotion.fast),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8.5),
-            decoration: granaFlamePillDecoration(context, selected: selected),
-            child: Text(
-              mode.label,
-              style: TextStyle(
-                fontFamily: selected
-                    ? granaBrandFontFamily
-                    : granaUiFontFamily,
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: selected ? Colors.white : scheme.onSurfaceVariant,
+          onPrimary: selected,
+          builder: (context, focused, onFocusChange) => Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: key,
+              onTap: () => controller.configureSharedHousehold(splitMode: mode),
+              onFocusChange: onFocusChange,
+              borderRadius: BorderRadius.circular(GranaRadius.pill),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minWidth: GranaSpacing.alvoDeToque,
+                  minHeight: GranaSpacing.alvoDeToque,
+                ),
+                child: AnimatedContainer(
+                  duration: GranaMotion.duration(context, GranaMotion.fast),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: granaFlamePillDecoration(
+                    context,
+                    selected: selected,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          mode.label,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: selected
+                                ? granaBrandFontFamily
+                                : granaUiFontFamily,
+                            fontSize: 12.5,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: selected
+                                ? granaOnAccentColor(context)
+                                : (tokens.highContrast
+                                      ? scheme.onSurface
+                                      : scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
