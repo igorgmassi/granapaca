@@ -142,6 +142,12 @@ class _QueueHttpTransport extends HttpTransport {
   @override
   Future<HttpTransportResponse> send(HttpTransportRequest request) async {
     requests.add(request);
+    if (request.uri.path == '/api/v1/receipts' && request.method == 'GET') {
+      return const HttpTransportResponse(
+        statusCode: 200,
+        body: '{"items":[]}',
+      );
+    }
     if (queue.isEmpty) {
       throw StateError('No stubbed response for ${request.method} ${request.uri}');
     }
@@ -541,8 +547,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        transport.requests.single.uri.path,
-        equals('/api/v1/export/report.html'),
+        transport.requests.where((r) => r.uri.path == '/api/v1/export/report.html'),
+        hasLength(1),
       );
       expect(find.textContaining('Relatório do Servidor'), findsOneWidget);
 
