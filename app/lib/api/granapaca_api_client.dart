@@ -1738,6 +1738,36 @@ class GranaPaCaApiClient {
     return PurchaseSimulationReport.fromJson(_decodeJsonMap(response.body));
   }
 
+  /// Fetches all credit card bills (open and closed) for a card account
+  /// (`GET /api/v1/cards/{accountId}/bills`).
+  Future<CardBillsListResponse> fetchCardBills(String accountId) async {
+    final encodedAccountId = _encodePathSegment(accountId);
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/cards/$encodedAccountId/bills',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar as faturas deste cartão.',
+    );
+    return CardBillsListResponse.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Fetches the full detail and purchases of a single credit card bill
+  /// (`GET /api/v1/cards/bills/{billId}`).
+  Future<CardBillDetailResponse> fetchCardBillDetail(String billId) async {
+    final encodedBillId = _encodePathSegment(billId);
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/cards/bills/$encodedBillId',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar os detalhes desta fatura.',
+    );
+    return CardBillDetailResponse.fromJson(_decodeJsonMap(response.body));
+  }
+
   /// Lists rule suggestions derived from `>= 2` repeated manual corrections
   /// (`GET /api/v1/rules/suggestions`).
   Future<List<RuleSuggestionItem>> fetchRuleSuggestions({
@@ -2153,5 +2183,209 @@ class GranaPaCaApiClient {
     } catch (_) {
       throw ApiException(code: 'invalid_json', message: fallbackMessage);
     }
+  }
+}
+
+DateTime _parseApiDateOrFallback(Object? raw, DateTime fallback) {
+  if (raw is String && raw.trim().isNotEmpty) {
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed != null) {
+      return DateTime(parsed.year, parsed.month, parsed.day);
+    }
+  }
+  return fallback;
+}
+
+/// Summary of a credit card bill returned by `GET /api/v1/cards/{accountId}/bills`.
+class CardBillSummaryDto {
+  const CardBillSummaryDto({
+    required this.id,
+    required this.periodMonth,
+    required this.closingOn,
+    required this.dueOn,
+    required this.totalCents,
+    required this.isOpen,
+  });
+
+  final String id;
+  final DateTime periodMonth;
+  final DateTime closingOn;
+  final DateTime dueOn;
+  final int totalCents;
+  final bool isOpen;
+
+  factory CardBillSummaryDto.fromJson(Map<String, dynamic> json) {
+    final fallback = DateTime(2026, 1, 1);
+    final period = _parseApiDateOrFallback(json['periodMonth'], fallback);
+    final closing = _parseApiDateOrFallback(json['closingOn'], period);
+    final due = _parseApiDateOrFallback(json['dueOn'], closing);
+    return CardBillSummaryDto(
+      id: (json['id'] ?? '').toString(),
+      periodMonth: period,
+      closingOn: closing,
+      dueOn: due,
+      totalCents: (json['totalCents'] as num?)?.toInt() ?? 0,
+      isOpen: (json['isOpen'] as bool?) ?? false,
+    );
+  }
+
+  CardBill toCardBill(String accountId) => CardBill(
+    accountId: accountId,
+    year: periodMonth.year,
+    month: periodMonth.month,
+    closingDate: closingOn,
+    dueDate: dueOn,
+    totalCents: totalCents,
+    isOpen: isOpen,
+    purchases: const [],
+  );
+}
+
+/// Response from `GET /api/v1/cards/{accountId}/bills`.
+class CardBillsListResponse {
+  const CardBillsListResponse({
+    required this.accountId,
+    required this.accountName,
+    this.lastFourDigits,
+    required this.institutionName,
+    required this.items,
+  });
+
+  final String accountId;
+  final String accountName;
+  final String? lastFourDigits;
+  final String institutionName;
+  final List<CardBillSummaryDto> items;
+
+  factory CardBillsListResponse.fromJson(Map<String, dynamic> json) {
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+    return CardBillsListResponse(
+      accountId: (json['accountId'] ?? '').toString(),
+      accountName: (json['accountName'] as String?) ?? 'Cartão de crédito',
+      lastFourDigits: json['lastFourDigits'] as String?,
+      institutionName: (json['institutionName'] as String?) ?? '',
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(CardBillSummaryDto.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// Purchase line item returned inside `GET /api/v1/cards/bills/{billId}`.
+class CardBillPurchaseDto {
+  const CardBillPurchaseDto({
+    required this.id,
+    required this.occurredOn,
+    this.purchaseOn,
+    required this.description,
+    required this.originalDescription,
+    required this.amountCents,
+    required this.kind,
+    this.category,
+    this.essentiality,
+    this.brand,
+    this.installmentNumber,
+    this.installmentTotal,
+    required this.status,
+    required this.hasManualAdjustments,
+  });
+
+  final String id;
+  final DateTime occurredOn;
+  final DateTime? purchaseOn;
+  final String description;
+  final String originalDescription;
+  final int amountCents;
+  final TxKind kind;
+  final SpendingCategory? category;
+  final Essentiality? essentiality;
+  final String? brand;
+  final int? installmentNumber;
+  final int? installmentTotal;
+  final String status;
+  final bool hasManualAdjustments;
+
+  factory CardBillPurchaseDto.fromJson(Map<String, dynamic> json) {
+    final occurred = _parseApiDateOrFallback(
+      json['occurredOn'],
+      DateTime(2026, 1, 1),
+    );
+    final purchaseRaw = json['purchaseOn'];
+    final purchase = purchaseRaw is String && purchaseRaw.trim().isNotEmpty
+        ? DateTime.tryParse(purchaseRaw.trim())
+        : null;
+    final desc = (json['description'] as String?) ?? 'Compra no cartão';
+    return CardBillPurchaseDto(
+      id: (json['id'] ?? '').toString(),
+      occurredOn: occurred,
+      purchaseOn: purchase == null
+          ? null
+          : DateTime(purchase.year, purchase.month, purchase.day),
+      description: desc,
+      originalDescription: (json['originalDescription'] as String?) ?? desc,
+      amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
+      kind: parseTxKind((json['kind'] as String?) ?? 'expense'),
+      category: parseSpendingCategory(json['category'] as String?),
+      essentiality: parseEssentiality(json['essentiality'] as String?),
+      brand: json['brand'] as String?,
+      installmentNumber: (json['installmentNumber'] as num?)?.toInt(),
+      installmentTotal: (json['installmentTotal'] as num?)?.toInt(),
+      status: (json['status'] as String?) ?? 'posted',
+      hasManualAdjustments: (json['hasManualAdjustments'] as bool?) ?? false,
+    );
+  }
+}
+
+/// Response from `GET /api/v1/cards/bills/{billId}`.
+class CardBillDetailResponse {
+  const CardBillDetailResponse({
+    required this.id,
+    required this.accountId,
+    required this.accountName,
+    this.lastFourDigits,
+    required this.institutionName,
+    required this.periodMonth,
+    required this.closingOn,
+    required this.dueOn,
+    required this.totalCents,
+    required this.isOpen,
+    required this.purchases,
+  });
+
+  final String id;
+  final String accountId;
+  final String accountName;
+  final String? lastFourDigits;
+  final String institutionName;
+  final DateTime periodMonth;
+  final DateTime closingOn;
+  final DateTime dueOn;
+  final int totalCents;
+  final bool isOpen;
+  final List<CardBillPurchaseDto> purchases;
+
+  factory CardBillDetailResponse.fromJson(Map<String, dynamic> json) {
+    final fallback = DateTime(2026, 1, 1);
+    final period = _parseApiDateOrFallback(json['periodMonth'], fallback);
+    final closing = _parseApiDateOrFallback(json['closingOn'], period);
+    final due = _parseApiDateOrFallback(json['dueOn'], closing);
+    final rawPurchases = (json['purchases'] as List<dynamic>?) ?? const [];
+    return CardBillDetailResponse(
+      id: (json['id'] ?? '').toString(),
+      accountId: (json['accountId'] ?? '').toString(),
+      accountName: (json['accountName'] as String?) ?? 'Cartão de crédito',
+      lastFourDigits: json['lastFourDigits'] as String?,
+      institutionName: (json['institutionName'] as String?) ?? '',
+      periodMonth: period,
+      closingOn: closing,
+      dueOn: due,
+      totalCents: (json['totalCents'] as num?)?.toInt() ?? 0,
+      isOpen: (json['isOpen'] as bool?) ?? false,
+      purchases: rawPurchases
+          .whereType<Map<String, dynamic>>()
+          .map(CardBillPurchaseDto.fromJson)
+          .toList(growable: false),
+    );
   }
 }

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../api/api_models.dart';
+import '../api/granapaca_api_client.dart';
 import '../finance/cards_transfers_engine.dart';
 import '../finance/model.dart';
 import '../finance/queries.dart';
@@ -10,6 +12,8 @@ import '../widgets/toca_icons.dart';
 import '../widgets/toca_motion.dart';
 import 'onboarding_screen.dart';
 import 'transaction_detail_sheet.dart';
+
+enum _BillStatusFilter { all, open, closed }
 
 /// Bank detail & switcher screen (RF-17) including Credit Cards & Bills (RF-20).
 class BankDetailScreen extends StatefulWidget {
@@ -23,11 +27,165 @@ class BankDetailScreen extends StatefulWidget {
 
 class _BankDetailScreenState extends State<BankDetailScreen> {
   String? _selectedBankId;
+  bool _isLoadingBills = false;
+  int _billsRequestId = 0;
+  String? _lastSessionContextKey;
+  String? _lastCardSelectionKey;
+  String? _billsFallbackMessage;
+  final Map<String, List<CardBillSummaryDto>> _serverBillsByCardId = {};
+  final Map<String, _BillStatusFilter> _billFilterByCardId = {};
+
+  bool _isSelfHostedOnline(AppState state) =>
+      state.isServerMode && state.isAuthenticated && !state.isOffline;
+
+  String _sessionContextKey(AppState state) => _isSelfHostedOnline(state)
+      ? '${state.serverUrl ?? ''}|${state.authTokens?.sessionId ?? ''}'
+      : 'local';
+
+  List<Account> _cardAccountsForBank(Dataset data, String? bankId) {
+    final selectedBank = bankId == null
+        ? null
+        : data.banks.where((b) => b.id == bankId).firstOrNull;
+    final effectiveBankId = selectedBank?.id;
+    return data.accounts
+        .where(
+          (a) =>
+              a.kind == AccountKind.creditCard &&
+              (effectiveBankId == null || a.bankId == effectiveBankId),
+        )
+        .toList(growable: false);
+  }
+
+  String _cardSelectionKey(List<Account> cardAccounts) {
+    final ids = cardAccounts.map((c) => c.id).toList()..sort();
+    return ids.join(',');
+  }
 
   @override
   void initState() {
     super.initState();
     _selectedBankId = widget.initialBankId;
+  }
+
+  void _syncBillsContext(AppState state, {bool scheduleFetch = true}) {
+    final sessionKey = _sessionContextKey(state);
+    final cardAccounts = _cardAccountsForBank(
+      state.effectiveDataset,
+      _selectedBankId,
+    );
+    final cardKey = _cardSelectionKey(cardAccounts);
+    final sessionChanged = _lastSessionContextKey != sessionKey;
+    final selectionChanged = _lastCardSelectionKey != cardKey;
+    if (!sessionChanged && !selectionChanged) return;
+
+    _lastSessionContextKey = sessionKey;
+    _lastCardSelectionKey = cardKey;
+    _billsRequestId++;
+    _billsFallbackMessage = null;
+    _isLoadingBills = false;
+
+    if (sessionChanged) {
+      _serverBillsByCardId.clear();
+      _billFilterByCardId.clear();
+    }
+
+    if (!_isSelfHostedOnline(state) || cardAccounts.isEmpty) return;
+    final missingCards = cardAccounts
+        .where((c) => !_serverBillsByCardId.containsKey(c.id))
+        .toList(growable: false);
+    if (missingCards.isEmpty) return;
+
+    if (scheduleFetch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _lastSessionContextKey == sessionKey &&
+            _lastCardSelectionKey == cardKey) {
+          _loadServerBills(
+            state,
+            cardAccounts,
+            expectedSessionKey: sessionKey,
+          );
+        }
+      });
+    } else {
+      _loadServerBills(
+        state,
+        cardAccounts,
+        expectedSessionKey: sessionKey,
+      );
+    }
+  }
+
+  void _selectBank(String? bankId, AppState state) {
+    if (_selectedBankId == bankId) return;
+    setState(() {
+      _selectedBankId = bankId;
+      _billsFallbackMessage = null;
+    });
+    _syncBillsContext(state, scheduleFetch: false);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncBillsContext(AppScope.of(context));
+  }
+
+  Future<void> _loadServerBills(
+    AppState state,
+    List<Account> cardAccounts, {
+    required String expectedSessionKey,
+  }) async {
+    if (!_isSelfHostedOnline(state) ||
+        _sessionContextKey(state) != expectedSessionKey ||
+        cardAccounts.isEmpty) {
+      return;
+    }
+    final requestId = ++_billsRequestId;
+    setState(() {
+      _isLoadingBills = true;
+      _billsFallbackMessage = null;
+    });
+    bool isStale() =>
+        !mounted ||
+        requestId != _billsRequestId ||
+        _lastSessionContextKey != expectedSessionKey ||
+        !_isSelfHostedOnline(state) ||
+        _sessionContextKey(state) != expectedSessionKey;
+
+    var succeededCount = 0;
+    String? firstError;
+    try {
+      for (final card in cardAccounts) {
+        try {
+          final response = await state.apiClient.fetchCardBills(card.id);
+          if (isStale()) return;
+          _serverBillsByCardId[card.id] = response.items;
+          succeededCount++;
+        } on ApiException catch (error) {
+          if (isStale()) return;
+          firstError ??= error.message;
+        } catch (_) {
+          if (isStale()) return;
+          firstError ??= 'Não foi possível carregar as faturas no servidor.';
+        }
+      }
+      if (isStale()) return;
+      setState(() {
+        if (firstError == null) {
+          _billsFallbackMessage = null;
+        } else if (succeededCount > 0) {
+          _billsFallbackMessage =
+              'Algumas faturas não puderam ser carregadas: $firstError';
+        } else {
+          _billsFallbackMessage = firstError;
+        }
+      });
+    } finally {
+      if (mounted && requestId == _billsRequestId) {
+        setState(() => _isLoadingBills = false);
+      }
+    }
   }
 
   @override
@@ -105,6 +263,13 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
       );
     }
 
+    final isSelfHostedOnline = _isSelfHostedOnline(state);
+    final sessionContextKey = _sessionContextKey(state);
+    final showBillsFallbackBanner =
+        isSelfHostedOnline &&
+        cardAccounts.isNotEmpty &&
+        _billsFallbackMessage != null;
+
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 62,
@@ -116,6 +281,20 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
           ),
         ),
         actions: [
+          if (isSelfHostedOnline && cardAccounts.isNotEmpty)
+            IconButton(
+              key: const Key('refresh_card_bills'),
+              tooltip: 'Atualizar faturas do servidor',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: _isLoadingBills
+                  ? null
+                  : () => _loadServerBills(
+                      state,
+                      cardAccounts,
+                      expectedSessionKey: sessionContextKey,
+                    ),
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           TocaCircleActionButton(
             tooltip: state.hideValues ? 'Mostrar valores' : 'Esconder valores',
             onPressed: state.toggleHideValues,
@@ -149,6 +328,14 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
               lastSyncedAt: state.lastSyncedAt,
               onRetry: state.syncFromServer,
             ),
+          if (_isLoadingBills && isSelfHostedOnline)
+            Semantics(
+              label: 'Carregando faturas do cartão no servidor',
+              child: const LinearProgressIndicator(
+                key: Key('card_bills_loading'),
+                minHeight: 2,
+              ),
+            ),
           Expanded(
             child: TocaScrollFadeEdge(
               topHeight: 14,
@@ -174,8 +361,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                 key: const Key('bank_switch_all'),
                                 label: 'Todos',
                                 selected: effectiveBankId == null,
-                                onTap: () =>
-                                    setState(() => _selectedBankId = null),
+                                onTap: () => _selectBank(null, state),
                               ),
                               for (final b in banks) ...[
                                 const SizedBox(width: GranaSpacing.sm),
@@ -183,8 +369,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                   key: Key('bank_switch_${b.id}'),
                                   label: b.name,
                                   selected: effectiveBankId == b.id,
-                                  onTap: () =>
-                                      setState(() => _selectedBankId = b.id),
+                                  onTap: () => _selectBank(b.id, state),
                                 ),
                               ],
                             ],
@@ -412,18 +597,57 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: GranaSpacing.sm),
-                      for (final card in cardAccounts) ...[
-                        _CreditCardSection(
-                          card: card,
-                          bills: cardBills(
-                            data,
-                            card.id,
-                            syncedCardBills: serverBills,
-                          ),
-                          hideValues: state.hideValues,
-                          onTapBill: (bill) =>
-                              _showCardBillSheet(context, card, bill),
+                      if (showBillsFallbackBanner) ...[
+                        _CardBillsFallbackBanner(
+                          message: _billsFallbackMessage!,
+                          isRetrying: _isLoadingBills,
+                          onRetry: _isLoadingBills
+                              ? null
+                              : () => _loadServerBills(
+                                  state,
+                                  cardAccounts,
+                                  expectedSessionKey: sessionContextKey,
+                                ),
                         ),
+                        const SizedBox(height: GranaSpacing.md),
+                      ],
+                      for (final card in cardAccounts) ...[
+                        () {
+                          final apiBills = isSelfHostedOnline
+                              ? _serverBillsByCardId[card.id]
+                              : null;
+                          final filter =
+                              _billFilterByCardId[card.id] ??
+                              _BillStatusFilter.all;
+                          if (apiBills != null) {
+                            return _ApiCreditCardSection(
+                              card: card,
+                              bills: apiBills,
+                              filter: filter,
+                              hideValues: state.hideValues,
+                              onFilterChanged: (next) => setState(
+                                () => _billFilterByCardId[card.id] = next,
+                              ),
+                              onTapBill: (bill) => _showServerCardBillSheet(
+                                context,
+                                card,
+                                apiBills,
+                                bill,
+                              ),
+                            );
+                          }
+                          return _CreditCardSection(
+                            card: card,
+                            bills: cardBills(
+                              data,
+                              card.id,
+                              syncedCardBills: serverBills,
+                            ),
+                            hideValues: state.hideValues,
+                            onTapBill: (bill) =>
+                                _showCardBillSheet(context, card, bill),
+                          );
+                        }(),
                         const SizedBox(height: GranaSpacing.md),
                       ],
                       _CardProjectionSection(
@@ -511,6 +735,26 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _showServerCardBillSheet(
+    BuildContext context,
+    Account card,
+    List<CardBillSummaryDto> bills,
+    CardBillSummaryDto initialBill,
+  ) {
+    final initialIndex = bills.indexWhere((b) => b.id == initialBill.id);
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _ServerCardBillDetailSheet(
+        card: card,
+        bills: bills,
+        initialIndex: initialIndex >= 0 ? initialIndex : 0,
       ),
     );
   }
@@ -1199,6 +1443,807 @@ class _CardProjectionSection extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CardBillsFallbackBanner extends StatelessWidget {
+  const _CardBillsFallbackBanner({
+    required this.message,
+    required this.isRetrying,
+    required this.onRetry,
+  });
+
+  final String message;
+  final bool isRetrying;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
+    final retryForeground = isDark ? tokens.milho : const Color(0xFF9B2C00);
+    return Semantics(
+      liveRegion: true,
+      child: DecoratedBox(
+        key: const Key('card_bills_fallback_banner'),
+        decoration: BoxDecoration(
+          color: tokens.milho.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(GranaRadius.card),
+          border: Border.all(color: tokens.milho.withValues(alpha: 0.45)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(GranaSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.cloud_off_rounded,
+                    size: 18,
+                    color: isDark ? tokens.milho : tokens.sobreMilho,
+                  ),
+                  const SizedBox(width: GranaSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '$message Exibindo resumo local das faturas.',
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12.5,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  key: const Key('retry_card_bills'),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: retryForeground,
+                  ),
+                  onPressed: onRetry,
+                  icon: isRetrying
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: retryForeground,
+                          ),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Tentar novamente'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ApiCreditCardSection extends StatelessWidget {
+  const _ApiCreditCardSection({
+    required this.card,
+    required this.bills,
+    required this.filter,
+    required this.hideValues,
+    required this.onFilterChanged,
+    required this.onTapBill,
+  });
+
+  final Account card;
+  final List<CardBillSummaryDto> bills;
+  final _BillStatusFilter filter;
+  final bool hideValues;
+  final ValueChanged<_BillStatusFilter> onFilterChanged;
+  final ValueChanged<CardBillSummaryDto> onTapBill;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final filtered = switch (filter) {
+      _BillStatusFilter.all => bills,
+      _BillStatusFilter.open =>
+        bills.where((b) => b.isOpen).toList(growable: false),
+      _BillStatusFilter.closed =>
+        bills.where((b) => !b.isOpen).toList(growable: false),
+    };
+    final openCount = bills.where((b) => b.isOpen).length;
+    final closedCount = bills.length - openCount;
+
+    return Card(
+      key: Key('api_card_section_${card.id}'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: granaLuxuryBorderSide(scheme),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.credit_card_rounded,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: GranaSpacing.sm,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            card.name,
+                            style: textTheme.titleSmall?.copyWith(
+                              fontFamily: granaBrandFontFamily,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.mata.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(
+                                GranaRadius.pill,
+                              ),
+                            ),
+                            child: Text(
+                              'Sincronizado',
+                              style: TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? tokens.mata
+                                    : const Color(0xFF0C5E43),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (card.lastFourDigits != null)
+                        Text(
+                          'Final •••• ${card.lastFourDigits}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Wrap(
+              spacing: GranaSpacing.sm,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  key: Key('bill_filter_all_${card.id}'),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  label: Text('Todas (${bills.length})'),
+                  selected: filter == _BillStatusFilter.all,
+                  onSelected: (_) => onFilterChanged(_BillStatusFilter.all),
+                ),
+                ChoiceChip(
+                  key: Key('bill_filter_open_${card.id}'),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  label: Text('Abertas ($openCount)'),
+                  selected: filter == _BillStatusFilter.open,
+                  onSelected: (_) => onFilterChanged(_BillStatusFilter.open),
+                ),
+                ChoiceChip(
+                  key: Key('bill_filter_closed_${card.id}'),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  label: Text('Fechadas ($closedCount)'),
+                  selected: filter == _BillStatusFilter.closed,
+                  onSelected: (_) => onFilterChanged(_BillStatusFilter.closed),
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            const Divider(height: 1),
+            if (filtered.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: GranaSpacing.md),
+                child: Text(
+                  switch (filter) {
+                    _BillStatusFilter.all =>
+                      'Nenhuma fatura registrada para este cartão.',
+                    _BillStatusFilter.open =>
+                      'Nenhuma fatura aberta no momento.',
+                    _BillStatusFilter.closed =>
+                      'Nenhuma fatura fechada encontrada.',
+                  },
+                  style: TextStyle(
+                    fontFamily: granaUiFontFamily,
+                    fontSize: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              )
+            else
+              for (final (i, bill) in filtered.indexed) ...[
+                if (i > 0) const Divider(height: 1),
+                ListTile(
+                  key: Key('api_card_bill_${bill.id}'),
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: GranaSpacing.xs,
+                  ),
+                  title: Wrap(
+                    spacing: GranaSpacing.sm,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        formatMonthYear(
+                          DateTime(
+                            bill.periodMonth.year,
+                            bill.periodMonth.month,
+                          ),
+                        ),
+                        style: const TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      _BillStatusBadge(isOpen: bill.isOpen),
+                    ],
+                  ),
+                  subtitle: Text(
+                    'Fecha em ${formatFullDate(bill.closingOn)} · '
+                    'Vence em ${formatFullDate(bill.dueOn)}',
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MoneyText(
+                        cents: bill.totalCents,
+                        hideValues: hideValues,
+                        smallCents: true,
+                        centsScale: 0.74,
+                        centsOpacity: isDark ? 0.62 : 0.76,
+                        style: tokens.valorLinha.copyWith(
+                          fontFamily: granaBrandFontFamily,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                  onTap: () => onTapBill(bill),
+                ),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BillStatusBadge extends StatelessWidget {
+  const _BillStatusBadge({required this.isOpen});
+
+  final bool isOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).colorScheme.brightness == Brightness.dark;
+    final bg = isOpen
+        ? (isDark ? const Color(0xFF4A2512) : const Color(0xFFFDE6DC))
+        : (isDark ? const Color(0xFF2D2D36) : const Color(0xFFDFDFE6));
+    final fg = isOpen
+        ? (isDark ? const Color(0xFFFFC1A6) : const Color(0xFF9B2C00))
+        : (isDark ? const Color(0xFFE0E0E8) : const Color(0xFF494952));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(GranaRadius.pill),
+      ),
+      child: Text(
+        isOpen ? 'Aberta' : 'Fechada',
+        style: TextStyle(
+          fontFamily: granaUiFontFamily,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+class _ServerCardBillDetailSheet extends StatefulWidget {
+  const _ServerCardBillDetailSheet({
+    required this.card,
+    required this.bills,
+    required this.initialIndex,
+  });
+
+  final Account card;
+  final List<CardBillSummaryDto> bills;
+  final int initialIndex;
+
+  @override
+  State<_ServerCardBillDetailSheet> createState() =>
+      _ServerCardBillDetailSheetState();
+}
+
+class _ServerCardBillDetailSheetState
+    extends State<_ServerCardBillDetailSheet> {
+  late int _currentIndex;
+  bool _isLoading = false;
+  int _detailRequestId = 0;
+  String? _errorMessage;
+  CardBillDetailResponse? _detail;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadDetail();
+    });
+  }
+
+  CardBillSummaryDto get _currentSummary => widget.bills[_currentIndex];
+
+  Future<void> _loadDetail() async {
+    final state = AppScope.of(context);
+    if (!state.isServerMode || !state.isAuthenticated || state.isOffline) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage =
+            'Conecte-se ao seu servidor para consultar os lançamentos desta fatura.';
+      });
+      return;
+    }
+    final billId = _currentSummary.id;
+    final requestId = ++_detailRequestId;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _detail = null;
+    });
+    try {
+      final response = await state.apiClient.fetchCardBillDetail(billId);
+      if (!mounted ||
+          requestId != _detailRequestId ||
+          !state.isServerMode ||
+          !state.isAuthenticated ||
+          state.isOffline) {
+        return;
+      }
+      setState(() {
+        _detail = response;
+        _isLoading = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted ||
+          requestId != _detailRequestId ||
+          !state.isServerMode ||
+          !state.isAuthenticated ||
+          state.isOffline) {
+        return;
+      }
+      setState(() {
+        _errorMessage = error.message;
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted ||
+          requestId != _detailRequestId ||
+          !state.isServerMode ||
+          !state.isAuthenticated ||
+          state.isOffline) {
+        return;
+      }
+      setState(() {
+        _errorMessage = 'Não foi possível carregar os detalhes desta fatura.';
+        _isLoading = false;
+      });
+    }
+  }
+
+  void _selectIndex(int index) {
+    if (index < 0 || index >= widget.bills.length || index == _currentIndex) {
+      return;
+    }
+    setState(() => _currentIndex = index);
+    _loadDetail();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final tokens = GranaTokens.of(context);
+    final sheetScheme = Theme.of(context).colorScheme;
+    final isDarkSheet = sheetScheme.brightness == Brightness.dark;
+    final textTheme = Theme.of(context).textTheme;
+    final summary = _currentSummary;
+    final detail = _detail;
+    final totalCents = detail?.totalCents ?? summary.totalCents;
+    final isOpen = detail?.isOpen ?? summary.isOpen;
+    final period = detail?.periodMonth ?? summary.periodMonth;
+    final closingOn = detail?.closingOn ?? summary.closingOn;
+    final dueOn = detail?.dueOn ?? summary.dueOn;
+    final canGoOlder = _currentIndex < widget.bills.length - 1;
+    final canGoNewer = _currentIndex > 0;
+
+    final navButtonForeground = isDarkSheet
+        ? const Color(0xFFFFB596)
+        : const Color(0xFF9B2C00);
+    return FractionallySizedBox(
+      heightFactor: 0.85,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(
+                GranaSpacing.lg,
+                0,
+                GranaSpacing.sm,
+                GranaSpacing.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'DETALHE DA FATURA',
+                              style: granaSectionEyebrowStyle(sheetScheme),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Fatura ${formatMonthYear(DateTime(period.year, period.month))}',
+                              style: textTheme.titleLarge?.copyWith(
+                                fontFamily: granaBrandFontFamily,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: GranaSpacing.sm,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '${widget.card.name}'
+                                  '${widget.card.lastFourDigits != null ? ' •••• ${widget.card.lastFourDigits}' : ''}',
+                                  style: TextStyle(
+                                    color: sheetScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                _BillStatusBadge(isOpen: isOpen),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            MoneyText(
+                              cents: totalCents,
+                              hideValues: state.hideValues,
+                              smallCents: true,
+                              centsScale: 0.68,
+                              centsOpacity: isDarkSheet ? 0.65 : 0.78,
+                              style: tokens.valorGrande.copyWith(
+                                fontFamily: granaBrandFontFamily,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Fechamento: ${formatFullDate(closingOn)} · '
+                              'Vencimento: ${formatFullDate(dueOn)}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: sheetScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const TocaCloseCircleButton(),
+                    ],
+                  ),
+                  if (widget.bills.length > 1) ...[
+                    const SizedBox(height: GranaSpacing.sm),
+                    Wrap(
+                      spacing: GranaSpacing.sm,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('bill_nav_older'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            foregroundColor: navButtonForeground,
+                          ),
+                          onPressed: canGoOlder
+                              ? () => _selectIndex(_currentIndex + 1)
+                              : null,
+                          icon: const Icon(
+                            Icons.chevron_left_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Fatura anterior'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const Key('bill_nav_newer'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            foregroundColor: navButtonForeground,
+                          ),
+                          onPressed: canGoNewer
+                              ? () => _selectIndex(_currentIndex - 1)
+                              : null,
+                          iconAlignment: IconAlignment.end,
+                          icon: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Próxima fatura'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          Divider(height: 1, color: sheetScheme.outlineVariant),
+          Expanded(
+            child: _isLoading
+                ? Center(
+                    child: Semantics(
+                      label: 'Carregando lançamentos da fatura',
+                      child: const CircularProgressIndicator(
+                        key: Key('bill_detail_loading'),
+                      ),
+                    ),
+                  )
+                : _errorMessage != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(GranaSpacing.lg),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.cloud_off_rounded,
+                            size: 28,
+                            color: sheetScheme.error,
+                          ),
+                          const SizedBox(height: GranaSpacing.sm),
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _errorMessage!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                color: sheetScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: GranaSpacing.md),
+                          FilledButton.tonalIcon(
+                            key: const Key('retry_bill_detail'),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: _loadDetail,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Tentar novamente'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : (detail == null || detail.purchases.isEmpty)
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(GranaSpacing.lg),
+                      child: Text(
+                        'Nenhuma compra lançada nesta fatura.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          color: sheetScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(GranaSpacing.lg),
+                    itemCount: detail.purchases.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (itemContext, index) {
+                      final p = detail.purchases[index];
+                      final displayDate = p.purchaseOn ?? p.occurredOn;
+                      final installmentText =
+                          (p.installmentNumber != null &&
+                              p.installmentTotal != null &&
+                              p.installmentTotal! > 1)
+                          ? 'Parcela ${p.installmentNumber}/${p.installmentTotal}'
+                          : null;
+                      return DecoratedBox(
+                        key: Key('api_bill_purchase_${p.id}'),
+                        decoration: BoxDecoration(
+                          color: isDarkSheet
+                              ? sheetScheme.surfaceContainerLow
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(GranaRadius.card),
+                          border: Border.all(
+                            color: sheetScheme.outlineVariant.withValues(
+                              alpha: isDarkSheet ? 0.85 : 0.55,
+                            ),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(GranaSpacing.md),
+                          child: () {
+                            final amountWidget = MoneyText(
+                              cents: p.amountCents,
+                              hideValues: state.hideValues,
+                              useUnicodeMinus: true,
+                              smallCents: true,
+                              centsScale: 0.74,
+                              centsOpacity: isDarkSheet ? 0.62 : 0.76,
+                              style: tokens.valorLinha.copyWith(
+                                fontFamily: granaBrandFontFamily,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            );
+                            final infoColumn = Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  p.description,
+                                  style: const TextStyle(
+                                    fontFamily: granaBrandFontFamily,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      formatFullDate(displayDate),
+                                      style: TextStyle(
+                                        fontFamily: granaUiFontFamily,
+                                        fontSize: 12,
+                                        color: sheetScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    if (installmentText != null)
+                                      Text(
+                                        installmentText,
+                                        style: TextStyle(
+                                          fontFamily: granaUiFontFamily,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDarkSheet
+                                              ? sheetScheme.primary
+                                              : const Color(0xFFB53808),
+                                        ),
+                                      ),
+                                    if (p.category != null)
+                                      Text(
+                                        p.category!.label,
+                                        style: TextStyle(
+                                          fontFamily: granaUiFontFamily,
+                                          fontSize: 11.5,
+                                          color: sheetScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    if (p.hasManualAdjustments)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.mata.withValues(
+                                            alpha: 0.14,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Ajustado',
+                                          style: TextStyle(
+                                            fontFamily: granaUiFontFamily,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: isDarkSheet
+                                                ? tokens.mata
+                                                : const Color(0xFF0C5E43),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            );
+                            final isLargeText =
+                                MediaQuery.textScalerOf(itemContext).scale(1) >=
+                                1.5;
+                            if (isLargeText) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  infoColumn,
+                                  const SizedBox(height: GranaSpacing.xs),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: amountWidget,
+                                  ),
+                                ],
+                              );
+                            }
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: infoColumn),
+                                const SizedBox(width: GranaSpacing.sm),
+                                amountWidget,
+                              ],
+                            );
+                          }(),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }
