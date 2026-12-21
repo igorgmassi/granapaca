@@ -67,6 +67,14 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   ReportsReceiptsClient? _cachedReportsClient;
   GranaPaCaApiClient? _cachedApiClient;
 
+  List<ServerReceipt> _serverReceipts = const [];
+  bool _receiptsLoadedOnce = false;
+  bool _loadingReceipts = false;
+  bool _uploadingReceipt = false;
+  int _receiptsRequestSeq = 0;
+  String? _serverReceiptsError;
+  final Set<String> _busyReceiptIds = <String>{};
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -75,6 +83,224 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       state.selectedMonth.year,
       state.selectedMonth.month,
     );
+    if (!_receiptsLoadedOnce &&
+        state.isServerMode &&
+        !state.isOffline &&
+        state.isAuthenticated) {
+      _receiptsLoadedOnce = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadServerReceipts(state);
+      });
+    }
+  }
+
+  Future<void> _loadServerReceipts(AppState state) async {
+    if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
+      return;
+    }
+    final requestId = ++_receiptsRequestSeq;
+    setState(() {
+      _loadingReceipts = true;
+      _serverReceiptsError = null;
+    });
+    try {
+      final list = await _reportsClientFor(state).listReceipts();
+      if (!mounted || requestId != _receiptsRequestSeq) return;
+      setState(() => _serverReceipts = list);
+    } on ApiException catch (error) {
+      if (!mounted || requestId != _receiptsRequestSeq) return;
+      setState(() => _serverReceiptsError = error.message);
+    } finally {
+      if (mounted && requestId == _receiptsRequestSeq) {
+        setState(() => _loadingReceipts = false);
+      }
+    }
+  }
+
+  Future<void> _uploadServerReceipt(AppState state) async {
+    if (_uploadingReceipt) return;
+    if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
+      setState(() {
+        _serverReceiptsError =
+            'Conecte-se à sua instância self-hosted para enviar comprovantes cifrados.';
+      });
+      return;
+    }
+    setState(() {
+      _uploadingReceipt = true;
+      _serverReceiptsError = null;
+    });
+    try {
+      final picked = await fileTransferDriver.pickFile(
+        allowedExtensions: const ['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.xml'],
+        maxBytes: maxReceiptFileBytes,
+      );
+      if (picked == null || !mounted) return;
+      validateFileExtension(
+        picked.fileName,
+        const ['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.xml'],
+      );
+      validateFileSize(picked.bytes.length, maxReceiptFileBytes);
+      final targetTxUuid = _selectedTxId != null
+          ? state.transactionUuidFor(_selectedTxId!)
+          : null;
+      final mimeType = (picked.mimeType != null && picked.mimeType!.isNotEmpty)
+          ? picked.mimeType!
+          : inferMimeTypeFromFileName(picked.fileName);
+      final created = await _reportsClientFor(state).uploadReceipt(
+        fileName: picked.fileName,
+        contentType: mimeType,
+        bytes: picked.bytes,
+        transactionId: targetTxUuid,
+      );
+      if (!mounted) return;
+      setState(() {
+        _serverReceipts = [created, ..._serverReceipts];
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Comprovante "${created.fileName}" salvo cifrado no servidor.',
+          ),
+        ),
+      );
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      setState(() => _serverReceiptsError = error.message);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _serverReceiptsError = error.message);
+    } finally {
+      if (mounted) setState(() => _uploadingReceipt = false);
+    }
+  }
+
+  Future<void> _downloadServerReceipt(
+    AppState state,
+    ServerReceipt receipt,
+  ) async {
+    if (_busyReceiptIds.contains(receipt.id)) return;
+    setState(() {
+      _busyReceiptIds.add(receipt.id);
+      _serverReceiptsError = null;
+    });
+    try {
+      final file = await _reportsClientFor(state).downloadReceipt(
+        receipt.id,
+        fallbackFileName: receipt.fileName,
+        fallbackContentType: receipt.contentType,
+      );
+      final saved = await fileTransferDriver.saveBytes(
+        fileName: file.fileName,
+        bytes: file.bytes,
+        mimeType: file.contentType,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(describeFileSaveSuccess(saved))),
+      );
+    } on FileTransferException catch (error) {
+      if (!mounted) return;
+      setState(() => _serverReceiptsError = error.message);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _serverReceiptsError = error.message);
+    } finally {
+      if (mounted) setState(() => _busyReceiptIds.remove(receipt.id));
+    }
+  }
+
+  Future<void> _confirmAndDeleteServerReceipt(
+    AppState state,
+    ServerReceipt receipt,
+  ) async {
+    if (_busyReceiptIds.contains(receipt.id)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir comprovante'),
+        content: Text(
+          'Deseja remover "${receipt.fileName}" da sua instância? '
+          'Essa ação apaga o arquivo cifrado no servidor.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('confirm_delete_receipt_button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Excluir comprovante'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _busyReceiptIds.add(receipt.id);
+      _serverReceiptsError = null;
+    });
+    try {
+      await _reportsClientFor(state).deleteReceipt(receipt.id);
+      if (!mounted) return;
+      setState(() {
+        _serverReceipts = _serverReceipts
+            .where((r) => r.id != receipt.id)
+            .toList(growable: false);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Comprovante "${receipt.fileName}" excluído.')),
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _serverReceiptsError = error.message);
+    } finally {
+      if (mounted) setState(() => _busyReceiptIds.remove(receipt.id));
+    }
+  }
+
+  Future<void> _applyServerReceiptSplits(
+    AppState state,
+    ServerReceipt receipt,
+  ) async {
+    if (_busyReceiptIds.contains(receipt.id)) return;
+    final resolvedTxUuid =
+        receipt.transactionId ??
+        (_selectedTxId != null ? state.transactionUuidFor(_selectedTxId!) : null);
+    if (resolvedTxUuid == null || resolvedTxUuid.isEmpty) {
+      setState(() {
+        _serverReceiptsError =
+            'Selecione uma transação de destino sincronizada antes de aplicar a divisão.';
+      });
+      return;
+    }
+
+    setState(() {
+      _busyReceiptIds.add(receipt.id);
+      _serverReceiptsError = null;
+    });
+    try {
+      final result = await _reportsClientFor(state).applyReceiptSplits(
+        receipt.id,
+        transactionId: resolvedTxUuid,
+      );
+      await state.syncFromServer(triggerBankSync: false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${result.splitsApplied} item(ns) aplicados como divisão no servidor.',
+          ),
+        ),
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _serverReceiptsError = error.message);
+    } finally {
+      if (mounted) setState(() => _busyReceiptIds.remove(receipt.id));
+    }
   }
 
   ReportsReceiptsClient _reportsClientFor(AppState state) {
@@ -1047,6 +1273,25 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                       onExport: (fmt) => _generateIrpfExport(state, fmt),
                     ),
 
+                    if (state.isServerMode) ...[
+                      const SizedBox(height: GranaSpacing.lg),
+                      _ServerReceiptsCard(
+                        state: state,
+                        receipts: _serverReceipts,
+                        loading: _loadingReceipts,
+                        uploading: _uploadingReceipt,
+                        busyIds: _busyReceiptIds,
+                        error: _serverReceiptsError,
+                        onRefresh: () => _loadServerReceipts(state),
+                        onUpload: () => _uploadServerReceipt(state),
+                        onDownload: (r) => _downloadServerReceipt(state, r),
+                        onDelete: (r) =>
+                            _confirmAndDeleteServerReceipt(state, r),
+                        onApplySplits: (r) =>
+                            _applyServerReceiptSplits(state, r),
+                      ),
+                    ],
+
                     const SizedBox(height: GranaSpacing.lg),
 
                     Text(
@@ -1860,6 +2105,259 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
           child: const Text('Importar transações'),
         ),
       ],
+    );
+  }
+}
+
+class _ServerReceiptsCard extends StatelessWidget {
+  const _ServerReceiptsCard({
+    required this.state,
+    required this.receipts,
+    required this.loading,
+    required this.uploading,
+    required this.busyIds,
+    required this.error,
+    required this.onRefresh,
+    required this.onUpload,
+    required this.onDownload,
+    required this.onDelete,
+    required this.onApplySplits,
+  });
+
+  final AppState state;
+  final List<ServerReceipt> receipts;
+  final bool loading;
+  final bool uploading;
+  final Set<String> busyIds;
+  final String? error;
+  final VoidCallback onRefresh;
+  final VoidCallback onUpload;
+  final ValueChanged<ServerReceipt> onDownload;
+  final ValueChanged<ServerReceipt> onDelete;
+  final ValueChanged<ServerReceipt> onApplySplits;
+
+  String _friendlyTypeLabel(String contentType) {
+    final normalized = contentType.split(';').first.trim().toLowerCase();
+    return switch (normalized) {
+      'application/pdf' => 'PDF',
+      'application/xml' || 'text/xml' => 'XML NFC-e',
+      'image/jpeg' || 'image/png' || 'image/webp' => 'Imagem',
+      _ => 'Arquivo',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final canReachServer = !state.isOffline && state.isAuthenticated;
+
+    return Card(
+      key: const Key('server_receipts_section'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: granaLuxuryBorderSide(scheme),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'ARMAZENAMENTO CIFRADO NA INSTÂNCIA',
+              style: granaSectionEyebrowStyle(scheme),
+            ),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Comprovantes no servidor',
+                    style: textTheme.titleMedium?.copyWith(
+                      fontFamily: granaBrandFontFamily,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const Key('receipts_refresh_button'),
+                  tooltip: 'Atualizar comprovantes',
+                  onPressed: (!canReachServer || loading) ? null : onRefresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Envie fotos (JPEG, PNG, WebP), PDFs ou XMLs de NFC-e (até 10 MB) '
+              'para guardar cifrados na sua instância self-hosted.',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12.5,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                key: const Key('receipts_upload_button'),
+                onPressed: (!canReachServer || uploading) ? null : onUpload,
+                icon: const Icon(Icons.upload_file_outlined, size: 18),
+                label: Text(
+                  uploading ? 'Enviando...' : 'Anexar comprovante',
+                ),
+              ),
+            ),
+            if (!canReachServer) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Text(
+                state.isOffline
+                    ? 'Você está offline. Reconecte para gerenciar comprovantes no servidor.'
+                    : 'Entre na sua instância para gerenciar comprovantes cifrados.',
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 12.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (error != null) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Text(
+                error!,
+                key: const Key('receipts_server_error_text'),
+                style: TextStyle(
+                  color: scheme.error,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (loading) ...[
+              const SizedBox(height: GranaSpacing.md),
+              const LinearProgressIndicator(),
+            ] else if (canReachServer && receipts.isEmpty) ...[
+              const SizedBox(height: GranaSpacing.md),
+              Text(
+                'Nenhum comprovante cifrado salvo no servidor ainda.',
+                key: const Key('receipts_empty_text'),
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 13,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ] else if (receipts.isNotEmpty) ...[
+              const SizedBox(height: GranaSpacing.md),
+              for (final receipt in receipts)
+                Container(
+                  key: Key('receipt_item_${receipt.id}'),
+                  margin: const EdgeInsets.only(bottom: GranaSpacing.sm),
+                  padding: const EdgeInsets.all(GranaSpacing.md),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(GranaRadius.card),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              receipt.issuerName?.trim().isNotEmpty == true
+                                  ? receipt.issuerName!.trim()
+                                  : receipt.fileName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (receipt.totalCents != null &&
+                              receipt.totalCents! > 0) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: MoneyText(
+                                cents: receipt.totalCents!,
+                                hideValues: state.hideValues,
+                                style: tokens.valorLinha.copyWith(fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        [
+                          _friendlyTypeLabel(receipt.contentType),
+                          formatByteSizePtBr(receipt.fileSizeBytes),
+                          formatFullDate(
+                            (receipt.issuedOn ?? receipt.createdAt).toLocal(),
+                          ),
+                          if (receipt.items.isNotEmpty)
+                            '${receipt.items.length} item(ns)',
+                        ].join(' · '),
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: GranaSpacing.sm),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          if (receipt.hasStoredFile)
+                            OutlinedButton.icon(
+                              key: Key('receipt_download_${receipt.id}'),
+                              onPressed: busyIds.contains(receipt.id)
+                                  ? null
+                                  : () => onDownload(receipt),
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 17,
+                              ),
+                              label: const Text('Baixar'),
+                            ),
+                          if (receipt.items.isNotEmpty)
+                            FilledButton.tonalIcon(
+                              key: Key('receipt_apply_splits_${receipt.id}'),
+                              onPressed: busyIds.contains(receipt.id)
+                                  ? null
+                                  : () => onApplySplits(receipt),
+                              icon: const Icon(
+                                Icons.call_split_rounded,
+                                size: 17,
+                              ),
+                              label: const Text('Aplicar divisão'),
+                            ),
+                          TextButton.icon(
+                            key: Key('receipt_delete_${receipt.id}'),
+                            onPressed: busyIds.contains(receipt.id)
+                                ? null
+                                : () => onDelete(receipt),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 17,
+                            ),
+                            label: const Text('Excluir'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
