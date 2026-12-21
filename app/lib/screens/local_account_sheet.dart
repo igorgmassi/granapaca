@@ -27,6 +27,16 @@ Future<Account?> showAddLocalAccountSheet(BuildContext context) {
   );
 }
 
+class _LocalAccountUndoFeedback {
+  const _LocalAccountUndoFeedback({
+    required this.message,
+    required this.onUndo,
+  });
+
+  final String message;
+  final Future<void> Function() onUndo;
+}
+
 Future<Account?> showEditLocalAccountSheet(
   BuildContext context,
   Account account,
@@ -38,7 +48,30 @@ Future<Account?> showEditLocalAccountSheet(
     showDragHandle: true,
     builder: (sheetContext) => FractionallySizedBox(
       heightFactor: 0.9,
-      child: AddLocalAccountSheet(editingAccount: account),
+      child: AddLocalAccountSheet(
+        key: ValueKey(account.id),
+        editingAccount: account,
+      ),
+    ),
+  );
+}
+
+Future<_LocalAccountUndoFeedback?> _showStackedEditLocalAccountSheet(
+  BuildContext context,
+  Account account,
+) {
+  return showModalBottomSheet<_LocalAccountUndoFeedback>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheetContext) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: AddLocalAccountSheet(
+        key: ValueKey(account.id),
+        editingAccount: account,
+        returnUndoFeedbackOnPop: true,
+      ),
     ),
   );
 }
@@ -239,9 +272,14 @@ _AccountKindGuide _guideForKind(AccountKind kind) {
 }
 
 class AddLocalAccountSheet extends StatefulWidget {
-  const AddLocalAccountSheet({super.key, this.editingAccount});
+  const AddLocalAccountSheet({
+    super.key,
+    this.editingAccount,
+    this.returnUndoFeedbackOnPop = false,
+  });
 
   final Account? editingAccount;
+  final bool returnUndoFeedbackOnPop;
 
   @override
   State<AddLocalAccountSheet> createState() => _AddLocalAccountSheetState();
@@ -255,34 +293,55 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
 
   AccountKind _kind = AccountKind.checking;
   String? _errorMessage;
-  DeletedLocalAccountSnapshot? _lastDeletedSnapshot;
+  _LocalAccountUndoFeedback? _undoFeedback;
   bool _saving = false;
   bool _initialized = false;
 
   bool get _isEditing => widget.editingAccount != null;
 
+  void _syncFormFromWidget(AppState state) {
+    final editing = widget.editingAccount;
+    _errorMessage = null;
+    _undoFeedback = null;
+    if (editing == null) {
+      _bankController.clear();
+      _accountController.clear();
+      _balanceController.clear();
+      _lastFourController.clear();
+      _kind = AccountKind.checking;
+      return;
+    }
+    final bank = state.originalDataset.banks
+        .where((b) => b.id == editing.bankId)
+        .firstOrNull;
+    _bankController.text = bank?.name ?? '';
+    _accountController.text = editing.name;
+    _kind = editing.kind;
+    if (editing.kind == AccountKind.creditCard) {
+      _balanceController.clear();
+      _lastFourController.text = editing.lastFourDigits ?? '';
+    } else {
+      _lastFourController.clear();
+      _balanceController.text = editing.openingBalanceCents == 0
+          ? ''
+          : _centsToEditableAccountBrl(editing.openingBalanceCents);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_initialized) {
-      final editing = widget.editingAccount;
-      if (editing != null) {
-        final state = AppScope.of(context);
-        final bank = state.originalDataset.banks
-            .where((b) => b.id == editing.bankId)
-            .firstOrNull;
-        _bankController.text = bank?.name ?? '';
-        _accountController.text = editing.name;
-        _kind = editing.kind;
-        if (editing.kind == AccountKind.creditCard) {
-          _lastFourController.text = editing.lastFourDigits ?? '';
-        } else if (editing.openingBalanceCents != 0) {
-          _balanceController.text = _centsToEditableAccountBrl(
-            editing.openingBalanceCents,
-          );
-        }
-      }
+      _syncFormFromWidget(AppScope.of(context));
       _initialized = true;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AddLocalAccountSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.editingAccount?.id != widget.editingAccount?.id) {
+      _syncFormFromWidget(AppScope.of(context));
     }
   }
 
@@ -405,11 +464,23 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
           colorValue: matched?.colorValue,
         );
         if (!mounted || updated == null) return;
+        final feedback = _LocalAccountUndoFeedback(
+          message: '${updated.name} ($bankName) atualizada.',
+          onUndo: () async {
+            if (previous != null) {
+              await state.restoreLocalAccountEditSnapshot(previous);
+            }
+          },
+        );
+        if (widget.returnUndoFeedbackOnPop) {
+          Navigator.of(context).pop(feedback);
+          return;
+        }
         final messenger = ScaffoldMessenger.of(context);
         Navigator.of(context).pop(updated);
         messenger.showSnackBar(
           SnackBar(
-            content: Text('${updated.name} ($bankName) atualizada.'),
+            content: Text(feedback.message),
             action: previous == null
                 ? null
                 : SnackBarAction(
@@ -497,12 +568,22 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
 
     final snapshot = await state.deleteLocalBankAccount(account.id);
     if (snapshot == null || !mounted) return;
+    final feedback = _LocalAccountUndoFeedback(
+      message: '"${snapshot.account.name}" excluída.',
+      onUndo: () async {
+        await state.restoreDeletedLocalAccount(snapshot);
+      },
+    );
     if (popOnDelete) {
+      if (widget.returnUndoFeedbackOnPop) {
+        Navigator.of(context).pop(feedback);
+        return;
+      }
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
       messenger.showSnackBar(
         SnackBar(
-          content: Text('"${snapshot.account.name}" excluída.'),
+          content: Text(feedback.message),
           action: SnackBarAction(
             label: 'Desfazer',
             onPressed: () {
@@ -513,7 +594,7 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
       );
       return;
     }
-    setState(() => _lastDeletedSnapshot = snapshot);
+    setState(() => _undoFeedback = feedback);
   }
 
   @override
@@ -855,7 +936,7 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                       ),
                     ),
                   ],
-                  if (_lastDeletedSnapshot != null) ...[
+                  if (_undoFeedback != null) ...[
                     const SizedBox(height: GranaSpacing.lg),
                     Semantics(
                       liveRegion: true,
@@ -876,7 +957,7 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              '"${_lastDeletedSnapshot!.account.name}" excluída.',
+                              _undoFeedback!.message,
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
@@ -886,11 +967,11 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                             OutlinedButton(
                               key: const Key('local_account_undo_delete_button'),
                               onPressed: () async {
-                                final snap = _lastDeletedSnapshot;
-                                if (snap == null) return;
-                                await state.restoreDeletedLocalAccount(snap);
+                                final action = _undoFeedback;
+                                if (action == null) return;
+                                await action.onUndo();
                                 if (mounted) {
-                                  setState(() => _lastDeletedSnapshot = null);
+                                  setState(() => _undoFeedback = null);
                                 }
                               },
                               style: OutlinedButton.styleFrom(
@@ -928,7 +1009,16 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                         account: acct,
                         bank: state.originalDataset.bank(acct.bankId),
                         hideValues: state.hideValues,
-                        onEdit: () => showEditLocalAccountSheet(context, acct),
+                        onEdit: () async {
+                          final feedback =
+                              await _showStackedEditLocalAccountSheet(
+                                context,
+                                acct,
+                              );
+                          if (feedback != null && mounted) {
+                            setState(() => _undoFeedback = feedback);
+                          }
+                        },
                         onDelete: () => _confirmAndDeleteAccount(
                           state,
                           acct,

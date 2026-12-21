@@ -350,6 +350,123 @@ void main() {
     );
 
     test(
+      'editManualTransaction overrides active UserRule, handles kind switch, preserves demo cash entry editability, and refuses orphan restore',
+      () async {
+        final local = _createLocalState();
+        addTearDown(local.dispose);
+        final acct = await local.addLocalBankAccount(
+          bankName: 'Nubank',
+          accountName: 'Conta A',
+          kind: AccountKind.checking,
+        );
+        final tx = await local.addManualTransaction(
+          description: 'Farmácia Central',
+          amountCents: 10000,
+          date: DateTime(2026, 3, 10),
+          accountId: acct.id,
+          paymentMethod: PaymentMethod.pix,
+          kind: TxKind.expense,
+          category: SpendingCategory.health,
+          essentiality: Essentiality.essential,
+        );
+        local.createUserRuleFromTransaction(
+          txId: tx.id,
+          category: SpendingCategory.health,
+          essentiality: Essentiality.essential,
+        );
+
+        final overridden = await local.editManualTransaction(
+          txId: tx.id,
+          description: 'Farmácia Central',
+          amountCents: 10000,
+          date: DateTime(2026, 3, 10),
+          accountId: acct.id,
+          paymentMethod: PaymentMethod.pix,
+          kind: TxKind.expense,
+          category: SpendingCategory.other,
+          essentiality: Essentiality.flexible,
+        );
+        expect(overridden!.category, SpendingCategory.other);
+        expect(overridden.essentiality, Essentiality.flexible);
+
+        final asIncome = await local.editManualTransaction(
+          txId: tx.id,
+          description: 'Reembolso Farmácia',
+          amountCents: 10000,
+          date: DateTime(2026, 3, 10),
+          accountId: acct.id,
+          paymentMethod: PaymentMethod.pix,
+          kind: TxKind.income,
+          isAtypical: true,
+        );
+        expect(asIncome!.amountCents, 10000);
+        expect(asIncome.category, isNull);
+        expect(asIncome.essentiality, isNull);
+        expect(asIncome.isAtypical, isFalse);
+
+        final txSnap = local.manualTransactionSnapshot(tx.id)!;
+        await local.deleteLocalBankAccount(acct.id);
+        expect(await local.restoreManualTransactionSnapshot(txSnap), isFalse);
+
+        final demo = AppState(
+          preferencesStore: InMemoryPreferencesStore(),
+          encryptedCache: EncryptedCacheStore(
+            storage: InMemoryCacheStorage(),
+            keyStorage: InMemoryCacheStorage(),
+          ),
+          initialMode: AppMode.demo,
+        );
+        addTearDown(demo.dispose);
+        final cash = await demo.addCashTransaction(
+          description: 'Lanche',
+          amountCents: 2000,
+          date: DateTime(2026, 3, 10),
+        );
+        expect(demo.isManualTransaction(cash.id), isTrue);
+        await demo.editManualTransaction(
+          txId: cash.id,
+          description: 'Lanche Pix',
+          amountCents: 2500,
+          date: DateTime(2026, 3, 10),
+          accountId: demo.originalDataset.accounts.first.id,
+          paymentMethod: PaymentMethod.pix,
+          kind: TxKind.expense,
+          category: SpendingCategory.food,
+          essentiality: Essentiality.flexible,
+        );
+        expect(demo.isManualTransaction(cash.id), isTrue);
+      },
+    );
+
+    test(
+      'updateLocalBankAccount does not mutate shared sibling bank color',
+      () async {
+        final local = _createLocalState();
+        addTearDown(local.dispose);
+        final first = await local.addLocalBankAccount(
+          bankName: 'Nubank',
+          accountName: 'Conta 1',
+          kind: AccountKind.checking,
+          colorValue: 0xFF820AD1,
+        );
+        final second = await local.addLocalBankAccount(
+          bankName: 'Nubank',
+          accountName: 'Conta 2',
+          kind: AccountKind.savings,
+          colorValue: 0xFF820AD1,
+        );
+        await local.updateLocalBankAccount(
+          accountId: first.id,
+          bankName: 'Nubank',
+          accountName: 'Conta 1 Renomeada',
+          kind: AccountKind.checking,
+          colorValue: 0xFF009EE3,
+        );
+        expect(local.originalDataset.bank(second.bankId).colorValue, 0xFF820AD1);
+      },
+    );
+
+    test(
       'protects cash wallet, server mode, and imported OFX transactions',
       () async {
         final local = _createLocalState();
@@ -586,6 +703,31 @@ void main() {
           scrollable: listScrollable,
         );
         await tester.pumpAndSettle();
+        await tester.enterText(amountField, '-45,90');
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          saveBtn,
+          250,
+          scrollable: listScrollable,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+        final errFinder = find.byKey(const Key('manual_tx_error_message'));
+        await tester.scrollUntilVisible(
+          errFinder,
+          -250,
+          scrollable: listScrollable,
+        );
+        expect(errFinder, findsOneWidget);
+        expect(state.effectiveById(tx.id).amountCents, -1850);
+
+        await tester.scrollUntilVisible(
+          amountField,
+          -250,
+          scrollable: listScrollable,
+        );
+        await tester.pumpAndSettle();
         await tester.enterText(amountField, '25,00');
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
@@ -740,11 +882,81 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Editar banco ou cartão'), findsOneWidget);
         expect(find.text('Salvar alterações'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const Key('local_bank_name_field')))
+              .controller!
+              .text,
+          'Itaú',
+        );
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const Key('local_account_name_field')),
+              )
+              .controller!
+              .text,
+          'Conta Salário',
+        );
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const Key('local_opening_balance_field')),
+              )
+              .controller!
+              .text,
+          '2500,00',
+        );
         await _captureEvidenceIfRequested(
           tester,
           boundaryEdit,
           'local_account_edit_mode.png',
         );
+
+        final boundaryStacked = GlobalKey();
+        await tester.pumpWidget(
+          _wrapSheetApp(
+            state: state,
+            boundaryKey: boundaryStacked,
+            child: const AddLocalAccountSheet(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final stackedEditBtn = find.byKey(
+          Key('manage_local_account_edit_${acct.id}'),
+        );
+        await _scrollTo(tester, stackedEditBtn);
+        await tester.tap(stackedEditBtn);
+        await tester.pumpAndSettle();
+        final topModal = find.byType(BottomSheet).last;
+        final topAccountField = find.descendant(
+          of: topModal,
+          matching: find.byKey(const Key('local_account_name_field')),
+        );
+        expect(
+          tester.widget<TextField>(topAccountField).controller!.text,
+          'Conta Salário',
+        );
+        await tester.enterText(topAccountField, 'Conta Salário Editada');
+        await tester.pumpAndSettle();
+        final stackedSaveBtn = find.descendant(
+          of: topModal,
+          matching: find.byKey(const Key('local_account_save_button')),
+        );
+        await _scrollTo(tester, stackedSaveBtn);
+        await tester.tap(stackedSaveBtn);
+        await tester.pumpAndSettle();
+        expect(
+          state.originalDataset.account(acct.id).name,
+          'Conta Salário Editada',
+        );
+        final undoEditBtn = find.byKey(
+          const Key('local_account_undo_delete_button'),
+        );
+        expect(undoEditBtn, findsOneWidget);
+        await tester.tap(undoEditBtn);
+        await tester.pumpAndSettle();
+        expect(state.originalDataset.account(acct.id).name, 'Conta Salário');
 
         final boundary2x = GlobalKey();
         await tester.pumpWidget(
@@ -766,6 +978,57 @@ void main() {
           boundary2x,
           'local_accounts_manage_2x.png',
         );
+      },
+    );
+
+    testWidgets(
+      'keeps immutable bank transaction flow without manual edit/delete actions',
+      (tester) async {
+        final demo = AppState(
+          preferencesStore: InMemoryPreferencesStore(),
+          encryptedCache: EncryptedCacheStore(
+            storage: InMemoryCacheStorage(),
+            keyStorage: InMemoryCacheStorage(),
+          ),
+          initialMode: AppMode.demo,
+        );
+        addTearDown(demo.dispose);
+        final bankTx = demo.originalDataset.transactions.firstWhere(
+          (t) => !t.isCashEntry,
+        );
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          _wrapSheetApp(
+            state: demo,
+            boundaryKey: boundaryKey,
+            child: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  key: const Key('open_bank_tx'),
+                  onPressed: () =>
+                      showTransactionDetailSheet(context, bankTx.id),
+                  child: const Text('Abrir banco'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(const Key('open_bank_tx')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Dados originais do banco'), findsOneWidget);
+        expect(find.byKey(const Key('manual_tx_delete_button')), findsNothing);
+        expect(find.byKey(const Key('manual_tx_amount_field')), findsNothing);
+        final scroll = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollable),
+        ).first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('save_correction_button')),
+          250,
+          scrollable: scroll,
+        );
+        expect(find.byKey(const Key('save_correction_button')), findsOneWidget);
       },
     );
   });

@@ -66,16 +66,15 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_initialized) {
-      _syncFromState(AppScope.of(context));
-      _initialized = true;
+      _initialized = _syncFromState(AppScope.of(context));
     }
   }
 
-  void _syncFromState(AppState state) {
+  bool _syncFromState(AppState state) {
     final tx = state.effectiveTransactions
         .where((t) => t.id == widget.txId)
         .firstOrNull;
-    if (tx == null) return;
+    if (tx == null) return false;
     _descriptionController.text = tx.description;
     _amountController.text = _centsToEditableBrl(tx.amountCents.abs());
     _selectedDate = tx.date;
@@ -87,6 +86,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
     _tags = List<String>.from(tx.tags);
     _isAtypical = tx.isAtypical;
     _manualErrorMessage = null;
+    return true;
   }
 
   static String _centsToEditableBrl(int cents) {
@@ -153,7 +153,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
   ) async {
     final rawAmount = _amountController.text.trim();
     final parsedCents = parseBrlToCents(rawAmount);
-    if (parsedCents == null || parsedCents == 0) {
+    if (parsedCents == null || parsedCents <= 0) {
       setState(() {
         _manualErrorMessage =
             'Informe um valor válido maior que zero (ex.: 45,90).';

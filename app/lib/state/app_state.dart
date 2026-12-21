@@ -1334,8 +1334,14 @@ class AppState extends ChangeNotifier {
     var nextBanks = List<Bank>.from(_dataset.banks);
     var resolvedBankId = existing.bankId;
 
+    final usedByOthers = _dataset.accounts.any(
+      (a) => a.id != accountId && a.bankId == existing.bankId,
+    );
     if (oldBank != null && merchantKeyFor(oldBank.name) == normalizedBank) {
-      if (colorValue != null && oldBank.colorValue != colorValue) {
+      if (colorValue != null &&
+          oldBank.colorValue != colorValue &&
+          !usedByOthers &&
+          oldBank.id != cashBankId) {
         final bankIdx = nextBanks.indexWhere((b) => b.id == oldBank.id);
         if (bankIdx >= 0) {
           nextBanks[bankIdx] = Bank(
@@ -1355,9 +1361,6 @@ class AppState extends ChangeNotifier {
       if (matchingBank != null) {
         resolvedBankId = matchingBank.id;
       } else {
-        final usedByOthers = _dataset.accounts.any(
-          (a) => a.id != accountId && a.bankId == existing.bankId,
-        );
         if (oldBank != null &&
             !usedByOthers &&
             oldBank.id != cashBankId) {
@@ -1588,8 +1591,18 @@ class AppState extends ChangeNotifier {
       transactions: nextTransactions,
       today: _dataset.today,
     );
+    _restoreTransferLinksIfPresent(sortedTxSnaps);
+    _recompute();
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return true;
+  }
+
+  void _restoreTransferLinksIfPresent(
+    Iterable<ManualTransactionSnapshot> snapshots,
+  ) {
     final presentTxIds = {for (final t in _dataset.transactions) t.id};
-    for (final snap in sortedTxSnaps) {
+    for (final snap in snapshots) {
       for (final entry in snap.linkedTransferPairs.entries) {
         if (presentTxIds.contains(entry.value.$1) &&
             presentTxIds.contains(entry.value.$2)) {
@@ -1597,10 +1610,6 @@ class AppState extends ChangeNotifier {
         }
       }
     }
-    _recompute();
-    notifyListeners();
-    await _persistLocalDeviceIfNeeded();
-    return true;
   }
 
   /// Restores a complete JSON backup produced by [buildBackupJson] directly
@@ -3825,11 +3834,21 @@ class AppState extends ChangeNotifier {
       isAtypical: isExpenseLike ? (isAtypical ?? existing.isAtypical) : false,
       splits: keepSplits ? existing.splits : const [],
       isCashEntry:
-          paymentMethod == PaymentMethod.cash &&
-          resolvedAccountId == cashAccountId,
+          (!isLocalDeviceMode && existing.isCashEntry) ||
+          (paymentMethod == PaymentMethod.cash &&
+              resolvedAccountId == cashAccountId),
       pendingSync: existing.pendingSync,
       externalFitId: existing.externalFitId,
     );
+
+    if (existing.amountCents != updated.amountCents ||
+        existing.date != updated.date ||
+        existing.accountId != updated.accountId ||
+        existing.kind != updated.kind) {
+      _linkedTransferPairsById.removeWhere(
+        (_, pair) => pair.$1 == txId || pair.$2 == txId,
+      );
+    }
 
     final nextTransactions = List<Transaction>.from(_dataset.transactions);
     nextTransactions[idx] = updated;
@@ -3840,6 +3859,46 @@ class AppState extends ChangeNotifier {
       today: _dataset.today,
     );
     _recompute();
+
+    final resolved = effectiveById(txId);
+    final now = DateTime.now();
+    var addedRuleOverride = false;
+    void ensureOverride(AdjustmentField field, String? oldVal, String? newVal) {
+      if (oldVal == newVal) return;
+      _adjustments.add(
+        TxAdjustment(
+          id: 'adj-${_adjustmentSeq++}',
+          txId: txId,
+          field: field,
+          oldValue: oldVal,
+          newValue: newVal,
+          timestamp: now,
+        ),
+      );
+      addedRuleOverride = true;
+    }
+
+    ensureOverride(AdjustmentField.kind, resolved.kind.name, updated.kind.name);
+    if (isExpenseLike) {
+      if (updated.category != null) {
+        ensureOverride(
+          AdjustmentField.category,
+          resolved.category?.name,
+          updated.category!.name,
+        );
+      }
+      if (updated.essentiality != null) {
+        ensureOverride(
+          AdjustmentField.essentiality,
+          resolved.essentiality?.name,
+          updated.essentiality!.name,
+        );
+      }
+    }
+    if (addedRuleOverride) {
+      _recompute();
+    }
+
     _evaluateSpendingAlertsForMonth(normalizedDate);
     notifyListeners();
     await _persistLocalDeviceIfNeeded();
@@ -3861,6 +3920,7 @@ class AppState extends ChangeNotifier {
       today: _dataset.today,
     );
     _recompute();
+    _evaluateSpendingAlertsForMonth(snapshot.transaction.date);
     notifyListeners();
     await _persistLocalDeviceIfNeeded();
     return snapshot;
@@ -3892,14 +3952,9 @@ class AppState extends ChangeNotifier {
       transactions: nextTransactions,
       today: _dataset.today,
     );
-    final presentTxIds = {for (final t in _dataset.transactions) t.id};
-    for (final entry in snapshot.linkedTransferPairs.entries) {
-      if (presentTxIds.contains(entry.value.$1) &&
-          presentTxIds.contains(entry.value.$2)) {
-        _linkedTransferPairsById[entry.key] = entry.value;
-      }
-    }
+    _restoreTransferLinksIfPresent([snapshot]);
     _recompute();
+    _evaluateSpendingAlertsForMonth(snapshot.transaction.date);
     notifyListeners();
     await _persistLocalDeviceIfNeeded();
     return true;
