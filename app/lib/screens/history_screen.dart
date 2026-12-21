@@ -1,6 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../demo/demo_data.dart';
 import '../finance/model.dart';
+import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 import '../state/app_state.dart';
@@ -24,11 +27,30 @@ class HistoryScreen extends StatefulWidget {
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
+enum _HistorySortOption {
+  newest('Mais recentes', 'Da transação mais nova para a mais antiga', Icons.schedule_rounded),
+  oldest('Mais antigas', 'Da transação mais antiga para a mais nova', Icons.history_rounded),
+  highestAmount('Maior valor', 'Da maior para a menor quantia (valor absoluto)', Icons.trending_up_rounded),
+  lowestAmount('Menor valor', 'Da menor para a maior quantia (valor absoluto)', Icons.trending_down_rounded);
+
+  const _HistorySortOption(this.label, this.subtitle, this.icon);
+
+  final String label;
+  final String subtitle;
+  final IconData icon;
+}
+
 class _HistoryScreenState extends State<HistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
   AppState? _attachedState;
   bool _bulkMode = false;
   final Set<int> _selectedIds = {};
+  int? _minAmountCents;
+  int? _maxAmountCents;
+  _HistorySortOption _sortOption = _HistorySortOption.newest;
+
+  bool get _hasAmountFilter =>
+      _minAmountCents != null || _maxAmountCents != null;
 
   @override
   void didChangeDependencies() {
@@ -254,12 +276,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final data = state.effectiveDataset;
 
     final desiredSearch = filter.search ?? '';
-    final result = effectiveHistory(
+    final baseResult = effectiveHistory(
       data,
       state.effectiveTransactions,
       filter,
-      limit: state.historyVisibleCount,
     );
+    final filteredAll = _applyAmountFilterAndSort(baseResult.items);
+    final filteredTotalCents = filteredAll.fold<int>(
+      0,
+      (sum, tx) => sum + tx.amountCents,
+    );
+    final filteredTotalCount = filteredAll.length;
+    final visibleItems = filteredAll
+        .take(state.historyVisibleCount)
+        .toList(growable: false);
+    final hasAnyFilter = filter.hasActiveFilters || _hasAmountFilter;
     final uncategorizedGroups = reviewQueue([
       for (final t in state.effectiveTransactions) t.toTransaction(),
     ]);
@@ -277,9 +308,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(
             GranaSpacing.lg,
-            GranaSpacing.md,
-            GranaSpacing.lg,
             GranaSpacing.sm,
+            GranaSpacing.lg,
+            0,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -386,7 +417,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: GranaSpacing.md),
+              const SizedBox(height: 2),
               TocaEntrance(
                 delayMs: 95,
                 durationMs: 460,
@@ -502,6 +533,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       ),
                     ),
                     const SizedBox(width: GranaSpacing.sm),
+                    _FilterPickerButton(
+                      key: const Key('filter_amount_range_button'),
+                      label: _amountRangeLabel(state.hideValues),
+                      semanticsLabel: _amountRangeSemanticsLabel(
+                        state.hideValues,
+                      ),
+                      active: _hasAmountFilter,
+                      onPressed: () =>
+                          _pickAmountRange(context, state.hideValues),
+                    ),
+                    const SizedBox(width: GranaSpacing.sm),
+                    _FilterPickerButton(
+                      key: const Key('history_sort_button'),
+                      label: _sortOption == _HistorySortOption.newest
+                          ? 'Ordenar'
+                          : _sortOption.label,
+                      semanticsLabel: 'Ordenar extrato: ${_sortOption.label}',
+                      active: _sortOption != _HistorySortOption.newest,
+                      onPressed: () => _pickSort(context),
+                    ),
+                    const SizedBox(width: GranaSpacing.sm),
                     FilterChip(
                       key: const Key('history_bulk_mode_button'),
                       avatar: Icon(
@@ -520,7 +572,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
             ),
-              if (filter.hasActiveFilters) ...[
+              if (hasAnyFilter) ...[
                 const SizedBox(height: GranaSpacing.sm),
                 Wrap(
                   spacing: GranaSpacing.sm,
@@ -616,9 +668,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           filter.copyWith(atypicalOnly: false),
                         ),
                       ),
+                    if (_hasAmountFilter)
+                      InputChip(
+                        key: const Key('filter_chip_amount_range'),
+                        label: Text(
+                          _amountRangeLabel(state.hideValues),
+                          semanticsLabel: _amountRangeSemanticsLabel(
+                            state.hideValues,
+                          ),
+                        ),
+                        onDeleted: () => setState(() {
+                          _minAmountCents = null;
+                          _maxAmountCents = null;
+                        }),
+                      ),
                     TextButton(
                       key: const Key('clear_filters_inline'),
-                      onPressed: state.clearHistoryFilters,
+                      onPressed: () => _clearAllFilters(state),
                       child: const Text('Limpar filtros'),
                     ),
                   ],
@@ -638,13 +704,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
               GranaSpacing.lg,
               0,
               GranaSpacing.lg,
-              GranaSpacing.sm,
+              GranaSpacing.xs,
             ),
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(
-                horizontal: GranaSpacing.lg,
-                vertical: 10,
+                horizontal: GranaSpacing.md,
+                vertical: 2,
               ),
               decoration: BoxDecoration(
                 color: isDark ? scheme.surfaceContainerLow : Colors.white,
@@ -667,8 +733,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 runSpacing: GranaSpacing.xs,
                 children: [
                   Text(
-                    '${result.totalCount} '
-                    '${result.totalCount == 1 ? 'transação' : 'transações'}',
+                    '$filteredTotalCount '
+                    '${filteredTotalCount == 1 ? 'transação' : 'transações'}',
                     key: const Key('history_count_label'),
                     style: TextStyle(
                       fontSize: 13,
@@ -678,29 +744,71 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: GranaSpacing.sm,
+                  runSpacing: GranaSpacing.xs,
                   children: [
-                    Text(
-                      'Total filtrado: ',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Total filtrado: ',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        TocaAnimatedMoneyText(
+                          key: const Key('history_filtered_total'),
+                          cents: filteredTotalCents,
+                          hideValues: state.hideValues,
+                          useUnicodeMinus: true,
+                          smallCents: true,
+                          centsScale: 0.72,
+                          centsOpacity: 0.50,
+                          colorOverride: filteredTotalCents > 0
+                              ? tokens.mata
+                              : (filteredTotalCents < 0
+                                    ? tokens.outflow
+                                    : null),
+                          duration: const Duration(milliseconds: 360),
+                          style: tokens.valorLinha.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
-                    TocaAnimatedMoneyText(
-                      key: const Key('history_filtered_total'),
-                      cents: result.totalCents,
-                      hideValues: state.hideValues,
-                      useUnicodeMinus: true,
-                      smallCents: true,
-                      centsScale: 0.72,
-                      centsOpacity: 0.50,
-                      colorOverride: result.totalCents > 0
-                          ? tokens.mata
-                          : (result.totalCents < 0 ? tokens.outflow : null),
-                      duration: const Duration(milliseconds: 360),
-                      style: tokens.valorLinha.copyWith(
-                        fontFamily: granaBrandFontFamily,
-                        fontWeight: FontWeight.w700,
+                    Semantics(
+                      button: true,
+                      enabled: filteredAll.isNotEmpty,
+                      label:
+                          'Exportar $filteredTotalCount '
+                          '${filteredTotalCount == 1 ? 'transação filtrada' : 'transações filtradas'} '
+                          'em CSV',
+                      excludeSemantics: true,
+                      child: TextButton.icon(
+                        key: const Key('history_export_csv_button'),
+                        style: TextButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          minimumSize: const Size(
+                            GranaSpacing.alvoDeToque,
+                            GranaSpacing.alvoDeToque,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: GranaSpacing.sm,
+                          ),
+                        ),
+                        onPressed: filteredAll.isEmpty
+                            ? null
+                            : () => _openCsvExportDialog(
+                                context,
+                                state,
+                                filteredAll,
+                                filteredTotalCents,
+                                data,
+                              ),
+                        icon: const Icon(Icons.file_download_outlined, size: 18),
+                        label: const Text('Exportar CSV'),
                       ),
                     ),
                   ],
@@ -805,7 +913,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
         // Results list or empty state
         Expanded(
-          child: result.items.isEmpty
+          child: visibleItems.isEmpty
               ? EmptyStateView(
                   eyebrow: 'SEM RESULTADOS',
                   icon: Icons.filter_list_off_rounded,
@@ -814,7 +922,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       'Nenhuma movimentação combina com os filtros ativos. '
                       'Limpe os filtros para ver todo o extrato.',
                   actionLabel: 'Limpar filtros',
-                  onAction: state.clearHistoryFilters,
+                  onAction: () => _clearAllFilters(state),
                 )
               : TocaScrollFadeEdge(
                   topHeight: 16,
@@ -829,12 +937,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           : GranaSpacing.lg,
                     ),
                   itemCount:
-                      result.items.length +
-                      (result.totalCount > result.items.length ? 1 : 0),
+                      visibleItems.length +
+                      (filteredTotalCount > visibleItems.length ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
-                    if (index == result.items.length) {
-                      final remaining = result.totalCount - result.items.length;
+                    if (index == visibleItems.length) {
+                      final remaining =
+                          filteredTotalCount - visibleItems.length;
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -848,7 +957,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         ),
                       );
                     }
-                    final tx = result.items[index];
+                    final tx = visibleItems[index];
                     final account = data.account(tx.accountId);
                     final bank = data.bank(account.bankId);
                     final isSelected = _selectedIds.contains(tx.id);
@@ -946,6 +1055,280 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  List<EffectiveTransaction> _applyAmountFilterAndSort(
+    List<EffectiveTransaction> items,
+  ) {
+    final filtered = items
+        .where((tx) {
+          final abs = tx.amountCents.abs();
+          if (_minAmountCents != null && abs < _minAmountCents!) return false;
+          if (_maxAmountCents != null && abs > _maxAmountCents!) return false;
+          return true;
+        })
+        .toList();
+
+    switch (_sortOption) {
+      case _HistorySortOption.newest:
+        filtered.sort((a, b) {
+          final byDate = b.date.compareTo(a.date);
+          return byDate != 0 ? byDate : b.id.compareTo(a.id);
+        });
+      case _HistorySortOption.oldest:
+        filtered.sort((a, b) {
+          final byDate = a.date.compareTo(b.date);
+          return byDate != 0 ? byDate : a.id.compareTo(b.id);
+        });
+      case _HistorySortOption.highestAmount:
+        filtered.sort((a, b) {
+          final byAmount = b.amountCents.abs().compareTo(a.amountCents.abs());
+          if (byAmount != 0) return byAmount;
+          final byDate = b.date.compareTo(a.date);
+          return byDate != 0 ? byDate : b.id.compareTo(a.id);
+        });
+      case _HistorySortOption.lowestAmount:
+        filtered.sort((a, b) {
+          final byAmount = a.amountCents.abs().compareTo(b.amountCents.abs());
+          if (byAmount != 0) return byAmount;
+          final byDate = b.date.compareTo(a.date);
+          return byDate != 0 ? byDate : b.id.compareTo(a.id);
+        });
+    }
+    return filtered;
+  }
+
+  void _clearAllFilters(AppState state) {
+    if (_hasAmountFilter) {
+      setState(() {
+        _minAmountCents = null;
+        _maxAmountCents = null;
+      });
+    }
+    state.clearHistoryFilters();
+  }
+
+  String _amountRangeLabel(bool hideValues) {
+    if (!_hasAmountFilter) return 'Valor';
+    if (hideValues) return r'Valor: R$ •••';
+    if (_minAmountCents != null && _maxAmountCents != null) {
+      return '${formatBrl(_minAmountCents!)} – ${formatBrl(_maxAmountCents!)}';
+    }
+    if (_minAmountCents != null) {
+      return 'A partir de ${formatBrl(_minAmountCents!)}';
+    }
+    return 'Até ${formatBrl(_maxAmountCents!)}';
+  }
+
+  String _amountRangeSemanticsLabel(bool hideValues) {
+    if (!_hasAmountFilter) return 'Filtrar por faixa de valor';
+    if (hideValues) return 'Faixa de valor ativa com valores ocultos';
+    return 'Faixa de valor: ${_amountRangeLabel(false)}';
+  }
+
+  Future<void> _pickAmountRange(BuildContext context, bool hideValues) =>
+      showDialog<void>(
+        context: context,
+        builder: (_) => _AmountRangeDialog(
+          hideValues: hideValues,
+          initialMinCents: _minAmountCents,
+          initialMaxCents: _maxAmountCents,
+          onApply: (minCents, maxCents) => setState(() {
+            _minAmountCents = minCents;
+            _maxAmountCents = maxCents;
+          }),
+          onClear: () => setState(() {
+            _minAmountCents = null;
+            _maxAmountCents = null;
+          }),
+        ),
+      );
+
+  Future<void> _pickSort(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return showTocaOptionSheet(
+      context: context,
+      eyebrow: 'Organizar extrato',
+      title: 'Ordenar por',
+      options: [
+        for (final option in _HistorySortOption.values)
+          TocaSheetOption(
+            key: Key('pick_sort_${option.name}'),
+            title: option.label,
+            subtitle: option.subtitle,
+            icon: Icon(
+              option.icon,
+              size: 20,
+              color: _sortOption == option ? scheme.primary : scheme.onSurface,
+            ),
+            selected: _sortOption == option,
+            onTap: () => setState(() => _sortOption = option),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _openCsvExportDialog(
+    BuildContext context,
+    AppState state,
+    List<EffectiveTransaction> filteredTransactions,
+    int totalCents,
+    Dataset data,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final csv = buildTransactionsCsv(filteredTransactions, data);
+    var revealPreview = !state.hideValues;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final scheme = Theme.of(context).colorScheme;
+          final tokens = GranaTokens.of(context);
+          final count = filteredTransactions.length;
+          return AlertDialog(
+            key: const Key('history_csv_export_dialog'),
+            title: const Text('Exportar recorte em CSV'),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: GranaSpacing.md,
+                      runSpacing: GranaSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '$count '
+                          '${count == 1 ? 'transação filtrada' : 'transações filtradas'}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        MoneyText(
+                          cents: totalCents,
+                          hideValues: state.hideValues,
+                          useUnicodeMinus: true,
+                          style: tokens.valorLinha.copyWith(fontSize: 13.5),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: GranaSpacing.xs),
+                    Text(
+                      'Formato RFC 4180 com proteção contra fórmulas de '
+                      'planilha, contendo somente os itens do filtro atual '
+                      'na ordenação selecionada.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: GranaSpacing.md),
+                    if (!revealPreview)
+                      Container(
+                        key: const Key('history_csv_hidden_notice'),
+                        padding: const EdgeInsets.all(GranaSpacing.md),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(GranaRadius.card),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Prévia oculta porque o modo privacidade está '
+                              'ativo.',
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                            const SizedBox(height: GranaSpacing.xs),
+                            TextButton(
+                              key: const Key('history_csv_reveal_button'),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(
+                                  GranaSpacing.alvoDeToque,
+                                  GranaSpacing.alvoDeToque,
+                                ),
+                              ),
+                              onPressed: () =>
+                                  setDialogState(() => revealPreview = true),
+                              child: const Text('Mostrar prévia'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Container(
+                        key: const Key('history_csv_preview_box'),
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        padding: const EdgeInsets.all(GranaSpacing.md),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(GranaRadius.card),
+                        ),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.vertical,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: SelectableText(
+                              csv,
+                              style: TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 11.5,
+                                height: 1.45,
+                                color: scheme.onSurface,
+                                fontFeatures: GranaTokens.tabularFeatures,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(
+                    GranaSpacing.alvoDeToque,
+                    GranaSpacing.alvoDeToque,
+                  ),
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Fechar'),
+              ),
+              FilledButton.icon(
+                key: const Key('history_csv_copy_button'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(
+                    GranaSpacing.alvoDeToque,
+                    GranaSpacing.alvoDeToque,
+                  ),
+                ),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: csv));
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop();
+                  }
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'CSV com $count '
+                        '${count == 1 ? 'transação' : 'transações'} copiado '
+                        'para a área de transferência.',
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('Copiar CSV'),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -1401,55 +1784,278 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 }
 
+class _AmountRangeDialog extends StatefulWidget {
+  const _AmountRangeDialog({
+    required this.hideValues,
+    required this.initialMinCents,
+    required this.initialMaxCents,
+    required this.onApply,
+    required this.onClear,
+  });
+
+  final bool hideValues;
+  final int? initialMinCents;
+  final int? initialMaxCents;
+  final void Function(int? minCents, int? maxCents) onApply;
+  final VoidCallback onClear;
+
+  @override
+  State<_AmountRangeDialog> createState() => _AmountRangeDialogState();
+}
+
+class _AmountRangeDialogState extends State<_AmountRangeDialog> {
+  late final TextEditingController _minController;
+  late final TextEditingController _maxController;
+  String? _error;
+
+  String _formatCentsForInput(int cents) {
+    final abs = cents.abs();
+    return '${abs ~/ 100},${(abs % 100).toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _minController = TextEditingController(
+      text: (!widget.hideValues && widget.initialMinCents != null)
+          ? _formatCentsForInput(widget.initialMinCents!)
+          : '',
+    );
+    _maxController = TextEditingController(
+      text: (!widget.hideValues && widget.initialMaxCents != null)
+          ? _formatCentsForInput(widget.initialMaxCents!)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _minController.dispose();
+    _maxController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasFilter =
+        widget.initialMinCents != null || widget.initialMaxCents != null;
+    return AlertDialog(
+      key: const Key('history_amount_filter_dialog'),
+      title: const Text('Faixa de valor'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Filtra pelo valor absoluto da movimentação (entradas e '
+              'saídas). Deixe um lado em branco para deixar aberto.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (widget.hideValues && hasFilter) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Text(
+                'Há uma faixa oculta ativa. Digite novos valores para '
+                'substituir (campo em branco remove o limite).',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: GranaSpacing.md),
+            TextField(
+              key: const Key('amount_filter_min_field'),
+              controller: _minController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Valor mínimo (R\$)',
+                prefixText: 'R\$ ',
+                hintText: 'Ex.: 50,00',
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            TextField(
+              key: const Key('amount_filter_max_field'),
+              controller: _maxController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Valor máximo (R\$)',
+                prefixText: 'R\$ ',
+                hintText: 'Ex.: 500,00',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        if (hasFilter)
+          TextButton(
+            key: const Key('amount_filter_clear_button'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(
+                GranaSpacing.alvoDeToque,
+                GranaSpacing.alvoDeToque,
+              ),
+            ),
+            onPressed: () {
+              widget.onClear();
+              Navigator.of(context).pop();
+            },
+            child: const Text('Limpar'),
+          ),
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+          ),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const Key('amount_filter_apply_button'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+          ),
+          onPressed: () {
+            final minRaw = _minController.text.trim();
+            final maxRaw = _maxController.text.trim();
+            final parsedMin = minRaw.isEmpty ? null : parseBrlToCents(minRaw);
+            final parsedMax = maxRaw.isEmpty ? null : parseBrlToCents(maxRaw);
+            if (minRaw.isNotEmpty && (parsedMin == null || parsedMin < 0)) {
+              setState(() {
+                _error =
+                    'Informe um valor mínimo válido maior ou igual a zero.';
+              });
+              return;
+            }
+            if (maxRaw.isNotEmpty && (parsedMax == null || parsedMax < 0)) {
+              setState(() {
+                _error =
+                    'Informe um valor máximo válido maior ou igual a zero.';
+              });
+              return;
+            }
+            if (parsedMin != null &&
+                parsedMax != null &&
+                parsedMin > parsedMax) {
+              setState(() {
+                _error = 'O valor mínimo não pode ser maior que o máximo.';
+              });
+              return;
+            }
+            widget.onApply(parsedMin, parsedMax);
+            Navigator.of(context).pop();
+          },
+          child: const Text('Aplicar'),
+        ),
+      ],
+    );
+  }
+}
+
 class _FilterPickerButton extends StatelessWidget {
   const _FilterPickerButton({
     super.key,
     required this.label,
     required this.active,
     required this.onPressed,
+    this.semanticsLabel,
   });
 
   final String label;
   final bool active;
   final VoidCallback onPressed;
+  final String? semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final fg = active ? Colors.white : scheme.onSurface;
-    return TocaPressScale(
-      pressedScale: 0.95,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(GranaRadius.pill),
-          child: AnimatedContainer(
-            duration: GranaMotion.duration(context, GranaMotion.fast),
-            curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.fromLTRB(13, 7, 9, 7),
-            decoration: granaFlamePillDecoration(context, selected: active),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: active
-                        ? granaBrandFontFamily
-                        : granaUiFontFamily,
-                    fontSize: 12.5,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                    color: fg,
+    return Semantics(
+      button: true,
+      selected: active,
+      label: semanticsLabel ?? label,
+      excludeSemantics: true,
+      child: TocaPressScale(
+        pressedScale: 0.95,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(GranaRadius.pill),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: GranaSpacing.alvoDeToque,
+                minHeight: GranaSpacing.alvoDeToque,
+              ),
+              child: Center(
+                widthFactor: 1.0,
+                child: AnimatedContainer(
+                  duration: GranaMotion.duration(context, GranaMotion.fast),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.fromLTRB(13, 7, 9, 7),
+                  decoration: granaFlamePillDecoration(
+                    context,
+                    selected: active,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: active
+                              ? granaBrandFontFamily
+                              : granaUiFontFamily,
+                          fontSize: 12.5,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: fg,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.arrow_drop_down_rounded,
+                        size: 18,
+                        color: active ? Colors.white : scheme.onSurfaceVariant,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 2),
-                Icon(
-                  Icons.arrow_drop_down_rounded,
-                  size: 18,
-                  color: active ? Colors.white : scheme.onSurfaceVariant,
-                ),
-              ],
+              ),
             ),
           ),
         ),
