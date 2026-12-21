@@ -438,22 +438,31 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                       const SizedBox(height: GranaSpacing.md),
 
                       if (connections.isEmpty)
-                        Card(
-                          color: scheme.surfaceContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.all(GranaSpacing.lg),
-                            child: Text(
-                              state.isLocalDeviceMode
-                                  ? 'Você está no modo local. Se quiser '
-                                        'sincronização automática via Open '
-                                        'Finance no futuro, basta migrar para '
-                                        'um servidor próprio em Ajustes.'
-                                  : 'Nenhum banco conectado ainda. Siga os 3 '
-                                        'passos abaixo para conectar suas '
-                                        'contas pelo Meu Pluggy.',
-                            ),
-                          ),
-                        )
+                        state.isLocalDeviceMode
+                            ? _LocalEmptyConnectionsCard(
+                                hasLocalAccounts:
+                                    state.originalDataset.accounts.isNotEmpty,
+                                onAddLocalAccount: () =>
+                                    showAddLocalAccountSheet(context),
+                                onImportStatement: () =>
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const ReceiptsExportScreen(),
+                                      ),
+                                    ),
+                              )
+                            : Card(
+                                color: scheme.surfaceContainer,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(GranaSpacing.lg),
+                                  child: Text(
+                                    'Nenhum banco conectado ainda. Siga os 3 '
+                                    'passos abaixo para conectar suas '
+                                    'contas pelo Meu Pluggy.',
+                                  ),
+                                ),
+                              )
                       else
                         for (final conn in connections) ...[
                           _ConnectionCard(
@@ -660,6 +669,171 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
           '${days == 1 ? 'dia' : 'dias'}.';
     }
     return '• ${conn.institutionName}: autorização próxima do vencimento.';
+  }
+}
+
+class _LocalEmptyConnectionsCard extends StatelessWidget {
+  const _LocalEmptyConnectionsCard({
+    required this.hasLocalAccounts,
+    required this.onAddLocalAccount,
+    required this.onImportStatement,
+  });
+
+  final bool hasLocalAccounts;
+  final VoidCallback onAddLocalAccount;
+  final VoidCallback onImportStatement;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final title = hasLocalAccounts
+        ? 'Sem conexões Open Finance neste aparelho'
+        : 'Nenhuma conta cadastrada neste aparelho';
+    final description = hasLocalAccounts
+        ? 'Você está no modo local. Adicione outra conta local ou importe um '
+              'extrato CSV/OFX para manter seus dados em dia. Se quiser '
+              'sincronização automática via Open Finance no futuro, basta '
+              'migrar para um servidor próprio em Ajustes.'
+        : 'Comece adicionando uma conta local ou importando um extrato '
+              'CSV/OFX — tudo fica salvo e cifrado só neste celular. Se '
+              'quiser sincronização automática via Open Finance no futuro, '
+              'migre para um servidor próprio em Ajustes.';
+
+    final addAccountButton = FilledButton.icon(
+      key: const Key('connections_empty_add_local_account_button'),
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(
+          GranaSpacing.alvoDeToque,
+          GranaSpacing.alvoDeToque,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      ),
+      onPressed: onAddLocalAccount,
+      icon: const Icon(Icons.add_card_outlined, size: 18),
+      label: Semantics(
+        hint:
+            'Abre o formulário para cadastrar uma conta ou cartão salvo neste '
+            'aparelho.',
+        child: const Text(
+          'Adicionar conta local',
+          softWrap: true,
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
+
+    final importStatementButton = OutlinedButton.icon(
+      key: const Key('connections_empty_import_statement_button'),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(
+          GranaSpacing.alvoDeToque,
+          GranaSpacing.alvoDeToque,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        foregroundColor: scheme.onSurface,
+      ).copyWith(
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: scheme.primary, width: 2.4);
+          }
+          return BorderSide(
+            color: scheme.outline,
+            width: tokens.highContrast ? 1.6 : 1.0,
+          );
+        }),
+      ),
+      onPressed: onImportStatement,
+      icon: const Icon(Icons.file_upload_outlined, size: 18),
+      label: Semantics(
+        hint: 'Abre a tela para importar extratos bancários em CSV ou OFX.',
+        child: const Text(
+          'Importar extrato CSV/OFX',
+          softWrap: true,
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
+
+    return Card(
+      key: const Key('connections_local_empty_cta_card'),
+      color: scheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 22,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(width: GranaSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PRIMEIRO PASSO · MODO LOCAL',
+                        style: granaSectionEyebrowStyle(scheme),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        title,
+                        style: textTheme.titleSmall?.copyWith(
+                          fontFamily: granaBrandFontFamily,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Text(
+              description,
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 13,
+                height: 1.4,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final scaledFont = MediaQuery.textScalerOf(context).scale(14);
+                final stackVertically =
+                    constraints.maxWidth < 460 || scaledFont > 20;
+                if (stackVertically) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      addAccountButton,
+                      const SizedBox(height: GranaSpacing.sm),
+                      importStatementButton,
+                    ],
+                  );
+                }
+                return Wrap(
+                  spacing: GranaSpacing.sm,
+                  runSpacing: GranaSpacing.sm,
+                  children: [addAccountButton, importStatementButton],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
