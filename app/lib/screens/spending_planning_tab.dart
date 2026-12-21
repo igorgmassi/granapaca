@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../demo/demo_data.dart';
 import '../finance/model.dart';
 import '../finance/planning_pacoca_engine.dart';
 import '../finance/planning_queries.dart';
@@ -41,11 +42,45 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
         builder: (_) => _AddBudgetDialog(state: state),
       );
 
+  Future<void> _showEditBudgetDialog(
+    BuildContext context,
+    AppState state,
+    Budget budget,
+  ) {
+    if (!state.canEditTransactions) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppState.offlineEditBlockedMessage)),
+      );
+      return Future<void>.value();
+    }
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _AddBudgetDialog(state: state, existingBudget: budget),
+    );
+  }
+
   Future<void> _showAddGoalDialog(BuildContext context, AppState state) =>
       showDialog<void>(
         context: context,
         builder: (_) => _AddGoalDialog(state: state),
       );
+
+  Future<void> _showEditGoalDialog(
+    BuildContext context,
+    AppState state,
+    Goal goal,
+  ) {
+    if (!state.canEditTransactions) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppState.offlineEditBlockedMessage)),
+      );
+      return Future<void>.value();
+    }
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _AddGoalDialog(state: state, existingGoal: goal),
+    );
+  }
 
   Future<void> _showContributeGoalDialog(
     BuildContext context,
@@ -692,10 +727,18 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                     ),
                                   ),
                                 ),
+                              ],
+                            ),
+                            Wrap(
+                              spacing: GranaSpacing.xs,
+                              runSpacing: GranaSpacing.xs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              alignment: WrapAlignment.end,
+                              children: [
                                 if (exceeded || nearAlert)
                                   Container(
                                     margin: const EdgeInsets.only(
-                                      right: GranaSpacing.sm,
+                                      right: GranaSpacing.xs,
                                     ),
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
@@ -727,6 +770,25 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                     fontWeight: FontWeight.w700,
                                     color: scheme.onSurfaceVariant,
                                     fontFeatures: GranaTokens.tabularFeatures,
+                                  ),
+                                ),
+                                IconButton(
+                                  key: Key('edit_budget_${budget.id}'),
+                                  tooltip:
+                                      'Editar orçamento de '
+                                      '${budget.category.label}',
+                                  constraints: const BoxConstraints(
+                                    minWidth: GranaSpacing.alvoDeToque,
+                                    minHeight: GranaSpacing.alvoDeToque,
+                                  ),
+                                  onPressed: () => _showEditBudgetDialog(
+                                    context,
+                                    state,
+                                    budget,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
                                   ),
                                 ),
                                 IconButton(
@@ -941,6 +1003,18 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),
+                                    if (goal.targetDate != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          'Prazo: ${formatFullDate(goal.targetDate!)}',
+                                          style: TextStyle(
+                                            fontFamily: granaUiFontFamily,
+                                            fontSize: 11,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
                                     if (horizonByGoalId[goal.id] != null)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 2),
@@ -1030,10 +1104,18 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                   ],
                                 ),
                               ),
+                            ],
+                          ),
+                          Wrap(
+                            spacing: GranaSpacing.xs,
+                            runSpacing: GranaSpacing.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.end,
+                            children: [
                               if (goal.isCompleted)
                                 Container(
                                   margin: const EdgeInsets.only(
-                                    right: GranaSpacing.sm,
+                                    right: GranaSpacing.xs,
                                   ),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
@@ -1056,12 +1138,32 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                 ),
                               TextButton(
                                 key: Key('goal_contribute_${goal.id}'),
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(
+                                    GranaSpacing.alvoDeToque,
+                                    GranaSpacing.alvoDeToque,
+                                  ),
+                                ),
                                 onPressed: () => _showContributeGoalDialog(
                                   context,
                                   state,
                                   goal,
                                 ),
                                 child: const Text('Aportar'),
+                              ),
+                              IconButton(
+                                key: Key('edit_goal_${goal.id}'),
+                                tooltip: 'Editar meta ${goal.name}',
+                                constraints: const BoxConstraints(
+                                  minWidth: GranaSpacing.alvoDeToque,
+                                  minHeight: GranaSpacing.alvoDeToque,
+                                ),
+                                onPressed: () =>
+                                    _showEditGoalDialog(context, state, goal),
+                                icon: const Icon(
+                                  Icons.edit_outlined,
+                                  size: 18,
+                                ),
                               ),
                               IconButton(
                                 key: Key('delete_goal_${goal.id}'),
@@ -1567,19 +1669,41 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
   }
 }
 
+String _formatCentsInput(int cents) {
+  final abs = cents.abs();
+  return '${abs ~/ 100},${(abs % 100).toString().padLeft(2, '0')}';
+}
+
 class _AddBudgetDialog extends StatefulWidget {
-  const _AddBudgetDialog({required this.state});
+  const _AddBudgetDialog({required this.state, this.existingBudget});
 
   final AppState state;
+  final Budget? existingBudget;
 
   @override
   State<_AddBudgetDialog> createState() => _AddBudgetDialogState();
 }
 
 class _AddBudgetDialogState extends State<_AddBudgetDialog> {
-  SpendingCategory _selectedCategory = SpendingCategory.leisure;
-  final TextEditingController _limitController = TextEditingController();
+  late SpendingCategory _selectedCategory;
+  late final TextEditingController _limitController;
+  late double _alertThreshold;
   String? _error;
+
+  bool get _isEditing => widget.existingBudget != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existingBudget;
+    _selectedCategory = existing?.category ?? SpendingCategory.leisure;
+    _alertThreshold = existing?.alertThreshold ?? 0.8;
+    _limitController = TextEditingController(
+      text: (existing != null && !widget.state.hideValues)
+          ? _formatCentsInput(existing.limitCents)
+          : '',
+    );
+  }
 
   @override
   void dispose() {
@@ -1589,58 +1713,132 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final existing = widget.existingBudget;
+    final hideValues = widget.state.hideValues;
+    final clampedThreshold = _alertThreshold.clamp(0.5, 1.0);
     return AlertDialog(
-      title: const Text('Novo orçamento mensal'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          DropdownButtonFormField<SpendingCategory>(
-            key: const Key('budget_category_dropdown'),
-            initialValue: _selectedCategory,
-            decoration: const InputDecoration(labelText: 'Categoria'),
-            items: [
-              for (final c in SpendingCategory.values)
-                DropdownMenuItem(value: c, child: Text(c.label)),
-            ],
-            onChanged: (val) {
-              if (val != null) {
-                setState(() => _selectedCategory = val);
-              }
-            },
-          ),
-          const SizedBox(height: GranaSpacing.md),
-          TextField(
-            key: const Key('budget_limit_field'),
-            controller: _limitController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Limite mensal (R\$)',
-              prefixText: 'R\$ ',
-              hintText: 'Ex.: 500,00',
+      key: const Key('budget_form_dialog'),
+      title: Text(
+        _isEditing ? 'Editar orçamento mensal' : 'Novo orçamento mensal',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<SpendingCategory>(
+              key: const Key('budget_category_dropdown'),
+              isExpanded: true,
+              initialValue: _selectedCategory,
+              decoration: const InputDecoration(labelText: 'Categoria'),
+              items: [
+                for (final c in SpendingCategory.values)
+                  DropdownMenuItem(value: c, child: Text(c.label)),
+              ],
+              onChanged: _isEditing
+                  ? null
+                  : (val) {
+                      if (val != null) {
+                        setState(() => _selectedCategory = val);
+                      }
+                    },
             ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: GranaSpacing.sm),
-            Text(
-              _error!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 12,
+            if (_isEditing) ...[
+              const SizedBox(height: 6),
+              Text(
+                'A categoria é fixa para preservar o histórico.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: GranaSpacing.md),
+            TextField(
+              key: const Key('budget_limit_field'),
+              controller: _limitController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Limite mensal (R\$)',
+                prefixText: 'R\$ ',
+                hintText: 'Ex.: 500,00',
+                helperMaxLines: 3,
+                helperText: _isEditing && hideValues
+                    ? 'Em branco mantém o limite atual.'
+                    : null,
               ),
             ),
+            const SizedBox(height: GranaSpacing.md),
+            Text(
+              'Alerta ao atingir ${(clampedThreshold * 100).round()}% do limite',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            Slider(
+              key: const Key('budget_threshold_slider'),
+              min: 0.5,
+              max: 1.0,
+              divisions: 50,
+              label: '${(clampedThreshold * 100).round()}%',
+              semanticFormatterCallback: (v) =>
+                  '${(v * 100).round()} por cento',
+              value: clampedThreshold,
+              onChanged: (v) => setState(
+                () => _alertThreshold = (v * 100).round() / 100.0,
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       actions: [
         TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+          ),
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancelar'),
         ),
         FilledButton(
           key: const Key('budget_save_button'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+          ),
           onPressed: () {
-            final cents = parseBrlToCents(_limitController.text);
+            if (!widget.state.canEditTransactions) {
+              setState(() => _error = AppState.offlineEditBlockedMessage);
+              return;
+            }
+            final raw = _limitController.text.trim();
+            final cents = (existing != null && hideValues && raw.isEmpty)
+                ? existing.limitCents
+                : parseBrlToCents(raw);
             if (cents == null || cents <= 0) {
               setState(() {
                 _error = 'Informe um limite válido maior que zero.';
@@ -1650,10 +1848,11 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
             widget.state.upsertBudget(
               category: _selectedCategory,
               limitCents: cents,
+              alertThreshold: clampedThreshold,
             );
             Navigator.of(context).pop();
           },
-          child: const Text('Salvar'),
+          child: Text(_isEditing ? 'Salvar alterações' : 'Salvar'),
         ),
       ],
     );
@@ -1661,21 +1860,38 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
 }
 
 class _AddGoalDialog extends StatefulWidget {
-  const _AddGoalDialog({required this.state});
+  const _AddGoalDialog({required this.state, this.existingGoal});
 
   final AppState state;
+  final Goal? existingGoal;
 
   @override
   State<_AddGoalDialog> createState() => _AddGoalDialogState();
 }
 
 class _AddGoalDialogState extends State<_AddGoalDialog> {
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _targetController = TextEditingController();
-  final TextEditingController _currentController = TextEditingController(
-    text: '0,00',
-  );
+  late final TextEditingController _nameController;
+  late final TextEditingController _targetController;
+  late final TextEditingController _currentController;
+  DateTime? _targetDate;
   String? _error;
+  bool _saving = false;
+
+  bool get _isEditing => widget.existingGoal != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existingGoal;
+    _nameController = TextEditingController(text: existing?.name ?? '');
+    _targetController = TextEditingController(
+      text: (existing != null && !widget.state.hideValues)
+          ? _formatCentsInput(existing.targetCents)
+          : '',
+    );
+    _currentController = TextEditingController(text: '0,00');
+    _targetDate = existing?.targetDate;
+  }
 
   @override
   void dispose() {
@@ -1685,82 +1901,294 @@ class _AddGoalDialogState extends State<_AddGoalDialog> {
     super.dispose();
   }
 
+  Future<void> _pickTargetDate(BuildContext context) async {
+    final now = widget.state.effectiveDataset.today;
+    final initial = _targetDate ?? DateTime(now.year + 1, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+      helpText: 'Prazo da meta',
+    );
+    if (picked != null && mounted) {
+      setState(() => _targetDate = picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final existing = widget.existingGoal;
+    final hideValues = widget.state.hideValues;
+    final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: const Text('Nova meta financeira'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('goal_name_field'),
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: 'Nome da meta',
-              hintText: 'Ex.: Trocar bicicleta',
-            ),
-          ),
-          const SizedBox(height: GranaSpacing.md),
-          TextField(
-            key: const Key('goal_target_field'),
-            controller: _targetController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Valor alvo (R\$)',
-              prefixText: 'R\$ ',
-              hintText: 'Ex.: 3.000,00',
-            ),
-          ),
-          const SizedBox(height: GranaSpacing.md),
-          TextField(
-            key: const Key('goal_current_field'),
-            controller: _currentController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Valor já guardado (R\$)',
-              prefixText: 'R\$ ',
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: GranaSpacing.sm),
-            Text(
-              _error!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 12,
+      key: const Key('goal_form_dialog'),
+      title: Text(
+        _isEditing ? 'Editar meta financeira' : 'Nova meta financeira',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('goal_name_field'),
+              controller: _nameController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: const InputDecoration(
+                labelText: 'Nome da meta',
+                hintText: 'Ex.: Trocar bicicleta',
               ),
             ),
+            const SizedBox(height: GranaSpacing.md),
+            TextField(
+              key: const Key('goal_target_field'),
+              controller: _targetController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Valor alvo (R\$)',
+                prefixText: 'R\$ ',
+                hintText: 'Ex.: 3.000,00',
+                helperMaxLines: 3,
+                helperText: _isEditing && hideValues
+                    ? 'Em branco mantém o valor alvo atual.'
+                    : null,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            if (!_isEditing)
+              TextField(
+                key: const Key('goal_current_field'),
+                controller: _currentController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Valor já guardado (R\$)',
+                  prefixText: 'R\$ ',
+                ),
+              )
+            else
+              Container(
+                key: const Key('goal_current_preserved_note'),
+                padding: const EdgeInsets.all(GranaSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(GranaRadius.field),
+                ),
+                child: Text(
+                  'Valor guardado atual: '
+                  '${hideValues ? r'R$ •••' : formatBrl(existing!.currentCents)}'
+                  ' (mantido)',
+                  semanticsLabel: hideValues
+                      ? 'Valor guardado atual: valor oculto (mantido)'
+                      : null,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            const SizedBox(height: GranaSpacing.md),
+            Wrap(
+              spacing: GranaSpacing.xs,
+              runSpacing: GranaSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('goal_target_date_button'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(
+                      GranaSpacing.alvoDeToque,
+                      GranaSpacing.alvoDeToque,
+                    ),
+                  ),
+                  onPressed: () => _pickTargetDate(context),
+                  icon: const Icon(Icons.event_outlined, size: 18),
+                  label: Text(
+                    _targetDate == null
+                        ? 'Definir prazo (opcional)'
+                        : 'Prazo: ${formatFullDate(_targetDate!)}',
+                  ),
+                ),
+                if (_targetDate != null)
+                  IconButton(
+                    key: const Key('goal_target_date_clear'),
+                    tooltip: 'Remover prazo',
+                    constraints: const BoxConstraints(
+                      minWidth: GranaSpacing.alvoDeToque,
+                      minHeight: GranaSpacing.alvoDeToque,
+                    ),
+                    onPressed: () => setState(() => _targetDate = null),
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+              ],
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: scheme.error,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+          ),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancelar'),
         ),
         FilledButton(
           key: const Key('goal_save_button'),
-          onPressed: () {
-            final name = _nameController.text.trim();
-            final targetCents = parseBrlToCents(_targetController.text);
-            final currentCents = parseBrlToCents(_currentController.text) ?? 0;
-            if (name.isEmpty) {
-              setState(() => _error = 'Informe o nome da meta.');
-              return;
-            }
-            if (targetCents == null || targetCents <= 0) {
-              setState(() => _error = 'Informe um valor alvo maior que zero.');
-              return;
-            }
-            widget.state.addGoal(
-              name: name,
-              targetCents: targetCents,
-              currentCents: currentCents < 0 ? 0 : currentCents,
-            );
-            Navigator.of(context).pop();
-          },
-          child: const Text('Criar meta'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(
+              GranaSpacing.alvoDeToque,
+              GranaSpacing.alvoDeToque,
+            ),
+          ),
+          onPressed: _saving
+              ? null
+              : () async {
+                  final navigator = Navigator.of(context);
+                  if (!widget.state.canEditTransactions) {
+                    setState(
+                      () => _error = AppState.offlineEditBlockedMessage,
+                    );
+                    return;
+                  }
+                  final name = _nameController.text.trim();
+                  final rawTarget = _targetController.text.trim();
+                  final targetCents =
+                      (existing != null && hideValues && rawTarget.isEmpty)
+                      ? existing.targetCents
+                      : parseBrlToCents(rawTarget);
+                  if (name.isEmpty) {
+                    setState(() => _error = 'Informe o nome da meta.');
+                    return;
+                  }
+                  if (targetCents == null || targetCents <= 0) {
+                    setState(
+                      () => _error = 'Informe um valor alvo maior que zero.',
+                    );
+                    return;
+                  }
+                  if (existing != null) {
+                    final wasLinkedToReserve =
+                        widget.state.emergencyReserveReport.linkedGoalId ==
+                        existing.id;
+                    final unchanged =
+                        name == existing.name &&
+                        targetCents == existing.targetCents &&
+                        _targetDate == existing.targetDate;
+                    if (!unchanged) {
+                      if (widget.state.isServerMode) {
+                        setState(() {
+                          _saving = true;
+                          _error = null;
+                        });
+                        widget.state.clearLastMutationError();
+                        final created = widget.state.addGoal(
+                          name: name,
+                          targetCents: targetCents,
+                          currentCents: existing.currentCents,
+                          targetDate: _targetDate,
+                        );
+                        if (created == null) {
+                          if (mounted) {
+                            setState(() {
+                              _saving = false;
+                              _error = AppState.offlineEditBlockedMessage;
+                            });
+                          }
+                          return;
+                        }
+                        await widget.state.flushPendingMutations();
+                        if (!mounted) return;
+                        final serverError = widget.state.lastMutationError;
+                        if (serverError != null) {
+                          setState(() {
+                            _saving = false;
+                            _error = serverError;
+                          });
+                          return;
+                        }
+                        final persisted = widget.state.goals
+                            .where(
+                              (g) =>
+                                  g.id != existing.id &&
+                                  g.name == name &&
+                                  g.targetCents == targetCents &&
+                                  g.currentCents == existing.currentCents &&
+                                  g.targetDate == _targetDate,
+                            )
+                            .lastOrNull;
+                        if (persisted == null) {
+                          setState(() {
+                            _saving = false;
+                            _error =
+                                'Não foi possível confirmar a nova meta no '
+                                'servidor.';
+                          });
+                          return;
+                        }
+                        widget.state.deleteGoal(existing.id);
+                        if (wasLinkedToReserve) {
+                          widget.state.configureEmergencyReserve(
+                            linkedGoalId: persisted.id,
+                          );
+                        }
+                      } else {
+                        final updated = widget.state.addGoal(
+                          name: name,
+                          targetCents: targetCents,
+                          currentCents: existing.currentCents,
+                          targetDate: _targetDate,
+                        );
+                        if (updated == null) return;
+                        widget.state.deleteGoal(existing.id);
+                        if (wasLinkedToReserve) {
+                          widget.state.configureEmergencyReserve(
+                            linkedGoalId: updated.id,
+                          );
+                        }
+                      }
+                    }
+                  } else {
+                    final currentCents =
+                        parseBrlToCents(_currentController.text) ?? 0;
+                    widget.state.addGoal(
+                      name: name,
+                      targetCents: targetCents,
+                      currentCents: currentCents < 0 ? 0 : currentCents,
+                      targetDate: _targetDate,
+                    );
+                  }
+                  if (mounted) {
+                    navigator.pop();
+                  }
+                },
+          child: Text(_isEditing ? 'Salvar alterações' : 'Criar meta'),
         ),
       ],
     );
