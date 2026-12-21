@@ -449,9 +449,11 @@ class AppState extends ChangeNotifier {
   /// restores either the encrypted offline server cache or the encrypted
   /// local-device vault when unlocked (RF-04, RF-21, ADR-030).
   Future<void> initialize() async {
+    var localVaultReadFailed = false;
     try {
       _hasLocalVault = await _encryptedCache.hasLocalVault();
     } catch (_) {
+      localVaultReadFailed = true;
       _hasLocalVault = false;
       _lastPersistenceError =
           'Não foi possível acessar o armazenamento local cifrado neste aparelho.';
@@ -461,7 +463,7 @@ class AppState extends ChangeNotifier {
     try {
       hasWrappedKey = await _encryptedCache.hasPinWrappedKey();
     } catch (_) {
-      _lastPersistenceError =
+      _lastPersistenceError ??=
           'Não foi possível verificar a chave protegida por PIN neste aparelho.';
       _safeNotifyListeners();
     }
@@ -475,7 +477,9 @@ class AppState extends ChangeNotifier {
         !_isOffline &&
         _preferences.readHasActiveServerProfile()) {
       await restoreFromEncryptedCache(markOffline: true);
-    } else if (_mode == AppMode.localDevice && !_hasExplicitDataset) {
+    } else if (_mode == AppMode.localDevice &&
+        !_hasExplicitDataset &&
+        !localVaultReadFailed) {
       await restoreLocalDeviceFromCache();
     }
   }
@@ -1196,7 +1200,7 @@ class AppState extends ChangeNotifier {
       _recompute();
       notifyListeners();
       return true;
-    } on CacheIntegrityException {
+    } catch (_) {
       return false;
     }
   }
@@ -1541,7 +1545,7 @@ class AppState extends ChangeNotifier {
   static bool _isStorageQuotaError(Object error) {
     final text = error.toString();
     return RegExp(
-      r'quota|quotaexceeded|ns_error_dom_quota_reached|no space left|enospc|'
+      r'quota|ns_error_dom_quota_reached|no space left|enospc|'
       r'espaço insuficiente|armazenamento cheio|limite de armazenamento',
       caseSensitive: false,
     ).hasMatch(text);
@@ -2386,15 +2390,39 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    var hasValidTransferDetection = false;
+    var detectionReportsZero = false;
     try {
       final detection = await _apiClient.detectInternalTransfers();
-      final hasDetectionPayload =
-          detection.containsKey('newlyLinked') ||
-          detection.containsKey('linkedCount') ||
-          detection.containsKey('candidatesCount');
-      if (hasDetectionPayload) {
-        final overview = await _apiClient.fetchInternalTransfers();
+      hasValidTransferDetection =
+          detection.containsKey('newlyLinkedCount') ||
+          detection.containsKey('totalActiveLinks') ||
+          detection.containsKey('remainingCandidatesCount');
+      if (hasValidTransferDetection) {
+        final activeLinks =
+            (detection['totalActiveLinks'] as num?)?.toInt() ?? 0;
+        final remainingCandidates =
+            (detection['remainingCandidatesCount'] as num?)?.toInt() ?? 0;
+        detectionReportsZero = activeLinks == 0 && remainingCandidates == 0;
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final overview = await _apiClient.fetchInternalTransfers();
+      final hasOverviewContent =
+          overview.linkedCount > 0 ||
+          overview.markedSingleCount > 0 ||
+          overview.candidatesCount > 0 ||
+          overview.neutralizedOutflowCents > 0 ||
+          overview.neutralizedInflowCents > 0 ||
+          overview.linkedPairs.isNotEmpty ||
+          overview.candidates.isNotEmpty;
+      if (hasOverviewContent) {
         _serverTransfersOverview = overview;
+      } else if (hasValidTransferDetection && detectionReportsZero) {
+        _serverTransfersOverview = null;
       }
     } on ApiException {
       // Best-effort hydration.
@@ -2452,6 +2480,8 @@ class AppState extends ChangeNotifier {
           dossier.providerGroups.isNotEmpty;
       if (dossier.year == targetYear && hasDossierContent) {
         _serverIrpfDossier = dossier;
+      } else {
+        _serverIrpfDossier = null;
       }
     } on ApiException {
       // Best-effort hydration.
