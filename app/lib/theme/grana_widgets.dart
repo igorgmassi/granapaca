@@ -257,14 +257,11 @@ class DemoBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    final bg = isDark
-        ? Colors.white.withValues(alpha: 0.055)
-        : Colors.black.withValues(alpha: 0.04);
-    final fg = isDark
-        ? Colors.white.withValues(alpha: 0.82)
-        : const Color(0xFF27272A);
-    final pillBg = scheme.primary.withValues(alpha: isDark ? 0.20 : 0.12);
+    final bg = scheme.surfaceContainer;
+    final fg = scheme.onSurface;
+    final pillBg = scheme.primaryContainer;
+    final pillFg = scheme.onPrimaryContainer;
+    final borderColor = scheme.outlineVariant;
 
     return SafeArea(
       top: false,
@@ -316,7 +313,7 @@ class DemoBanner extends StatelessWidget {
                     onPressed: onExploreGuide,
                     style: TextButton.styleFrom(
                       backgroundColor: pillBg,
-                      foregroundColor: scheme.primary,
+                      foregroundColor: pillFg,
                       shape: const StadiumBorder(),
                       minimumSize: Size(
                         GranaSpacing.alvoDeToque,
@@ -355,9 +352,7 @@ class DemoBanner extends StatelessWidget {
                   stackBanner ? GranaRadius.card : GranaRadius.pill,
                 ),
                 border: Border.all(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.10)
-                      : Colors.black.withValues(alpha: 0.06),
+                  color: borderColor,
                   width: 0.85,
                 ),
               ),
