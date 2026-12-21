@@ -1208,6 +1208,25 @@ class AppState extends ChangeNotifier {
   /// Adds a local bank/account/card directly on the device (2-tap setup for
   /// non-technical users) and persists immediately when in
   /// [AppMode.localDevice].
+  List<Account> get editableLocalAccounts => [
+    for (final acct in _dataset.accounts)
+      if (isLocalAccountEditable(acct.id)) acct,
+  ];
+
+  bool isLocalAccountEditable(String accountId) {
+    if (isServerMode || accountId == cashAccountId) return false;
+    final exists = _dataset.accounts.any((a) => a.id == accountId);
+    if (!exists) return false;
+    return isLocalDeviceMode || accountId.startsWith('local-acct-');
+  }
+
+  bool isManualTransaction(int txId) {
+    if (isServerMode) return false;
+    final tx = _dataset.transactions.where((t) => t.id == txId).firstOrNull;
+    if (tx == null) return false;
+    return tx.isCashEntry || (isLocalDeviceMode && tx.externalFitId == null);
+  }
+
   Future<Account> addLocalBankAccount({
     required String bankName,
     required String accountName,
@@ -1271,6 +1290,326 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _persistLocalDeviceIfNeeded();
     return account;
+  }
+
+  LocalAccountEditSnapshot? localAccountEditSnapshot(String accountId) {
+    if (!isLocalAccountEditable(accountId)) return null;
+    final acctIdx = _dataset.accounts.indexWhere((a) => a.id == accountId);
+    if (acctIdx < 0) return null;
+    final account = _dataset.accounts[acctIdx];
+    final bankIdx = _dataset.banks.indexWhere((b) => b.id == account.bankId);
+    final bank = bankIdx >= 0 ? _dataset.banks[bankIdx] : null;
+    return LocalAccountEditSnapshot(
+      account: account,
+      accountIndex: acctIdx,
+      bank: bank,
+      bankIndex: bankIdx,
+    );
+  }
+
+  Future<Account?> updateLocalBankAccount({
+    required String accountId,
+    required String bankName,
+    required String accountName,
+    required AccountKind kind,
+    int openingBalanceCents = 0,
+    String? lastFourDigits,
+    int? colorValue,
+  }) async {
+    if (!isLocalAccountEditable(accountId)) return null;
+    final acctIdx = _dataset.accounts.indexWhere((a) => a.id == accountId);
+    if (acctIdx < 0) return null;
+    final existing = _dataset.accounts[acctIdx];
+    final oldBank = _dataset.banks
+        .where((b) => b.id == existing.bankId)
+        .firstOrNull;
+    final cleanedBank = bankName.trim().isEmpty
+        ? (oldBank?.name ?? 'Meu Banco')
+        : bankName.trim();
+    final cleanedAccount = accountName.trim().isEmpty
+        ? kind.label
+        : accountName.trim();
+    final normalizedBank = merchantKeyFor(cleanedBank);
+
+    var nextBanks = List<Bank>.from(_dataset.banks);
+    var resolvedBankId = existing.bankId;
+
+    final usedByOthers = _dataset.accounts.any(
+      (a) => a.id != accountId && a.bankId == existing.bankId,
+    );
+    if (oldBank != null && merchantKeyFor(oldBank.name) == normalizedBank) {
+      if (colorValue != null &&
+          oldBank.colorValue != colorValue &&
+          !usedByOthers &&
+          oldBank.id != cashBankId) {
+        final bankIdx = nextBanks.indexWhere((b) => b.id == oldBank.id);
+        if (bankIdx >= 0) {
+          nextBanks[bankIdx] = Bank(
+            oldBank.id,
+            cleanedBank,
+            colorValue: colorValue,
+            lastSyncedLabel: oldBank.lastSyncedLabel,
+            connectionStatus: oldBank.connectionStatus,
+            consentDaysRemaining: oldBank.consentDaysRemaining,
+          );
+        }
+      }
+    } else {
+      final matchingBank = nextBanks
+          .where((b) => merchantKeyFor(b.name) == normalizedBank)
+          .firstOrNull;
+      if (matchingBank != null) {
+        resolvedBankId = matchingBank.id;
+      } else {
+        if (oldBank != null &&
+            !usedByOthers &&
+            oldBank.id != cashBankId) {
+          final bankIdx = nextBanks.indexWhere((b) => b.id == oldBank.id);
+          if (bankIdx >= 0) {
+            nextBanks[bankIdx] = Bank(
+              oldBank.id,
+              cleanedBank,
+              colorValue: colorValue ?? oldBank.colorValue,
+              lastSyncedLabel: oldBank.lastSyncedLabel,
+              connectionStatus: oldBank.connectionStatus,
+              consentDaysRemaining: oldBank.consentDaysRemaining,
+            );
+          }
+        } else {
+          resolvedBankId = 'local-bank-${_localBankSeq++}';
+          nextBanks.add(
+            Bank(
+              resolvedBankId,
+              cleanedBank,
+              colorValue:
+                  colorValue ??
+                  GranaTokens.bankPalette[nextBanks.length %
+                      GranaTokens.bankPalette.length],
+              lastSyncedLabel: 'Conta local · neste aparelho',
+            ),
+          );
+        }
+      }
+    }
+
+    final cleanedDigits = lastFourDigits
+        ?.replaceAll(RegExp(r'[^0-9]'), '')
+        .trim();
+    final validLastFour =
+        kind == AccountKind.creditCard &&
+            cleanedDigits != null &&
+            cleanedDigits.isNotEmpty
+        ? (cleanedDigits.length > 4
+              ? cleanedDigits.substring(cleanedDigits.length - 4)
+              : cleanedDigits)
+        : null;
+
+    final updated = Account(
+      id: existing.id,
+      bankId: resolvedBankId,
+      name: cleanedAccount,
+      kind: kind,
+      openingBalanceCents:
+          kind == AccountKind.creditCard ? 0 : openingBalanceCents,
+      currentBalanceCents: null,
+      lastFourDigits: validLastFour,
+      closingDay: kind == AccountKind.creditCard
+          ? (existing.closingDay ?? 28)
+          : null,
+      dueDay: kind == AccountKind.creditCard ? (existing.dueDay ?? 10) : null,
+    );
+
+    final nextAccounts = List<Account>.from(_dataset.accounts);
+    nextAccounts[acctIdx] = updated;
+
+    _dataset = Dataset(
+      banks: nextBanks,
+      accounts: nextAccounts,
+      transactions: _dataset.transactions,
+      today: _dataset.today,
+    );
+    _recompute();
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return updated;
+  }
+
+  Future<bool> restoreLocalAccountEditSnapshot(
+    LocalAccountEditSnapshot snapshot,
+  ) async {
+    if (isServerMode) return false;
+    final acctIdx = _dataset.accounts.indexWhere(
+      (a) => a.id == snapshot.account.id,
+    );
+    if (acctIdx < 0) return false;
+    final currentBankId = _dataset.accounts[acctIdx].bankId;
+
+    final nextBanks = List<Bank>.from(_dataset.banks);
+    if (snapshot.bank != null) {
+      final existingIdx = nextBanks.indexWhere((b) => b.id == snapshot.bank!.id);
+      if (existingIdx >= 0) {
+        nextBanks[existingIdx] = snapshot.bank!;
+      } else {
+        final insertAt = snapshot.bankIndex.clamp(0, nextBanks.length);
+        nextBanks.insert(insertAt, snapshot.bank!);
+      }
+    }
+
+    final nextAccounts = List<Account>.from(_dataset.accounts);
+    nextAccounts[acctIdx] = snapshot.account;
+
+    if (currentBankId != snapshot.account.bankId &&
+        currentBankId != cashBankId &&
+        !nextAccounts.any((a) => a.bankId == currentBankId)) {
+      nextBanks.removeWhere((b) => b.id == currentBankId);
+    }
+
+    _dataset = Dataset(
+      banks: nextBanks,
+      accounts: nextAccounts,
+      transactions: _dataset.transactions,
+      today: _dataset.today,
+    );
+    _recompute();
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return true;
+  }
+
+  Future<DeletedLocalAccountSnapshot?> deleteLocalBankAccount(
+    String accountId,
+  ) async {
+    if (!isLocalAccountEditable(accountId)) return null;
+    final acctIdx = _dataset.accounts.indexWhere((a) => a.id == accountId);
+    if (acctIdx < 0) return null;
+    final account = _dataset.accounts[acctIdx];
+
+    final txSnapshots = <ManualTransactionSnapshot>[];
+    for (var i = 0; i < _dataset.transactions.length; i++) {
+      final tx = _dataset.transactions[i];
+      if (tx.accountId == accountId) {
+        final snap = _captureManualTransactionSnapshot(tx.id);
+        if (snap != null) {
+          txSnapshots.add(snap);
+        }
+      }
+    }
+    final removedTxIds = {for (final s in txSnapshots) s.transaction.id};
+
+    final nextAccounts = _dataset.accounts
+        .where((a) => a.id != accountId)
+        .toList(growable: false);
+    final bankStillUsed = nextAccounts.any((a) => a.bankId == account.bankId);
+    Bank? removedBank;
+    var removedBankIndex = -1;
+    var nextBanks = _dataset.banks;
+    if (!bankStillUsed && account.bankId != cashBankId) {
+      removedBankIndex = _dataset.banks.indexWhere(
+        (b) => b.id == account.bankId,
+      );
+      if (removedBankIndex >= 0) {
+        removedBank = _dataset.banks[removedBankIndex];
+        nextBanks = _dataset.banks
+            .where((b) => b.id != account.bankId)
+            .toList(growable: false);
+      }
+    }
+
+    _removeTransactionArtifacts(removedTxIds);
+    final nextTransactions = _dataset.transactions
+        .where((t) => !removedTxIds.contains(t.id))
+        .toList(growable: false);
+
+    if (_spendingAccountId == accountId) {
+      _spendingAccountId = null;
+    }
+    if (removedBank != null && _spendingBankId == removedBank.id) {
+      _spendingBankId = null;
+    }
+    if (_historyFilter.accountId == accountId) {
+      _historyFilter = _historyFilter.copyWith(clearAccountId: true);
+    }
+    if (removedBank != null && _historyFilter.bankId == removedBank.id) {
+      _historyFilter = _historyFilter.copyWith(clearBankId: true);
+    }
+
+    _dataset = Dataset(
+      banks: nextBanks,
+      accounts: nextAccounts,
+      transactions: nextTransactions,
+      today: _dataset.today,
+    );
+    _recompute();
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return DeletedLocalAccountSnapshot(
+      account: account,
+      accountIndex: acctIdx,
+      removedBank: removedBank,
+      removedBankIndex: removedBankIndex,
+      deletedTransactions: List.unmodifiable(txSnapshots),
+    );
+  }
+
+  Future<bool> restoreDeletedLocalAccount(
+    DeletedLocalAccountSnapshot snapshot,
+  ) async {
+    if (isServerMode) return false;
+    final nextBanks = List<Bank>.from(_dataset.banks);
+    if (snapshot.removedBank != null &&
+        !nextBanks.any((b) => b.id == snapshot.removedBank!.id)) {
+      final insertBankAt = snapshot.removedBankIndex.clamp(0, nextBanks.length);
+      nextBanks.insert(insertBankAt, snapshot.removedBank!);
+    }
+
+    final nextAccounts = List<Account>.from(_dataset.accounts);
+    if (!nextAccounts.any((a) => a.id == snapshot.account.id)) {
+      final insertAcctAt = snapshot.accountIndex.clamp(0, nextAccounts.length);
+      nextAccounts.insert(insertAcctAt, snapshot.account);
+    }
+
+    final nextTransactions = List<Transaction>.from(_dataset.transactions);
+    final sortedTxSnaps = List<ManualTransactionSnapshot>.from(
+      snapshot.deletedTransactions,
+    )..sort((a, b) => a.index.compareTo(b.index));
+    for (final snap in sortedTxSnaps) {
+      final existingIdx = nextTransactions.indexWhere(
+        (t) => t.id == snap.transaction.id,
+      );
+      if (existingIdx >= 0) {
+        nextTransactions[existingIdx] = snap.transaction;
+      } else {
+        final insertAt = snap.index.clamp(0, nextTransactions.length);
+        nextTransactions.insert(insertAt, snap.transaction);
+      }
+      _restoreTransactionArtifactsWithoutLinks(snap);
+    }
+
+    _dataset = Dataset(
+      banks: nextBanks,
+      accounts: nextAccounts,
+      transactions: nextTransactions,
+      today: _dataset.today,
+    );
+    _restoreTransferLinksIfPresent(sortedTxSnaps);
+    _recompute();
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return true;
+  }
+
+  void _restoreTransferLinksIfPresent(
+    Iterable<ManualTransactionSnapshot> snapshots,
+  ) {
+    final presentTxIds = {for (final t in _dataset.transactions) t.id};
+    for (final snap in snapshots) {
+      for (final entry in snap.linkedTransferPairs.entries) {
+        if (presentTxIds.contains(entry.value.$1) &&
+            presentTxIds.contains(entry.value.$2)) {
+          _linkedTransferPairsById[entry.key] = entry.value;
+        }
+      }
+    }
   }
 
   /// Restores a complete JSON backup produced by [buildBackupJson] directly
@@ -3360,6 +3699,265 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _persistLocalDeviceIfNeeded();
     return effectiveById(localId);
+  }
+
+  ManualTransactionSnapshot? manualTransactionSnapshot(int txId) {
+    if (!isManualTransaction(txId)) return null;
+    return _captureManualTransactionSnapshot(txId);
+  }
+
+  ManualTransactionSnapshot? _captureManualTransactionSnapshot(int txId) {
+    final idx = _dataset.transactions.indexWhere((t) => t.id == txId);
+    if (idx < 0) return null;
+    final tx = _dataset.transactions[idx];
+    final adjustments = [
+      for (final a in _adjustments)
+        if (a.txId == txId) a,
+    ];
+    final splits = _splitsByTxId[txId];
+    final linkedPairs = <String, (int, int)>{
+      for (final entry in _linkedTransferPairsById.entries)
+        if (entry.value.$1 == txId || entry.value.$2 == txId)
+          entry.key: entry.value,
+    };
+    return ManualTransactionSnapshot(
+      transaction: tx,
+      index: idx,
+      adjustments: List.unmodifiable(adjustments),
+      splits: splits == null ? null : List.unmodifiable(splits),
+      irpfMark: _irpfMarksByTxId[txId],
+      nfceCnpj: _nfceCnpjByTxId[txId],
+      hadNfceReceipt: _nfceReceiptTxIds.contains(txId),
+      linkedTransferPairs: Map.unmodifiable(linkedPairs),
+    );
+  }
+
+  void _removeTransactionArtifacts(Set<int> txIds) {
+    if (txIds.isEmpty) return;
+    _adjustments.removeWhere((a) => txIds.contains(a.txId));
+    for (final txId in txIds) {
+      _splitsByTxId.remove(txId);
+      _irpfMarksByTxId.remove(txId);
+      _nfceCnpjByTxId.remove(txId);
+      _nfceReceiptTxIds.remove(txId);
+    }
+    _linkedTransferPairsById.removeWhere(
+      (_, pair) => txIds.contains(pair.$1) || txIds.contains(pair.$2),
+    );
+  }
+
+  void _restoreTransactionArtifactsWithoutLinks(
+    ManualTransactionSnapshot snapshot,
+  ) {
+    final txId = snapshot.transaction.id;
+    _adjustments.removeWhere((a) => a.txId == txId);
+    _adjustments.addAll(snapshot.adjustments);
+    if (snapshot.splits != null) {
+      _splitsByTxId[txId] = List<TxSplit>.from(snapshot.splits!);
+    } else {
+      _splitsByTxId.remove(txId);
+    }
+    if (snapshot.irpfMark != null) {
+      _irpfMarksByTxId[txId] = snapshot.irpfMark!;
+    } else {
+      _irpfMarksByTxId.remove(txId);
+    }
+    if (snapshot.nfceCnpj != null) {
+      _nfceCnpjByTxId[txId] = snapshot.nfceCnpj!;
+    } else {
+      _nfceCnpjByTxId.remove(txId);
+    }
+    if (snapshot.hadNfceReceipt) {
+      _nfceReceiptTxIds.add(txId);
+    } else {
+      _nfceReceiptTxIds.remove(txId);
+    }
+  }
+
+  Future<EffectiveTransaction?> editManualTransaction({
+    required int txId,
+    required String description,
+    required int amountCents,
+    required DateTime date,
+    required String accountId,
+    required PaymentMethod paymentMethod,
+    required TxKind kind,
+    SpendingCategory? category,
+    Essentiality? essentiality,
+    List<String>? tags,
+    bool? isAtypical,
+  }) async {
+    if (!isManualTransaction(txId) || amountCents == 0) return null;
+    final idx = _dataset.transactions.indexWhere((t) => t.id == txId);
+    if (idx < 0) return null;
+    final existing = _dataset.transactions[idx];
+
+    final resolvedAccountId = _dataset.accounts.any((a) => a.id == accountId)
+        ? accountId
+        : existing.accountId;
+    final cleanedDesc = description.trim().isEmpty
+        ? (kind == TxKind.income ? 'Receita manual' : 'Gasto manual')
+        : description.trim();
+    final cleanedTags = tags == null
+        ? existing.tags
+        : decodeTags(encodeTags(tags));
+    final normalizedDate = DateTime(date.year, date.month, date.day);
+    final signedAmount =
+        (kind == TxKind.income ||
+            kind == TxKind.refund ||
+            kind == TxKind.redemption)
+        ? amountCents.abs()
+        : -amountCents.abs();
+    final isExpenseLike = isSpendingKind(kind);
+    final keepSplits =
+        isExpenseLike && existing.amountCents.abs() == signedAmount.abs();
+    if (!keepSplits) {
+      _splitsByTxId.remove(txId);
+    }
+    _adjustments.removeWhere((a) => a.txId == txId);
+
+    final updated = Transaction(
+      id: existing.id,
+      accountId: resolvedAccountId,
+      date: normalizedDate,
+      description: cleanedDesc,
+      amountCents: signedAmount,
+      kind: kind,
+      category: isExpenseLike ? (category ?? existing.category) : null,
+      essentiality: isExpenseLike
+          ? (essentiality ?? existing.essentiality)
+          : null,
+      installment: existing.installment,
+      installmentCount: existing.installmentCount,
+      paymentMethod: paymentMethod,
+      tags: cleanedTags,
+      isAtypical: isExpenseLike ? (isAtypical ?? existing.isAtypical) : false,
+      splits: keepSplits ? existing.splits : const [],
+      isCashEntry:
+          (!isLocalDeviceMode && existing.isCashEntry) ||
+          (paymentMethod == PaymentMethod.cash &&
+              resolvedAccountId == cashAccountId),
+      pendingSync: existing.pendingSync,
+      externalFitId: existing.externalFitId,
+    );
+
+    if (existing.amountCents != updated.amountCents ||
+        existing.date != updated.date ||
+        existing.accountId != updated.accountId ||
+        existing.kind != updated.kind) {
+      _linkedTransferPairsById.removeWhere(
+        (_, pair) => pair.$1 == txId || pair.$2 == txId,
+      );
+    }
+
+    final nextTransactions = List<Transaction>.from(_dataset.transactions);
+    nextTransactions[idx] = updated;
+    _dataset = Dataset(
+      banks: _dataset.banks,
+      accounts: _dataset.accounts,
+      transactions: nextTransactions,
+      today: _dataset.today,
+    );
+    _recompute();
+
+    final resolved = effectiveById(txId);
+    final now = DateTime.now();
+    var addedRuleOverride = false;
+    void ensureOverride(AdjustmentField field, String? oldVal, String? newVal) {
+      if (oldVal == newVal) return;
+      _adjustments.add(
+        TxAdjustment(
+          id: 'adj-${_adjustmentSeq++}',
+          txId: txId,
+          field: field,
+          oldValue: oldVal,
+          newValue: newVal,
+          timestamp: now,
+        ),
+      );
+      addedRuleOverride = true;
+    }
+
+    ensureOverride(AdjustmentField.kind, resolved.kind.name, updated.kind.name);
+    if (isExpenseLike) {
+      if (updated.category != null) {
+        ensureOverride(
+          AdjustmentField.category,
+          resolved.category?.name,
+          updated.category!.name,
+        );
+      }
+      if (updated.essentiality != null) {
+        ensureOverride(
+          AdjustmentField.essentiality,
+          resolved.essentiality?.name,
+          updated.essentiality!.name,
+        );
+      }
+    }
+    if (addedRuleOverride) {
+      _recompute();
+    }
+
+    _evaluateSpendingAlertsForMonth(normalizedDate);
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return effectiveById(txId);
+  }
+
+  Future<ManualTransactionSnapshot?> deleteManualTransaction(int txId) async {
+    if (!isManualTransaction(txId)) return null;
+    final snapshot = _captureManualTransactionSnapshot(txId);
+    if (snapshot == null) return null;
+
+    _removeTransactionArtifacts({txId});
+    _dataset = Dataset(
+      banks: _dataset.banks,
+      accounts: _dataset.accounts,
+      transactions: _dataset.transactions
+          .where((t) => t.id != txId)
+          .toList(growable: false),
+      today: _dataset.today,
+    );
+    _recompute();
+    _evaluateSpendingAlertsForMonth(snapshot.transaction.date);
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return snapshot;
+  }
+
+  Future<bool> restoreManualTransactionSnapshot(
+    ManualTransactionSnapshot snapshot,
+  ) async {
+    if (isServerMode) return false;
+    if (!_dataset.accounts.any((a) => a.id == snapshot.transaction.accountId)) {
+      return false;
+    }
+
+    final nextTransactions = List<Transaction>.from(_dataset.transactions);
+    final existingIdx = nextTransactions.indexWhere(
+      (t) => t.id == snapshot.transaction.id,
+    );
+    if (existingIdx >= 0) {
+      nextTransactions[existingIdx] = snapshot.transaction;
+    } else {
+      final insertAt = snapshot.index.clamp(0, nextTransactions.length);
+      nextTransactions.insert(insertAt, snapshot.transaction);
+    }
+
+    _restoreTransactionArtifactsWithoutLinks(snapshot);
+    _dataset = Dataset(
+      banks: _dataset.banks,
+      accounts: _dataset.accounts,
+      transactions: nextTransactions,
+      today: _dataset.today,
+    );
+    _restoreTransferLinksIfPresent([snapshot]);
+    _recompute();
+    _evaluateSpendingAlertsForMonth(snapshot.transaction.date);
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return true;
   }
 
   /// Appends immutable manual adjustments for only the fields that actually
@@ -5600,6 +6198,58 @@ class AppState extends ChangeNotifier {
       _ => exportIrpfDossierJson(report),
     };
   }
+}
+
+class ManualTransactionSnapshot {
+  const ManualTransactionSnapshot({
+    required this.transaction,
+    required this.index,
+    required this.adjustments,
+    required this.splits,
+    required this.irpfMark,
+    required this.nfceCnpj,
+    required this.hadNfceReceipt,
+    required this.linkedTransferPairs,
+  });
+
+  final Transaction transaction;
+  final int index;
+  final List<TxAdjustment> adjustments;
+  final List<TxSplit>? splits;
+  final IrpfDeductionMark? irpfMark;
+  final String? nfceCnpj;
+  final bool hadNfceReceipt;
+  final Map<String, (int, int)> linkedTransferPairs;
+}
+
+class LocalAccountEditSnapshot {
+  const LocalAccountEditSnapshot({
+    required this.account,
+    required this.accountIndex,
+    required this.bank,
+    required this.bankIndex,
+  });
+
+  final Account account;
+  final int accountIndex;
+  final Bank? bank;
+  final int bankIndex;
+}
+
+class DeletedLocalAccountSnapshot {
+  const DeletedLocalAccountSnapshot({
+    required this.account,
+    required this.accountIndex,
+    required this.removedBank,
+    required this.removedBankIndex,
+    required this.deletedTransactions,
+  });
+
+  final Account account;
+  final int accountIndex;
+  final Bank? removedBank;
+  final int removedBankIndex;
+  final List<ManualTransactionSnapshot> deletedTransactions;
 }
 
 /// InheritedNotifier scope exposing [AppState] throughout the widget tree.
