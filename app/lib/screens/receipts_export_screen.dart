@@ -63,6 +63,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   bool _revealExportPreview = false;
   DateTime? _reportMonth;
   bool _loadingMonthlyReport = false;
+  int _exportRequestSeq = 0;
   ReportsReceiptsClient? _cachedReportsClient;
   GranaPaCaApiClient? _cachedApiClient;
 
@@ -88,8 +89,14 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   void _shiftReportMonth(int delta) {
     final current = _reportMonth ?? DateTime.now();
+    final candidate = DateTime(current.year, current.month + delta);
+    final minMonth = DateTime(1900, 1);
+    final maxMonth = DateTime(2100, 12);
+    final clamped = candidate.isBefore(minMonth)
+        ? minMonth
+        : (candidate.isAfter(maxMonth) ? maxMonth : candidate);
     setState(() {
-      _reportMonth = DateTime(current.year, current.month + delta);
+      _reportMonth = clamped;
     });
   }
 
@@ -102,25 +109,16 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   String _buildLocalMonthlyReportHtml(AppState state, DateTime month) {
     final monthTitle = _escapeHtml(formatMonthYear(month));
+    final totals = summary(state.effectiveDataset, month);
     final monthTxs = state.effectiveTransactions
         .where(
           (tx) => tx.date.year == month.year && tx.date.month == month.month,
         )
         .toList()
       ..sort((a, b) => a.date.compareTo(b.date));
-    var receivedCents = 0;
-    var spentCents = 0;
-    for (final tx in monthTxs) {
-      if (tx.kind == TxKind.income) {
-        receivedCents += tx.amountCents.abs();
-      } else if (isSpendingKind(tx.kind)) {
-        spentCents += tx.kind == TxKind.refund
-            ? -tx.amountCents.abs()
-            : tx.amountCents.abs();
-      }
-    }
-    if (spentCents < 0) spentCents = 0;
-    final leftoverCents = receivedCents - spentCents;
+    final receivedCents = totals.receivedCents;
+    final spentCents = totals.spentCents;
+    final leftoverCents = totals.leftoverCents;
 
     final rows = StringBuffer();
     if (monthTxs.isEmpty) {
@@ -171,6 +169,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   Future<void> _generateMonthlyReportHtml(AppState state) async {
     if (_loadingMonthlyReport) return;
+    final requestId = ++_exportRequestSeq;
     final targetMonth = _reportMonth ?? state.selectedMonth;
     final monthParam = ReportsReceiptsClient.formatMonthParam(targetMonth);
     final monthLabel = formatMonthYear(targetMonth);
@@ -185,7 +184,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       } else {
         html = _buildLocalMonthlyReportHtml(state, targetMonth);
       }
-      if (!mounted) return;
+      if (!mounted || requestId != _exportRequestSeq) return;
       setState(() {
         _exportFormatLabel = 'Relatório mensal ($monthLabel · HTML)';
         _exportFileName = 'granapaca-relatorio-$monthParam.html';
@@ -194,7 +193,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         _revealExportPreview = false;
       });
     } on ApiException catch (error) {
-      if (!mounted) return;
+      if (!mounted || requestId != _exportRequestSeq) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(error.message)));
@@ -361,6 +360,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateIrpfExport(AppState state, String format) async {
+    final requestId = ++_exportRequestSeq;
     final normalized = switch (format.trim().toLowerCase()) {
       'csv' => 'csv',
       'html' => 'html',
@@ -368,7 +368,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     };
     final year = state.selectedIrpfYear;
     final content = await state.generateIrpfExport(normalized);
-    if (!mounted) return;
+    if (!mounted || requestId != _exportRequestSeq) return;
     setState(() {
       _exportFormatLabel = 'Dossiê IRPF $year (${normalized.toUpperCase()})';
       _exportFileName = 'granapaca-irpf-$year.$normalized';
@@ -379,6 +379,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateCsv(AppState state) async {
+    final requestId = ++_exportRequestSeq;
     String csv;
     if (state.isServerMode && !state.isOffline && state.isAuthenticated) {
       try {
@@ -395,7 +396,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         state.effectiveDataset,
       );
     }
-    if (!mounted) return;
+    if (!mounted || requestId != _exportRequestSeq) return;
     final now = DateTime.now();
     final dateTag =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
@@ -409,6 +410,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
   }
 
   Future<void> _generateJson(AppState state) async {
+    final requestId = ++_exportRequestSeq;
     String buildLocalBackup() {
       final splitsByTxId = <int, List<TxSplit>>{
         for (final tx in state.effectiveTransactions)
@@ -448,7 +450,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     } else {
       jsonText = buildLocalBackup();
     }
-    if (!mounted) return;
+    if (!mounted || requestId != _exportRequestSeq) return;
     final now = DateTime.now();
     final dateTag =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';

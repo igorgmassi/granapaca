@@ -293,6 +293,18 @@ void main() {
               .having((e) => e.message, 'message', 'Mês inválido no servidor.'),
         ),
       );
+
+      transport.queue.add(
+        const HttpTransportResponse(
+          statusCode: 200,
+          body: '<!DOCTYPE html><html><body>Mes atual</body></html>',
+        ),
+      );
+      await client.exportMonthlyReportHtml();
+      expect(
+        transport.requests.last.uri.queryParameters,
+        isEmpty,
+      );
     });
   });
 
@@ -396,10 +408,15 @@ void main() {
         );
         await tester.ensureVisible(prevMonthBtn);
         await tester.pumpAndSettle();
-        final initialLabel = formatMonthYear(state.selectedMonth);
+        final expectedPrevLabel = formatMonthYear(
+          DateTime(state.selectedMonth.year, state.selectedMonth.month - 1),
+        );
         await tester.tap(prevMonthBtn);
         await tester.pumpAndSettle();
-        expect(find.text(initialLabel), findsNothing);
+        final monthLabelText = tester.widget<Text>(
+          find.byKey(const Key('export_report_month_label')),
+        );
+        expect(monthLabelText.data, equals(expectedPrevLabel));
 
         final scale2xKey = GlobalKey();
         await tester.pumpWidget(
@@ -422,23 +439,44 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final monthlyBtn2x = find.byKey(const Key('export_monthly_html_button'));
         await tester.scrollUntilVisible(
-          find.byKey(const Key('export_monthly_html_button')),
+          monthlyBtn2x,
           240,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(monthlyBtn2x);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(
-          tester.getSize(find.byKey(const Key('export_report_prev_month'))).height,
-          greaterThanOrEqualTo(GranaSpacing.alvoDeToque),
+        final prevSize = tester.getSize(
+          find.byKey(const Key('export_report_prev_month')),
         );
+        final nextSize = tester.getSize(
+          find.byKey(const Key('export_report_next_month')),
+        );
+        expect(prevSize.width, greaterThanOrEqualTo(GranaSpacing.alvoDeToque));
+        expect(prevSize.height, greaterThanOrEqualTo(GranaSpacing.alvoDeToque));
+        expect(nextSize.width, greaterThanOrEqualTo(GranaSpacing.alvoDeToque));
+        expect(nextSize.height, greaterThanOrEqualTo(GranaSpacing.alvoDeToque));
+
+        await tester.tap(monthlyBtn2x);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('export_preview_text')), findsOneWidget);
 
         await _captureEvidenceIfRequested(
           tester,
           scale2xKey,
           '02_monthly_html_report_dark_2x.png',
         );
+
+        state.toggleHideValues();
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('export_preview_hidden_notice')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('export_preview_text')), findsNothing);
       },
     );
 

@@ -63,7 +63,7 @@ class ReportsReceiptsClient {
     final response = await _sendAuthorized(
       method: 'GET',
       path: '/api/v1/export/report.html',
-      accept: 'text/html, application/json',
+      accept: 'text/html, application/problem+json, application/json',
       queryParameters: {
         if (trimmedMonth != null && trimmedMonth.isNotEmpty)
           'month': trimmedMonth,
@@ -235,6 +235,7 @@ class ReportsReceiptsClient {
       if (decoded is Map<String, dynamic>) {
         final problemCode = decoded['code'];
         final serverCode = decoded['error'];
+        final problemType = decoded['type'];
         final problemDetail = decoded['detail'];
         final problemTitle = decoded['title'];
         final serverMsg = decoded['message'];
@@ -243,6 +244,10 @@ class ReportsReceiptsClient {
           code = problemCode.trim();
         } else if (serverCode is String && serverCode.isNotEmpty) {
           code = serverCode;
+        } else if (problemType is String &&
+            problemType.trim().isNotEmpty &&
+            problemType != 'about:blank') {
+          code = problemType.trim();
         }
 
         if (problemDetail is String && problemDetail.trim().isNotEmpty) {
