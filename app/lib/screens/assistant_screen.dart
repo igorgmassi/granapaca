@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
+import '../api/pacoca_sse_client.dart';
 import '../finance/model.dart';
 import '../finance/planning_pacoca_engine.dart';
 import '../finance/planning_queries.dart';
@@ -100,7 +103,9 @@ class PacocaAssistantPage extends StatelessWidget {
 /// exact periods & numbers, low-confidence suggestion confirmation cards, and
 /// BYOK AI provider configuration sheet.
 class AssistantScreen extends StatefulWidget {
-  const AssistantScreen({super.key});
+  const AssistantScreen({super.key, this.sseClient});
+
+  final PacocaSseClient? sseClient;
 
   @override
   State<AssistantScreen> createState() => _AssistantScreenState();
@@ -114,6 +119,30 @@ class _AssistantScreenState extends State<AssistantScreen> {
   int _inputLen = 0;
   bool _justReplied = false;
   int _pacocaHopSignal = 0;
+
+  PacocaSseClient? _ownedSseClient;
+  Object? _ownedApiClientRef;
+  String? _lastServerUrl;
+  String? _lastOwnerId;
+  bool _wasServerMode = false;
+  bool _wasAuthenticated = false;
+  int _contextEpoch = 0;
+
+  final List<AssistantMessage> _sessionMessages = [];
+  final Set<String> _fallbackMessageIds = {};
+  final List<AssistantSuggestion> _generatedSuggestionsOverlay = [];
+  final Set<String> _resolvedOverlaySuggestionIds = {};
+  final Set<String> _pendingOverlayDecisionIds = {};
+
+  PacocaSseCancelToken? _activeStreamCancelToken;
+  StreamSubscription<PacocaSseStreamUpdate>? _activeStreamSub;
+  PacocaSseStreamUpdate? _streamingUpdate;
+  bool _isStreaming = false;
+  int _localStreamSeq = 1;
+
+  PacocaSseCancelToken? _suggestionsCancelToken;
+  bool _isGeneratingSuggestions = false;
+  String? _suggestionsError;
 
   static const _quickPrompts = [
     (key: 'assistant_quick_leftover', text: 'Quanto sobrou este mês?'),
@@ -129,34 +158,516 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   @override
   void dispose() {
+    _activeStreamCancelToken?.cancel();
+    unawaited(_activeStreamSub?.cancel());
+    _suggestionsCancelToken?.cancel();
     _inputController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
+  PacocaSseClient _resolveSseClient(AppState state) {
+    final injected = widget.sseClient;
+    if (injected != null) return injected;
+    if (_ownedSseClient == null ||
+        !identical(_ownedApiClientRef, state.apiClient)) {
+      _ownedApiClientRef = state.apiClient;
+      _ownedSseClient = PacocaSseClient(apiClient: state.apiClient);
+    }
+    return _ownedSseClient!;
+  }
+
+  bool _shouldUseServerSse(AppState state) =>
+      state.isServerMode && !state.isOffline && state.isAuthenticated;
+
+  void _syncContextIfChanged(AppState state) {
+    final ownerId = state.authTokens?.owner.id;
+    final changed =
+        _wasServerMode != state.isServerMode ||
+        _lastServerUrl != state.serverUrl ||
+        _wasAuthenticated != state.isAuthenticated ||
+        _lastOwnerId != ownerId;
+    if (!changed) return;
+    _contextEpoch++;
+    _wasServerMode = state.isServerMode;
+    _lastServerUrl = state.serverUrl;
+    _wasAuthenticated = state.isAuthenticated;
+    _lastOwnerId = ownerId;
+    _activeStreamCancelToken?.cancel();
+    unawaited(_activeStreamSub?.cancel());
+    _activeStreamCancelToken = null;
+    _activeStreamSub = null;
+    _suggestionsCancelToken?.cancel();
+    _suggestionsCancelToken = null;
+    _streamingUpdate = null;
+    _isStreaming = false;
+    _isGeneratingSuggestions = false;
+    _suggestionsError = null;
+    _sessionMessages.clear();
+    _fallbackMessageIds.clear();
+    _generatedSuggestionsOverlay.clear();
+    _resolvedOverlaySuggestionIds.clear();
+    _pendingOverlayDecisionIds.clear();
+  }
+
+  List<AssistantMessage> _combinedMessages(AppState state) {
+    if (_sessionMessages.isEmpty) return state.assistantMessages;
+    final seenIds = <String>{
+      for (final msg in state.assistantMessages) msg.id,
+    };
+    return [
+      ...state.assistantMessages,
+      for (final msg in _sessionMessages)
+        if (seenIds.add(msg.id)) msg,
+    ];
+  }
+
+  List<AssistantSuggestion> _combinedPendingSuggestions(AppState state) {
+    final basePending = state.pendingAssistantSuggestions;
+    if (_generatedSuggestionsOverlay.isEmpty) return basePending;
+    final stateAllIds = <String>{
+      for (final sugg in state.assistantSuggestions) sugg.id,
+    };
+    return [
+      ...basePending,
+      for (final sugg in _generatedSuggestionsOverlay)
+        if (!sugg.resolved &&
+            !stateAllIds.contains(sugg.id) &&
+            !_resolvedOverlaySuggestionIds.contains(sugg.id))
+          sugg,
+    ];
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      final duration = GranaMotion.duration(context);
+      if (duration == Duration.zero) {
+        _scrollController.jumpTo(target);
+      } else {
+        _scrollController.animateTo(
+          target,
+          duration: duration,
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  void _cancelStreaming() {
+    if (!_isStreaming) return;
+    final partial = _streamingUpdate;
+    final token = _activeStreamCancelToken;
+    final sub = _activeStreamSub;
+    _activeStreamCancelToken = null;
+    _activeStreamSub = null;
+    token?.cancel();
+    unawaited(sub?.cancel());
+
+    setState(() {
+      if (partial != null && partial.accumulatedText.trim().isNotEmpty) {
+        _sessionMessages.add(
+          AssistantMessage(
+            id: 'pacoca-cancelled-${_localStreamSeq++}',
+            isUser: false,
+            text: '${partial.accumulatedText}\n\n(Resposta interrompida.)',
+            timestamp: DateTime.now(),
+            periodLabel: partial.periodLabel,
+            citedFigures: partial.citedFigures,
+          ),
+        );
+      }
+      _streamingUpdate = null;
+      _isStreaming = false;
+      _justReplied = false;
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Resposta da Paçoca cancelada.')),
+      );
+    }
+  }
+
   Future<void> _send(AppState state, String rawQuestion) async {
     final question = rawQuestion.trim();
-    if (question.isEmpty || state.isAssistantLoading) return;
+    if (question.isEmpty || state.isAssistantLoading || _isStreaming) return;
     setState(() {
       _isTyping = false;
       _inputLen = 0;
       _justReplied = false;
     });
     _inputController.clear();
-    await state.askAssistant(question, month: state.selectedMonth);
-    if (!mounted) return;
+
+    if (!_shouldUseServerSse(state)) {
+      await state.askAssistant(question, month: state.selectedMonth);
+      if (!mounted) return;
+      setState(() {
+        _justReplied = true;
+        _pacocaHopSignal++;
+      });
+      _scrollToBottom();
+      return;
+    }
+
+    final userMsg = AssistantMessage(
+      id: 'user-sse-${_localStreamSeq++}',
+      isUser: true,
+      text: question,
+      timestamp: DateTime.now(),
+    );
+    final cancelToken = PacocaSseCancelToken();
+    final client = _resolveSseClient(state);
+
     setState(() {
-      _justReplied = true;
-      _pacocaHopSignal++;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: GranaMotion.duration(context),
-        curve: Curves.easeOut,
+      _sessionMessages.add(userMsg);
+      _isStreaming = true;
+      _activeStreamCancelToken = cancelToken;
+      _streamingUpdate = const PacocaSseStreamUpdate(
+        isStreaming: true,
+        accumulatedText: '',
       );
     });
+    _scrollToBottom();
+
+    final subscription = client
+        .streamAssistantChat(
+          question: question,
+          month: state.selectedMonth,
+          cancelToken: cancelToken,
+        )
+        .listen(
+          (update) {
+            if (!mounted ||
+                cancelToken.isCancelled ||
+                !identical(_activeStreamCancelToken, cancelToken)) {
+              return;
+            }
+            if (update.finalMessage != null) {
+              setState(() {
+                _sessionMessages.add(update.finalMessage!);
+                if (update.isFallback) {
+                  _fallbackMessageIds.add(update.finalMessage!.id);
+                }
+                _streamingUpdate = null;
+                _isStreaming = false;
+                _activeStreamCancelToken = null;
+                _activeStreamSub = null;
+                _justReplied = true;
+                _pacocaHopSignal++;
+              });
+              _scrollToBottom();
+              return;
+            }
+            setState(() {
+              _streamingUpdate = update;
+            });
+            _scrollToBottom();
+          },
+          onError: (Object error) {
+            if (!mounted ||
+                cancelToken.isCancelled ||
+                !identical(_activeStreamCancelToken, cancelToken) ||
+                error is PacocaSseRequestCancelledException) {
+              return;
+            }
+
+            if (error is ApiException &&
+                (error.isUnauthorized || error.statusCode == 400)) {
+              setState(() {
+                _streamingUpdate = null;
+                _isStreaming = false;
+                _activeStreamCancelToken = null;
+                _activeStreamSub = null;
+              });
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(SnackBar(content: Text(error.message)));
+              return;
+            }
+
+            final localFallback = answerFinancialQuestion(
+              question,
+              state.effectiveDataset,
+              state.selectedMonth,
+              budgets: state.budgets,
+              goals: state.goals,
+              replyId: 'pacoca-local-${_localStreamSeq++}',
+            );
+            setState(() {
+              _sessionMessages.add(localFallback);
+              _streamingUpdate = null;
+              _isStreaming = false;
+              _activeStreamCancelToken = null;
+              _activeStreamSub = null;
+              _justReplied = true;
+              _pacocaHopSignal++;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Servidor indisponível agora. A Paçoca respondeu com seus dados locais.',
+                ),
+              ),
+            );
+            _scrollToBottom();
+          },
+          onDone: () {
+            if (!mounted ||
+                !identical(_activeStreamCancelToken, cancelToken)) {
+              return;
+            }
+            if (_isStreaming) {
+              setState(() {
+                _streamingUpdate = null;
+                _isStreaming = false;
+                _activeStreamCancelToken = null;
+                _activeStreamSub = null;
+              });
+            }
+          },
+          cancelOnError: true,
+        );
+
+    _activeStreamSub = subscription;
+  }
+
+  Future<void> _generateSuggestions(AppState state) async {
+    if (_isGeneratingSuggestions) return;
+    if (!_shouldUseServerSse(state)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'O recálculo automático de sugestões está disponível quando conectado ao seu servidor.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    final cancelToken = PacocaSseCancelToken();
+    _suggestionsCancelToken?.cancel();
+    _suggestionsCancelToken = cancelToken;
+
+    setState(() {
+      _isGeneratingSuggestions = true;
+      _suggestionsError = null;
+    });
+
+    try {
+      final result = await _resolveSseClient(
+        state,
+      ).generateSuggestions(cancelToken: cancelToken);
+      if (!mounted || cancelToken.isCancelled) return;
+      setState(() {
+        _generatedSuggestionsOverlay
+          ..clear()
+          ..addAll(result.items);
+        _isGeneratingSuggestions = false;
+        _suggestionsError = null;
+        if (result.generatedCount > 0) {
+          _pacocaHopSignal++;
+        }
+      });
+
+      final String feedback;
+      if (result.generatedCount > 0) {
+        final generatedLabel = result.generatedCount == 1
+            ? '1 nova sugestão gerada'
+            : '${result.generatedCount} novas sugestões geradas';
+        final pendingLabel = result.pendingCount == 1
+            ? '1 pendente'
+            : '${result.pendingCount} pendentes';
+        feedback = '$generatedLabel ($pendingLabel).';
+      } else if (result.pendingCount > 0) {
+        final pendingLabel = result.pendingCount == 1
+            ? '1 sugestão pendente'
+            : '${result.pendingCount} sugestões pendentes';
+        feedback = 'Nenhuma sugestão nova. $pendingLabel aguardando revisão.';
+      } else {
+        feedback = 'Tudo em dia: nenhuma transação pendente para sugerir agora.';
+      }
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(feedback)));
+    } on PacocaSseRequestCancelledException {
+      return;
+    } on ApiException catch (error) {
+      if (!mounted || cancelToken.isCancelled) return;
+      setState(() {
+        _isGeneratingSuggestions = false;
+        _suggestionsError = error.message;
+      });
+    } on Object {
+      if (!mounted || cancelToken.isCancelled) return;
+      setState(() {
+        _isGeneratingSuggestions = false;
+        _suggestionsError =
+            'Não foi possível recalcular as sugestões da Paçoca agora.';
+      });
+    } finally {
+      if (identical(_suggestionsCancelToken, cancelToken)) {
+        _suggestionsCancelToken = null;
+      }
+    }
+  }
+
+  Future<void> _confirmSuggestion(
+    AppState state,
+    AssistantSuggestion sugg,
+  ) async {
+    final existsInState = state.assistantSuggestions.any((s) => s.id == sugg.id);
+    if (existsInState) {
+      final created = state.confirmAssistantSuggestion(sugg.id);
+      if (created != null && mounted) {
+        setState(() {
+          _justReplied = true;
+          _pacocaHopSignal++;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Regra criada para "${sugg.merchantDisplay}".'),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (!state.canEditTransactions ||
+        _pendingOverlayDecisionIds.contains(sugg.id)) {
+      return;
+    }
+    final epoch = _contextEpoch;
+    setState(() {
+      _pendingOverlayDecisionIds.add(sugg.id);
+      _resolvedOverlaySuggestionIds.add(sugg.id);
+    });
+    var decidedConfirmed = false;
+    try {
+      await state.apiClient.decideAssistantSuggestion(
+        suggestionId: sugg.id,
+        confirm: true,
+      );
+      decidedConfirmed = true;
+      if (!mounted || epoch != _contextEpoch) return;
+      await state.apiClient.createRule(
+        matchMerchant: sugg.merchantDisplay,
+        name: sugg.merchantDisplay,
+        explanation:
+            'Regra confirmada na Paçoca para ${sugg.suggestedCategory.label} · '
+            '${sugg.suggestedEssentiality.label}.',
+        category: sugg.suggestedCategory,
+        essentiality: sugg.suggestedEssentiality,
+      );
+      if (!mounted || epoch != _contextEpoch) return;
+      setState(() {
+        _justReplied = true;
+        _pacocaHopSignal++;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Regra criada para "${sugg.merchantDisplay}".')),
+      );
+      unawaited(state.syncFromServer());
+    } on ApiException catch (error) {
+      if (!mounted || epoch != _contextEpoch) return;
+      if (!decidedConfirmed) {
+        setState(() {
+          _resolvedOverlaySuggestionIds.remove(sugg.id);
+        });
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Sugestão confirmada, mas não foi possível criar a regra agora.',
+            ),
+          ),
+        );
+      }
+    } on Object {
+      if (!mounted || epoch != _contextEpoch) return;
+      if (!decidedConfirmed) {
+        setState(() {
+          _resolvedOverlaySuggestionIds.remove(sugg.id);
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível confirmar a sugestão agora.'),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Sugestão confirmada, mas não foi possível criar a regra agora.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted && epoch == _contextEpoch) {
+        setState(() {
+          _pendingOverlayDecisionIds.remove(sugg.id);
+        });
+      }
+    }
+  }
+
+  Future<void> _dismissSuggestion(
+    AppState state,
+    AssistantSuggestion sugg,
+  ) async {
+    final existsInState = state.assistantSuggestions.any((s) => s.id == sugg.id);
+    if (existsInState) {
+      state.dismissAssistantSuggestion(sugg.id);
+      return;
+    }
+
+    if (!state.canEditTransactions ||
+        _pendingOverlayDecisionIds.contains(sugg.id)) {
+      return;
+    }
+    final epoch = _contextEpoch;
+    setState(() {
+      _pendingOverlayDecisionIds.add(sugg.id);
+      _resolvedOverlaySuggestionIds.add(sugg.id);
+    });
+    try {
+      await state.apiClient.decideAssistantSuggestion(
+        suggestionId: sugg.id,
+        confirm: false,
+      );
+    } on ApiException catch (error) {
+      if (!mounted || epoch != _contextEpoch) return;
+      setState(() {
+        _resolvedOverlaySuggestionIds.remove(sugg.id);
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+    } on Object {
+      if (!mounted || epoch != _contextEpoch) return;
+      setState(() {
+        _resolvedOverlaySuggestionIds.remove(sugg.id);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível descartar a sugestão agora.'),
+        ),
+      );
+    } finally {
+      if (mounted && epoch == _contextEpoch) {
+        setState(() {
+          _pendingOverlayDecisionIds.remove(sugg.id);
+        });
+      }
+    }
   }
 
   Future<void> _showProviderConfigSheet(
@@ -175,21 +686,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _triggerMonthlyClosing(AppState state) async {
-    if (state.isAssistantLoading) return;
+    if (state.isAssistantLoading || _isStreaming) return;
     await state.sendMonthlyClosingToPacoca(month: state.selectedMonth);
     if (!mounted) return;
     setState(() {
       _justReplied = true;
       _pacocaHopSignal++;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: GranaMotion.duration(context),
-        curve: Curves.easeOut,
-      );
-    });
+    _scrollToBottom();
   }
 
   Future<void> _showPurchaseSimulatorSheet(
@@ -208,25 +712,123 @@ class _AssistantScreenState extends State<AssistantScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    _syncContextIfChanged(state);
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
-    final pendingSuggestions = state.pendingAssistantSuggestions;
+    final pendingSuggestions = _combinedPendingSuggestions(state);
+    final displayedMessages = _combinedMessages(state);
+    final isBusy = state.isAssistantLoading || _isStreaming;
 
     final isDark = scheme.brightness == Brightness.dark;
-    final PacocaClayPose activePose = state.isAssistantLoading || _isTyping
+    final PacocaClayPose activePose = isBusy || _isTyping
         ? PacocaClayPose.thinking
         : (_justReplied ? PacocaClayPose.celebrate : PacocaClayPose.chat);
     final double tiltBias = _isTyping
         ? ((_inputLen % 8) - 3.5) * 0.015
         : 0.0;
-    final String statusSubtitle = state.isAssistantLoading
-        ? 'Analisando seus números...'
-        : (_isTyping
-              ? 'Ouvindo atenta...'
-              : (_justReplied
-                    ? '${formatMonthYear(state.selectedMonth)} · respondido'
-                    : '${formatMonthYear(state.selectedMonth)} · somente leitura'));
+    final String statusSubtitle = _isStreaming
+        ? 'Respondendo ao vivo...'
+        : (state.isAssistantLoading
+              ? 'Analisando seus números...'
+              : (_isTyping
+                    ? 'Ouvindo atenta...'
+                    : (_justReplied
+                          ? '${formatMonthYear(state.selectedMonth)} · respondido'
+                          : '${formatMonthYear(state.selectedMonth)} · somente leitura')));
+    final stackHeaderActions =
+        MediaQuery.textScalerOf(context).scale(14) > 19;
+    final headerAvatar = Tooltip(
+      message: 'Toque na Paçoca!',
+      child: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              scheme.primary.withValues(alpha: isDark ? 0.24 : 0.16),
+              scheme.primary.withValues(alpha: isDark ? 0.09 : 0.05),
+            ],
+          ),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.26)),
+        ),
+        child: Center(
+          child: AnimatedPacocaClayStage(
+            key: const Key('assistant_pacoca_stage'),
+            pose: activePose,
+            size: 42,
+            hopSignal: _pacocaHopSignal,
+            tiltBias: tiltBias,
+          ),
+        ),
+      ),
+    );
+    final headerTextColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Pergunte à Paçoca',
+          maxLines: stackHeaderActions ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.labelLarge?.copyWith(
+            fontFamily: granaBrandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 1),
+        AnimatedSwitcher(
+          duration: GranaMotion.duration(
+            context,
+            const Duration(milliseconds: 220),
+          ),
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.centerLeft,
+            children: [...previousChildren, ?currentChild],
+          ),
+          child: Text(
+            statusSubtitle,
+            key: ValueKey<String>(statusSubtitle),
+            maxLines: stackHeaderActions ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: (_isTyping || isBusy)
+                  ? FontWeight.w600
+                  : FontWeight.w500,
+              color: (_isTyping || isBusy)
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+    final headerConfigButton = TocaPressScale(
+      pressedScale: 0.94,
+      child: TextButton.icon(
+        key: const Key('assistant_provider_config_button'),
+        onPressed: () => _showProviderConfigSheet(context, state),
+        style: TextButton.styleFrom(
+          backgroundColor: isDark
+              ? Colors.white.withValues(alpha: 0.075)
+              : const Color(0xFFF2F2F6),
+          foregroundColor: scheme.onSurface,
+          shape: const StadiumBorder(),
+          minimumSize: const Size(0, 34),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: const Icon(Icons.tune_rounded, size: 16),
+        label: Text(
+          state.isServerMode &&
+                  state.aiProviderConfig.provider != AiProviderKind.none
+              ? state.aiProviderConfig.provider.label
+              : 'Configurar IA',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
 
     return Column(
       children: [
@@ -247,122 +849,30 @@ class _AssistantScreenState extends State<AssistantScreen> {
               cornerGlow: true,
               glowAlignment: const Alignment(-0.88, -0.5),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  Tooltip(
-                    message: 'Toque na Paçoca!',
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            scheme.primary.withValues(
-                              alpha: isDark ? 0.24 : 0.16,
-                            ),
-                            scheme.primary.withValues(
-                              alpha: isDark ? 0.09 : 0.05,
-                            ),
-                          ],
-                        ),
-                        border: Border.all(
-                          color: scheme.primary.withValues(alpha: 0.26),
-                        ),
-                      ),
-                      child: Center(
-                        child: AnimatedPacocaClayStage(
-                          key: const Key('assistant_pacoca_stage'),
-                          pose: activePose,
-                          size: 42,
-                          hopSignal: _pacocaHopSignal,
-                          tiltBias: tiltBias,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
+              child: stackHeaderActions
+                  ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Pergunte à Paçoca',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelLarge?.copyWith(
-                            fontFamily: granaBrandFontFamily,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        Row(
+                          children: [
+                            headerAvatar,
+                            const SizedBox(width: 11),
+                            Expanded(child: headerTextColumn),
+                          ],
                         ),
-                        const SizedBox(height: 1),
-                        AnimatedSwitcher(
-                          duration: GranaMotion.duration(
-                            context,
-                            const Duration(milliseconds: 220),
-                          ),
-                          layoutBuilder: (currentChild, previousChildren) =>
-                              Stack(
-                                alignment: Alignment.centerLeft,
-                                children: [
-                                  ...previousChildren,
-                                  ?currentChild,
-                                ],
-                              ),
-                          child: Text(
-                            statusSubtitle,
-                            key: ValueKey<String>(statusSubtitle),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: (_isTyping || state.isAssistantLoading)
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: (_isTyping || state.isAssistantLoading)
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
+                        const SizedBox(height: GranaSpacing.xs),
+                        headerConfigButton,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        headerAvatar,
+                        const SizedBox(width: 11),
+                        Expanded(child: headerTextColumn),
+                        const SizedBox(width: GranaSpacing.xs),
+                        headerConfigButton,
                       ],
                     ),
-                  ),
-                  const SizedBox(width: GranaSpacing.xs),
-                  TocaPressScale(
-                    pressedScale: 0.94,
-                    child: TextButton.icon(
-                      key: const Key('assistant_provider_config_button'),
-                      onPressed: () => _showProviderConfigSheet(context, state),
-                      style: TextButton.styleFrom(
-                        backgroundColor: isDark
-                            ? Colors.white.withValues(alpha: 0.075)
-                            : const Color(0xFFF2F2F6),
-                        foregroundColor: scheme.onSurface,
-                        shape: const StadiumBorder(),
-                        minimumSize: const Size(0, 34),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: const Icon(Icons.tune_rounded, size: 16),
-                      label: Text(
-                        state.isServerMode &&
-                                state.aiProviderConfig.provider !=
-                                    AiProviderKind.none
-                            ? state.aiProviderConfig.provider.label
-                            : 'Configurar IA',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ),
@@ -440,16 +950,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   const SizedBox(height: GranaSpacing.md),
                 ],
 
-                // Deterministic Paçoca tools: Monthly Closing & "Cabe no bolso?" Simulator
                 Wrap(
                   spacing: GranaSpacing.sm,
                   runSpacing: GranaSpacing.xs,
                   children: [
                     FilledButton.tonalIcon(
                       key: const Key('pacoca_monthly_closing_button'),
-                      onPressed: state.isAssistantLoading
+                      onPressed: isBusy
                           ? null
                           : () => _triggerMonthlyClosing(state),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, GranaSpacing.alvoDeToque),
+                      ),
                       icon: const Icon(Icons.summarize_outlined, size: 17),
                       label: const Text('Resumo da Toca (Fechamento)'),
                     ),
@@ -457,11 +969,130 @@ class _AssistantScreenState extends State<AssistantScreen> {
                       key: const Key('pacoca_purchase_simulator_button'),
                       onPressed: () =>
                           _showPurchaseSimulatorSheet(context, state),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, GranaSpacing.alvoDeToque),
+                      ),
                       icon: const Icon(Icons.calculate_outlined, size: 17),
                       label: const Text('Cabe no bolso?'),
                     ),
+                    Semantics(
+                      excludeSemantics: true,
+                      button: true,
+                      enabled: !_isGeneratingSuggestions,
+                      label: _isGeneratingSuggestions
+                          ? 'Recalculando sugestões de categoria'
+                          : 'Recalcular sugestões de categoria',
+                      onTap: _isGeneratingSuggestions
+                          ? null
+                          : () => _generateSuggestions(state),
+                      child: OutlinedButton.icon(
+                        key: const Key('assistant_generate_suggestions_button'),
+                        onPressed: _isGeneratingSuggestions
+                            ? null
+                            : () => _generateSuggestions(state),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, GranaSpacing.alvoDeToque),
+                        ),
+                        icon: _isGeneratingSuggestions
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.auto_awesome_outlined, size: 17),
+                        label: Text(
+                          _isGeneratingSuggestions
+                              ? 'Gerando...'
+                              : 'Recalcular sugestões',
+                        ),
+                      ),
+                    ),
                   ],
                 ),
+                if (_suggestionsError != null) ...[
+                  const SizedBox(height: GranaSpacing.sm),
+                  Semantics(
+                    liveRegion: true,
+                    child: Container(
+                      key: const Key('assistant_suggestions_error_banner'),
+                      padding: const EdgeInsets.all(GranaSpacing.md),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                size: 18,
+                                color: scheme.onErrorContainer,
+                              ),
+                              const SizedBox(width: GranaSpacing.sm),
+                              Expanded(
+                                child: Text(
+                                  _suggestionsError!,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onErrorContainer,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: GranaSpacing.xs),
+                          Wrap(
+                            spacing: GranaSpacing.sm,
+                            runSpacing: GranaSpacing.xs,
+                            children: [
+                              TextButton.icon(
+                                key: const Key(
+                                  'assistant_suggestions_retry_button',
+                                ),
+                                onPressed: _isGeneratingSuggestions
+                                    ? null
+                                    : () => _generateSuggestions(state),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: scheme.onErrorContainer,
+                                  minimumSize: const Size(
+                                    0,
+                                    GranaSpacing.alvoDeToque,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.refresh_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Tentar novamente'),
+                              ),
+                              TextButton(
+                                key: const Key(
+                                  'assistant_suggestions_dismiss_error_button',
+                                ),
+                                onPressed: () =>
+                                    setState(() => _suggestionsError = null),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: scheme.onErrorContainer,
+                                  minimumSize: const Size(
+                                    0,
+                                    GranaSpacing.alvoDeToque,
+                                  ),
+                                ),
+                                child: const Text('Fechar'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: GranaSpacing.md),
 
                 if (state.repeatedCorrectionRuleSuggestions.isNotEmpty) ...[
@@ -611,14 +1242,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
+                            Wrap(
+                              spacing: GranaSpacing.sm,
+                              runSpacing: GranaSpacing.xs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    sugg.merchantDisplay,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                Text(
+                                  sugg.merchantDisplay,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                                 Container(
@@ -637,7 +1269,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: tokens.sobreMilho,
+                                      color: isDark
+                                          ? tokens.milho
+                                          : tokens.sobreMilho,
                                     ),
                                   ),
                                 ),
@@ -670,26 +1304,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                   pressedScale: 0.96,
                                   child: FilledButton.tonalIcon(
                                     key: Key('confirm_suggestion_${sugg.id}'),
-                                    onPressed: () {
-                                      final created = state
-                                          .confirmAssistantSuggestion(sugg.id);
-                                      if (created != null && mounted) {
-                                        setState(() {
-                                          _justReplied = true;
-                                          _pacocaHopSignal++;
-                                        });
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              'Regra criada para '
-                                              '"${sugg.merchantDisplay}".',
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    },
+                                    onPressed: () =>
+                                        _confirmSuggestion(state, sugg),
                                     icon: const Icon(
                                       Icons.check_rounded,
                                       size: 18,
@@ -702,7 +1318,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                 TextButton(
                                   key: Key('dismiss_suggestion_${sugg.id}'),
                                   onPressed: () =>
-                                      state.dismissAssistantSuggestion(sugg.id),
+                                      _dismissSuggestion(state, sugg),
                                   child: const Text('Descartar'),
                                 ),
                               ],
@@ -717,7 +1333,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 ],
 
                 // Chat messages
-                for (final msg in state.assistantMessages) ...[
+                for (final msg in displayedMessages) ...[
                   TocaEntrance(
                     key: ValueKey<String>('anim_msg_${msg.id}'),
                     durationMs: 280,
@@ -840,6 +1456,34 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                         ),
                                       ),
                                     ],
+                                    if (_fallbackMessageIds.contains(msg.id))
+                                      Container(
+                                        key: Key(
+                                          'assistant_fallback_badge_${msg.id}',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.milho.withValues(
+                                            alpha: 0.24,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Modo padrão',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: isDark
+                                                ? tokens.milho
+                                                : tokens.sobreMilho,
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                                 const SizedBox(height: 6),
@@ -918,7 +1562,160 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   const SizedBox(height: 10),
                 ],
 
-                if (state.isAssistantLoading)
+                if (_isStreaming && _streamingUpdate != null) ...[
+                  Semantics(
+                    liveRegion: true,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: Container(
+                          key: const Key('assistant_streaming_bubble'),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? scheme.surfaceContainerLow
+                                : Colors.white,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(20),
+                              topRight: Radius.circular(20),
+                              bottomLeft: Radius.circular(6),
+                              bottomRight: Radius.circular(20),
+                            ),
+                            border: Border.all(
+                              color: scheme.primary.withValues(alpha: 0.35),
+                              width: 1,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: GranaSpacing.xs,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  const PacocaClayArtwork(
+                                    size: 24,
+                                    pose: PacocaClayPose.thinking,
+                                    fallbackMood: PacocaMood.portrait,
+                                  ),
+                                  Text(
+                                    'Paçoca',
+                                    style: TextStyle(
+                                      fontFamily: granaBrandFontFamily,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Respondendo em tempo real...',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  if (_streamingUpdate!.periodLabel != null)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? Colors.white.withValues(
+                                                alpha: 0.075,
+                                              )
+                                            : const Color(0xFFF2F2F6),
+                                        borderRadius: BorderRadius.circular(
+                                          GranaRadius.pill,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'Período: ${_streamingUpdate!.periodLabel}',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _streamingUpdate!.accumulatedText.isEmpty
+                                    ? 'Conectando à Paçoca...'
+                                    : maskCurrencyText(
+                                        _streamingUpdate!.accumulatedText,
+                                        state.hideValues,
+                                      ),
+                                semanticsLabel:
+                                    _streamingUpdate!.accumulatedText.isEmpty
+                                    ? 'Conectando à Paçoca'
+                                    : maskedSemanticsLabel(
+                                        _streamingUpdate!.accumulatedText,
+                                        state.hideValues,
+                                      ),
+                                style: TextStyle(
+                                  height: 1.4,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                              if (_streamingUpdate!.citedFigures.isNotEmpty) ...[
+                                const SizedBox(height: GranaSpacing.sm),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final fig
+                                        in _streamingUpdate!.citedFigures)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.065,
+                                                )
+                                              : const Color(0xFFF2F2F6),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          maskCurrencyText(
+                                            fig,
+                                            state.hideValues,
+                                          ),
+                                          semanticsLabel: maskedSemanticsLabel(
+                                            fig,
+                                            state.hideValues,
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: scheme.onSurface,
+                                            fontFeatures:
+                                                GranaTokens.tabularFeatures,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ] else if (state.isAssistantLoading)
                   TocaEntrance(
                     key: const ValueKey<String>('assistant_thinking_bubble'),
                     durationMs: 220,
@@ -955,12 +1752,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
                               fallbackMood: PacocaMood.portrait,
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              'Paçoca está conferindo seus números...',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onSurfaceVariant,
+                            Flexible(
+                              child: Text(
+                                'Paçoca está conferindo seus números...',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ],
@@ -1145,52 +1944,88 @@ class _AssistantScreenState extends State<AssistantScreen> {
                           ),
                         ),
                         const SizedBox(width: GranaSpacing.xs),
-                        TocaPressScale(
-                          pressedScale: 0.90,
-                          child: Semantics(
-                            button: true,
-                            label: 'Enviar pergunta',
-                            child: IconButton(
-                              key: const Key('assistant_send_button'),
-                              tooltip: 'Enviar pergunta',
-                              onPressed: state.isAssistantLoading
-                                  ? null
-                                  : () => _send(state, _inputController.text),
-                              constraints: const BoxConstraints(
-                                minWidth: GranaSpacing.alvoDeToque,
-                                minHeight: GranaSpacing.alvoDeToque,
-                              ),
-                              padding: EdgeInsets.zero,
-                              icon: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: state.isAssistantLoading
-                                      ? null
-                                      : LinearGradient(
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
-                                          colors: [
-                                            tokens.accentPillStart,
-                                            tokens.accentPillEnd,
-                                          ],
-                                        ),
-                                  color: state.isAssistantLoading
-                                      ? scheme.surfaceContainerHighest
-                                      : null,
+                        if (_isStreaming)
+                          TocaPressScale(
+                            pressedScale: 0.90,
+                            child: Semantics(
+                              excludeSemantics: true,
+                              button: true,
+                              label: 'Cancelar resposta da Paçoca',
+                              onTap: _cancelStreaming,
+                              child: IconButton(
+                                key: const Key('assistant_cancel_stream_button'),
+                                tooltip: 'Cancelar resposta',
+                                onPressed: _cancelStreaming,
+                                constraints: const BoxConstraints(
+                                  minWidth: GranaSpacing.alvoDeToque,
+                                  minHeight: GranaSpacing.alvoDeToque,
                                 ),
-                                child: const SizedBox(
-                                  width: 38,
-                                  height: 38,
-                                  child: Icon(
-                                    Icons.arrow_upward_rounded,
-                                    size: 19,
-                                    color: Colors.white,
+                                padding: EdgeInsets.zero,
+                                icon: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: scheme.errorContainer,
+                                  ),
+                                  child: SizedBox(
+                                    width: 38,
+                                    height: 38,
+                                    child: Icon(
+                                      Icons.stop_rounded,
+                                      size: 20,
+                                      color: scheme.onErrorContainer,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          TocaPressScale(
+                            pressedScale: 0.90,
+                            child: Semantics(
+                              button: true,
+                              label: 'Enviar pergunta',
+                              child: IconButton(
+                                key: const Key('assistant_send_button'),
+                                tooltip: 'Enviar pergunta',
+                                onPressed: state.isAssistantLoading
+                                    ? null
+                                    : () => _send(state, _inputController.text),
+                                constraints: const BoxConstraints(
+                                  minWidth: GranaSpacing.alvoDeToque,
+                                  minHeight: GranaSpacing.alvoDeToque,
+                                ),
+                                padding: EdgeInsets.zero,
+                                icon: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: state.isAssistantLoading
+                                        ? null
+                                        : LinearGradient(
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
+                                            colors: [
+                                              tokens.accentPillStart,
+                                              tokens.accentPillEnd,
+                                            ],
+                                          ),
+                                    color: state.isAssistantLoading
+                                        ? scheme.surfaceContainerHighest
+                                        : null,
+                                  ),
+                                  child: const SizedBox(
+                                    width: 38,
+                                    height: 38,
+                                    child: Icon(
+                                      Icons.arrow_upward_rounded,
+                                      size: 19,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
                       ],
                     ),
                   ),
