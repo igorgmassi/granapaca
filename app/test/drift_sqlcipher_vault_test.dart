@@ -583,5 +583,105 @@ void main() {
         await (explicitNativeVault.driver as DriftSqlCipherVaultDriver).close();
       },
     );
+
+    test(
+      'omits empty splitsByTxId entries consistently and prevents lockInMemory '
+      'races from repopulating RAM key or leaving orphan DB files',
+      () async {
+        // 1. Empty splitsByTxId list does not break integrity digest on readback.
+        final driver = DriftSqlCipherVaultDriver(
+          baseDirectory: tempDir,
+          keyStorage: InMemoryCacheStorage(),
+        );
+        addTearDown(driver.close);
+        final vault = LocalVaultStore(driver: driver);
+        const ns = LocalVaultStore.localDeviceNamespace;
+        final base = _buildFullSnapshot(ns);
+        await vault.saveSnapshot(
+          CachedSnapshot(
+            serverUrl: ns,
+            lastSyncedAt: base.lastSyncedAt,
+            banks: base.banks,
+            accounts: base.accounts,
+            transactions: base.transactions,
+            splitsByTxId: const {202: [], 203: []},
+          ),
+        );
+        expect(await vault.checkIntegrity(ns), isTrue);
+        final readBack = await vault.loadSnapshot(ns);
+        expect(readBack?.splitsByTxId, isEmpty);
+
+        // 2. Race: lockInMemory() during async keyStorage read/write never
+        //    repopulates _masterKey or leaves an orphan DB file.
+        final raceKeyStorage = _HookedKeyStorage();
+        final raceDir = Directory('${tempDir.path}${Platform.pathSeparator}race');
+        final raceDriver = DriftSqlCipherVaultDriver(
+          baseDirectory: raceDir,
+          keyStorage: raceKeyStorage,
+        );
+        addTearDown(raceDriver.close);
+        final raceVault = LocalVaultStore(driver: raceDriver);
+
+        // Race during _resolveOrCreateUnwrappedKey (writeBundleAtomic on new ns)
+        raceKeyStorage.onNextRead = raceDriver.lockInMemory;
+        await expectLater(
+          () => raceVault.saveSnapshot(_buildFullSnapshot(ns)),
+          throwsA(isA<CacheIntegrityException>()),
+        );
+        expect(raceDriver.hasUnlockedSession, isFalse);
+        expect(await raceVault.hasVault(ns), isFalse);
+
+        // Race during protectWithPin writeBytes (unwrapped key creation)
+        raceKeyStorage.onNextRead = null;
+        raceKeyStorage.onNextWrite = raceDriver.lockInMemory;
+        await expectLater(
+          () => raceDriver.protectWithPin('135790', iterations: 1200),
+          throwsA(isA<CacheIntegrityException>()),
+        );
+        expect(raceDriver.hasUnlockedSession, isFalse);
+
+        // Configure PIN cleanly, then race lockInMemory during unlockWithPin
+        raceKeyStorage.onNextWrite = null;
+        await raceDriver.protectWithPin('135790', iterations: 1200);
+        raceDriver.lockInMemory();
+        expect(raceDriver.hasUnlockedSession, isFalse);
+        raceKeyStorage.onNextRead = raceDriver.lockInMemory;
+        expect(await raceDriver.unlockWithPin('135790'), isFalse);
+        expect(raceDriver.hasUnlockedSession, isFalse);
+
+        // Subsequent normal unlock still works cleanly.
+        expect(await raceDriver.unlockWithPin('135790'), isTrue);
+        expect(raceDriver.hasUnlockedSession, isTrue);
+      },
+    );
   });
+}
+
+class _HookedKeyStorage implements CacheStorage {
+  final InMemoryCacheStorage _inner = InMemoryCacheStorage();
+  void Function()? onNextRead;
+  void Function()? onNextWrite;
+
+  @override
+  Future<Uint8List?> readBytes(String key) async {
+    final value = await _inner.readBytes(key);
+    final hook = onNextRead;
+    onNextRead = null;
+    hook?.call();
+    return value;
+  }
+
+  @override
+  Future<void> writeBytes(String key, Uint8List data) async {
+    await _inner.writeBytes(key, data);
+    final hook = onNextWrite;
+    onNextWrite = null;
+    hook?.call();
+  }
+
+  @override
+  Future<void> delete(String key) => _inner.delete(key);
+
+  @override
+  Future<void> deleteAll() => _inner.deleteAll();
 }

@@ -347,11 +347,16 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     final ns = LocalVaultStore.normalizeNamespace(namespace);
     final prev = _namespaceQueue[ns] ?? Future<void>.value();
     final completer = Completer<T>();
-    final next = prev.catchError((_) {}).then((_) async {
+    late final Future<void> next;
+    next = prev.catchError((_) {}).then((_) async {
       try {
         completer.complete(await action());
       } catch (err, stack) {
         completer.completeError(err, stack);
+      } finally {
+        if (identical(_namespaceQueue[ns], next)) {
+          _namespaceQueue.remove(ns);
+        }
       }
     });
     _namespaceQueue[ns] = next;
@@ -367,7 +372,10 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     String pin, {
     int iterations = PureCrypto.defaultPbkdf2Iterations,
   }) async {
-    final resolvedDek = _masterKey ?? await _resolveOrCreateUnwrappedKey();
+    final epoch = _sessionEpoch;
+    final resolvedDek =
+        _masterKey ?? await _resolveOrCreateUnwrappedKey(epoch: epoch);
+    _ensureSameSession(epoch);
     final dekCopy = Uint8List.fromList(resolvedDek);
     final salt = PureCrypto.randomBytes(16);
     final pinBytes = Uint8List.fromList(utf8.encode(pin));
@@ -394,6 +402,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
         Uint8List.fromList(utf8.encode(envelope)),
       );
       await _keyStorage.delete(deviceKeyName);
+      _ensureSameSession(epoch);
       final nextMasterKey = Uint8List.fromList(dekCopy);
       final previous = _masterKey;
       _masterKey = nextMasterKey;
@@ -408,7 +417,9 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
   }
 
   Future<bool> unlockWithPin(String pin) async {
+    final epoch = _sessionEpoch;
     final raw = await _keyStorage.readBytes(wrappedDekKey);
+    if (epoch != _sessionEpoch) return false;
     if (raw == null || raw.isEmpty) return true;
     final pinBytes = Uint8List.fromList(utf8.encode(pin));
     Uint8List? kek;
@@ -437,6 +448,10 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
         PureCrypto.zeroBytes(dek);
         return false;
       }
+      if (epoch != _sessionEpoch) {
+        PureCrypto.zeroBytes(dek);
+        return false;
+      }
       final previous = _masterKey;
       _masterKey = dek;
       if (previous != null && !identical(previous, dek)) {
@@ -451,8 +466,14 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     }
   }
 
-  Future<Uint8List> _resolveOrCreateUnwrappedKey() async {
+  Future<Uint8List> _resolveOrCreateUnwrappedKey({required int epoch}) async {
     final stored = await _keyStorage.readBytes(deviceKeyName);
+    if (epoch != _sessionEpoch) {
+      PureCrypto.zeroBytes(stored);
+      throw const CacheIntegrityException(
+        'O cofre local foi bloqueado durante a operação.',
+      );
+    }
     if (stored != null && stored.length == 32) {
       _masterKey = stored;
       return stored;
@@ -460,11 +481,17 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     PureCrypto.zeroBytes(stored);
     final generated = PureCrypto.randomBytes(32);
     await _keyStorage.writeBytes(deviceKeyName, generated);
+    if (epoch != _sessionEpoch) {
+      PureCrypto.zeroBytes(generated);
+      throw const CacheIntegrityException(
+        'O cofre local foi bloqueado durante a operação.',
+      );
+    }
     _masterKey = generated;
     return generated;
   }
 
-  Future<Uint8List> _resolveMasterKey() async {
+  Future<Uint8List> _resolveMasterKey({required int epoch}) async {
     final existing = _masterKey;
     if (existing != null) return existing;
     if (await hasPinWrappedKey()) {
@@ -472,7 +499,8 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
         'O cofre local está bloqueado pelo PIN. Desbloqueie o app primeiro.',
       );
     }
-    return _resolveOrCreateUnwrappedKey();
+    _ensureSameSession(epoch);
+    return _resolveOrCreateUnwrappedKey(epoch: epoch);
   }
 
   void _ensureSameSession(int epoch) {
@@ -497,8 +525,12 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
             'Biblioteca nativa SQLCipher indisponível; abertura em texto claro bloqueada.',
           );
         }
+        rawDb.execute(SqlCipherPragmaPolicy.cipherMemorySecurityOn);
         rawDb.execute('PRAGMA key = "x\'$keyHex\'";');
         for (final statement in pragmaPolicy.openingStatements) {
+          if (statement == SqlCipherPragmaPolicy.cipherMemorySecurityOn) {
+            continue;
+          }
           rawDb.execute(statement);
         }
         rawDb.select('SELECT count(*) FROM sqlite_master;');
@@ -533,7 +565,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     await dbFile.parent.create(recursive: true);
     await _chmodIfPosix('700', dbFile.parent.path);
 
-    final key = await _resolveMasterKey();
+    final key = await _resolveMasterKey(epoch: epoch);
     _ensureSameSession(epoch);
     final keyCopy = Uint8List.fromList(key);
     DriftVaultDatabase? db;
@@ -678,8 +710,24 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
         }
         return await _readBundleFromDb(db, ns);
       } on CacheIntegrityException {
+        if (bypassMemoryCache) {
+          final removed = _openDbs.remove(ns);
+          await _safeClose(removed);
+        }
         rethrow;
+      } on FormatException {
+        if (bypassMemoryCache) {
+          final removed = _openDbs.remove(ns);
+          await _safeClose(removed);
+        }
+        throw const CacheIntegrityException(
+          'Estrutura interna do registro SQLCipher corrompida.',
+        );
       } on SqliteException {
+        if (bypassMemoryCache) {
+          final removed = _openDbs.remove(ns);
+          await _safeClose(removed);
+        }
         throw const CacheIntegrityException(
           'Falha de leitura ou integridade no cofre SQLCipher.',
         );
@@ -945,7 +993,14 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
   }
 
   Map<String, dynamic> _decodeJsonMap(String raw) {
-    final decoded = jsonDecode(raw);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      throw const CacheIntegrityException(
+        'Estrutura interna do registro SQLCipher corrompida.',
+      );
+    }
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) {
       return {for (final entry in decoded.entries) entry.key.toString(): entry.value};
@@ -968,13 +1023,13 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     return _runSerialized(ns, () async {
       final dbFile = databaseFileForNamespace(ns);
       final existedBefore = await dbFile.exists() && await dbFile.length() > 0;
-      final db = await _openDatabase(
-        ns,
-        epoch: epoch,
-        forceReopen: false,
-        createIfMissing: true,
-      );
       try {
+        final db = await _openDatabase(
+          ns,
+          epoch: epoch,
+          forceReopen: false,
+          createIfMissing: true,
+        );
         await db.transaction(() async {
           await _replaceAllRows(db, ns, bundle);
         });
@@ -984,8 +1039,8 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
           await _closeAndRemoveFiles(ns);
         }
         if (error is SqliteException) {
-          throw CacheIntegrityException(
-            'Falha transacional ao gravar o cofre SQLCipher (${error.message}).',
+          throw const CacheIntegrityException(
+            'Falha transacional ao gravar o cofre SQLCipher.',
           );
         }
         rethrow;
@@ -1026,6 +1081,10 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
       for (final tx in s.transactions)
         transactionFromJson(transactionToJson(tx)),
     ];
+    final persistedSplitsByTxId = Map<int, List<TxSplit>>.unmodifiable({
+      for (final entry in s.splitsByTxId.entries)
+        if (entry.value.isNotEmpty) entry.key: entry.value,
+    });
     final canonicalBundle = VaultRecordBundle(
       snapshot: CachedSnapshot(
         serverUrl: s.serverUrl,
@@ -1045,7 +1104,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
         goals: s.goals,
         spendingAlertRules: s.spendingAlertRules,
         receiptConsentAccepted: s.receiptConsentAccepted,
-        splitsByTxId: s.splitsByTxId,
+        splitsByTxId: persistedSplitsByTxId,
         profileAnswersJson: s.profileAnswersJson,
         aiProviderConfig: s.aiProviderConfig,
       ),
@@ -1160,7 +1219,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
       }
     }
 
-    for (final entry in s.splitsByTxId.entries) {
+    for (final entry in persistedSplitsByTxId.entries) {
       for (var j = 0; j < entry.value.length; j++) {
         await db.customInsert(
           'INSERT INTO snapshot_splits (tx_id, sort_order, payload_json) '
