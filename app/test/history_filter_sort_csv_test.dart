@@ -312,6 +312,11 @@ void main() {
           find.byKey(const Key('amount_filter_max_field')),
           '450,00',
         );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('O valor mínimo não pode ser maior que o máximo.'),
+          findsNothing,
+        );
         await _captureEvidenceIfRequested(
           tester,
           boundaryKey,
@@ -517,6 +522,100 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('history_csv_preview_box')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'rejects negative/invalid bounds, supports max-only filter, and exports full filtered set beyond page limit',
+    (tester) async {
+      String? copiedCsv;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              final args = call.arguments as Map<dynamic, dynamic>;
+              copiedCsv = args['text'] as String?;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final dataset = Dataset(
+        today: DateTime(2026, 3, 28),
+        banks: const [Bank('bank-a', 'Banco Demo')],
+        accounts: const [
+          Account(
+            id: 'acct-a',
+            bankId: 'bank-a',
+            name: 'Conta Demo',
+            kind: AccountKind.checking,
+          ),
+        ],
+        transactions: [
+          for (var i = 1; i <= 30; i++)
+            Transaction(
+              id: i,
+              accountId: 'acct-a',
+              date: DateTime(2026, 3, (i % 27) + 1),
+              description: i == 1 ? '=HYPERLINK("x") Item' : 'Item $i',
+              amountCents: -(i * 1000),
+              kind: TxKind.expense,
+              category: SpendingCategory.food,
+            ),
+        ],
+      );
+      final state = AppState(
+        dataset: dataset,
+        preferencesStore: InMemoryPreferencesStore(),
+        initialMode: AppMode.localDevice,
+      );
+      await _pumpHistory(tester, state);
+
+      final amountBtn = find.byKey(const Key('filter_amount_range_button'));
+      await _scrollFilterRowTo(tester, amountBtn);
+      await tester.tap(amountBtn);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('amount_filter_min_field')),
+        '-10',
+      );
+      await tester.tap(find.byKey(const Key('amount_filter_apply_button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Informe um valor mínimo válido maior ou igual a zero.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const Key('amount_filter_min_field')),
+        '',
+      );
+      await tester.enterText(
+        find.byKey(const Key('amount_filter_max_field')),
+        '280,00',
+      );
+      await tester.tap(find.byKey(const Key('amount_filter_apply_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('28 transações'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('history_export_csv_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history_csv_copy_button')));
+      await tester.pumpAndSettle();
+
+      expect(copiedCsv, isNotNull);
+      final lines = copiedCsv!
+          .trim()
+          .split(RegExp(r'\r?\n'))
+          .where((l) => l.isNotEmpty)
+          .toList();
+      expect(lines.length, 29);
+      expect(copiedCsv, contains("'=HYPERLINK("));
+      expect(copiedCsv, isNot(contains('Item 29')));
+      expect(copiedCsv, isNot(contains('Item 30')));
     },
   );
 }

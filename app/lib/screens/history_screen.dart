@@ -1121,7 +1121,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return 'Até ${formatBrl(_maxAmountCents!)}';
   }
 
-  String? _amountRangeSemanticsLabel(bool hideValues) {
+  String _amountRangeSemanticsLabel(bool hideValues) {
     if (!_hasAmountFilter) return 'Filtrar por faixa de valor';
     if (hideValues) return 'Faixa de valor ativa com valores ocultos';
     return 'Faixa de valor: ${_amountRangeLabel(false)}';
@@ -1269,14 +1269,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         ),
                         child: SingleChildScrollView(
                           scrollDirection: Axis.vertical,
-                          child: SelectableText(
-                            csv,
-                            style: TextStyle(
-                              fontFamily: granaUiFontFamily,
-                              fontSize: 11.5,
-                              height: 1.45,
-                              color: scheme.onSurface,
-                              fontFeatures: GranaTokens.tabularFeatures,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: SelectableText(
+                              csv,
+                              style: TextStyle(
+                                fontFamily: granaUiFontFamily,
+                                fontSize: 11.5,
+                                height: 1.45,
+                                color: scheme.onSurface,
+                                fontFeatures: GranaTokens.tabularFeatures,
+                              ),
                             ),
                           ),
                         ),
@@ -1852,10 +1855,24 @@ class _AmountRangeDialogState extends State<_AmountRangeDialog> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
+            if (widget.hideValues && hasFilter) ...[
+              const SizedBox(height: GranaSpacing.sm),
+              Text(
+                'Há uma faixa oculta ativa. Digite novos valores para '
+                'substituir (campo em branco remove o limite).',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: GranaSpacing.md),
             TextField(
               key: const Key('amount_filter_min_field'),
               controller: _minController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -1869,6 +1886,9 @@ class _AmountRangeDialogState extends State<_AmountRangeDialog> {
             TextField(
               key: const Key('amount_filter_max_field'),
               controller: _maxController,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -1880,11 +1900,14 @@ class _AmountRangeDialogState extends State<_AmountRangeDialog> {
             ),
             if (_error != null) ...[
               const SizedBox(height: GranaSpacing.sm),
-              Text(
-                _error!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 12,
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],
