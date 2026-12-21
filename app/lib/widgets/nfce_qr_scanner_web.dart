@@ -9,6 +9,9 @@ import 'nfce_qr_scanner_base.dart';
 @JS('document')
 external JSObject get _document;
 
+@JS('window')
+external JSObject get _window;
+
 @JS('navigator')
 external JSObject get _navigator;
 
@@ -18,6 +21,8 @@ external JSObject get _globalThis;
 /// Browser QR scanner powered by `navigator.mediaDevices.getUserMedia` and the
 /// native `BarcodeDetector` API when available, requiring zero external packages.
 class WebNfceQrScanner extends NfceQrScanner {
+  void Function()? _activeCancel;
+
   bool _hasMediaDevices() {
     if (!_navigator.hasProperty('mediaDevices'.toJS).toDart) return false;
     final media = _navigator.getProperty<JSObject?>('mediaDevices'.toJS);
@@ -26,8 +31,9 @@ class WebNfceQrScanner extends NfceQrScanner {
   }
 
   bool _hasBarcodeDetector() {
-    return _globalThis.hasProperty('BarcodeDetector'.toJS).toDart &&
-        _globalThis.getProperty<JSAny?>('BarcodeDetector'.toJS) != null;
+    if (!_globalThis.hasProperty('BarcodeDetector'.toJS).toDart) return false;
+    final ctor = _globalThis.getProperty<JSAny?>('BarcodeDetector'.toJS);
+    return ctor != null;
   }
 
   @override
@@ -40,6 +46,43 @@ class WebNfceQrScanner extends NfceQrScanner {
       'copie o link e cole no campo acima.';
 
   @override
+  void cancelActiveScan() {
+    final cancel = _activeCancel;
+    _activeCancel = null;
+    cancel?.call();
+  }
+
+  Future<bool> _supportsQrCodeFormat(JSObject detectorCtor) async {
+    if (!detectorCtor.hasProperty('getSupportedFormats'.toJS).toDart) {
+      return true;
+    }
+    try {
+      final formats = await detectorCtor
+          .callMethod<JSPromise<JSArray<JSString>>>('getSupportedFormats'.toJS)
+          .toDart;
+      return formats.toDart.any((f) => f.toDart == 'qr_code');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _isPermissionDeniedError(Object error) {
+    try {
+      if (error.isA<JSObject>()) {
+        final name = (error as JSObject)
+            .getProperty<JSString?>('name'.toJS)
+            ?.toDart
+            .toLowerCase();
+        if (name == 'notallowederror' || name == 'permissiondeniederror') {
+          return true;
+        }
+      }
+    } catch (_) {}
+    final text = error.toString().toLowerCase();
+    return text.contains('notallowed') || text.contains('permission');
+  }
+
+  @override
   Future<NfceQrScanResult> scan(BuildContext context) async {
     if (!isSupported) {
       return NfceQrScanResult(
@@ -48,10 +91,13 @@ class WebNfceQrScanner extends NfceQrScanner {
       );
     }
 
+    cancelActiveScan();
+
     JSObject? stream;
     JSObject? overlay;
     JSObject? cancelButton;
     JSObject? video;
+    JSObject? previousFocus;
     Timer? pollTimer;
     var cleaned = false;
     var detecting = false;
@@ -59,6 +105,8 @@ class WebNfceQrScanner extends NfceQrScanner {
 
     late final JSFunction onCancelClick;
     late final JSFunction onKeyDown;
+    late final JSFunction onPopState;
+    var listenersAttached = false;
 
     void stopStream() {
       final activeStream = stream;
@@ -67,8 +115,7 @@ class WebNfceQrScanner extends NfceQrScanner {
         final tracks = activeStream.callMethod<JSArray<JSObject>>(
           'getTracks'.toJS,
         );
-        final list = tracks.toDart;
-        for (final track in list) {
+        for (final track in tracks.toDart) {
           track.callMethod<JSAny?>('stop'.toJS);
         }
       } catch (_) {}
@@ -78,28 +125,43 @@ class WebNfceQrScanner extends NfceQrScanner {
     void cleanup() {
       if (cleaned) return;
       cleaned = true;
+      _activeCancel = null;
       pollTimer?.cancel();
       pollTimer = null;
       stopStream();
+      if (listenersAttached) {
+        listenersAttached = false;
+        try {
+          cancelButton?.callMethod<JSAny?>(
+            'removeEventListener'.toJS,
+            'click'.toJS,
+            onCancelClick,
+          );
+        } catch (_) {}
+        try {
+          _document.callMethod<JSAny?>(
+            'removeEventListener'.toJS,
+            'keydown'.toJS,
+            onKeyDown,
+          );
+        } catch (_) {}
+        try {
+          _window.callMethod<JSAny?>(
+            'removeEventListener'.toJS,
+            'popstate'.toJS,
+            onPopState,
+          );
+        } catch (_) {}
+      }
       try {
-        cancelButton?.callMethod<JSAny?>(
-          'removeEventListener'.toJS,
-          'click'.toJS,
-          onCancelClick,
-        );
-      } catch (_) {}
-      try {
-        _document.callMethod<JSAny?>(
-          'removeEventListener'.toJS,
-          'keydown'.toJS,
-          onKeyDown,
-        );
-      } catch (_) {}
-      try {
+        video?.callMethod<JSAny?>('pause'.toJS);
         video?.setProperty('srcObject'.toJS, null);
       } catch (_) {}
       try {
         overlay?.callMethod<JSAny?>('remove'.toJS);
+      } catch (_) {}
+      try {
+        previousFocus?.callMethod<JSAny?>('focus'.toJS);
       } catch (_) {}
     }
 
@@ -109,6 +171,9 @@ class WebNfceQrScanner extends NfceQrScanner {
       }
       cleanup();
     }
+
+    _activeCancel = () =>
+        finish(const NfceQrScanResult(status: NfceQrScanStatus.cancelled));
 
     void cancelClickCallback(JSObject _) {
       finish(const NfceQrScanResult(status: NfceQrScanStatus.cancelled));
@@ -121,10 +186,31 @@ class WebNfceQrScanner extends NfceQrScanner {
       }
     }
 
+    void popStateCallback(JSObject _) {
+      finish(const NfceQrScanResult(status: NfceQrScanStatus.cancelled));
+    }
+
     onCancelClick = cancelClickCallback.toJS;
     onKeyDown = keyDownCallback.toJS;
+    onPopState = popStateCallback.toJS;
 
     try {
+      final detectorCtor = _globalThis.getProperty<JSFunction>(
+        'BarcodeDetector'.toJS,
+      );
+      final qrSupported = await _supportsQrCodeFormat(detectorCtor);
+      if (!qrSupported) {
+        cleanup();
+        return NfceQrScanResult(
+          status: NfceQrScanStatus.unsupported,
+          message: unsupportedReason,
+        );
+      }
+      if (!context.mounted) {
+        cleanup();
+        return const NfceQrScanResult(status: NfceQrScanStatus.cancelled);
+      }
+
       final media = _navigator.getProperty<JSObject>('mediaDevices'.toJS);
       final videoConstraints = JSObject()
         ..setProperty('facingMode'.toJS, 'environment'.toJS);
@@ -135,21 +221,29 @@ class WebNfceQrScanner extends NfceQrScanner {
       stream = await media
           .callMethod<JSPromise<JSObject>>('getUserMedia'.toJS, constraints)
           .toDart;
+      if (!context.mounted || cleaned) {
+        cleanup();
+        return const NfceQrScanResult(status: NfceQrScanStatus.cancelled);
+      }
 
-      final detectorCtor = _globalThis.getProperty<JSFunction>(
-        'BarcodeDetector'.toJS,
-      );
       final formats = <JSAny>['qr_code'.toJS].toJS;
       final detectorOptions = JSObject()..setProperty('formats'.toJS, formats);
       final detector = detectorCtor.callAsConstructor<JSObject>(
         detectorOptions,
       );
 
+      previousFocus = _document.getProperty<JSObject?>('activeElement'.toJS);
+
       overlay = _document.callMethod<JSObject>('createElement'.toJS, 'div'.toJS);
       overlay.callMethod<JSAny?>(
         'setAttribute'.toJS,
         'role'.toJS,
         'dialog'.toJS,
+      );
+      overlay.callMethod<JSAny?>(
+        'setAttribute'.toJS,
+        'aria-modal'.toJS,
+        'true'.toJS,
       );
       overlay.callMethod<JSAny?>(
         'setAttribute'.toJS,
@@ -184,6 +278,11 @@ class WebNfceQrScanner extends NfceQrScanner {
       video.setProperty('autoplay'.toJS, true.toJS);
       video.setProperty('muted'.toJS, true.toJS);
       video.setProperty('playsInline'.toJS, true.toJS);
+      video.callMethod<JSAny?>(
+        'setAttribute'.toJS,
+        'playsinline'.toJS,
+        ''.toJS,
+      );
       video.setProperty('srcObject'.toJS, stream);
       final videoStyle = video.getProperty<JSObject>('style'.toJS);
       videoStyle.setProperty('width'.toJS, 'min(90vw, 420px)'.toJS);
@@ -203,11 +302,12 @@ class WebNfceQrScanner extends NfceQrScanner {
       btnStyle.setProperty('padding'.toJS, '12px 24px'.toJS);
       btnStyle.setProperty('borderRadius'.toJS, '999px'.toJS);
       btnStyle.setProperty('border'.toJS, 'none'.toJS);
-      btnStyle.setProperty('background'.toJS, '#D9531E'.toJS);
+      btnStyle.setProperty('background'.toJS, '#B83E0E'.toJS);
       btnStyle.setProperty('color'.toJS, '#FFFFFF'.toJS);
       btnStyle.setProperty('fontSize'.toJS, '15px'.toJS);
       btnStyle.setProperty('fontWeight'.toJS, '600'.toJS);
       btnStyle.setProperty('cursor'.toJS, 'pointer'.toJS);
+
       cancelButton.callMethod<JSAny?>(
         'addEventListener'.toJS,
         'click'.toJS,
@@ -218,6 +318,12 @@ class WebNfceQrScanner extends NfceQrScanner {
         'keydown'.toJS,
         onKeyDown,
       );
+      _window.callMethod<JSAny?>(
+        'addEventListener'.toJS,
+        'popstate'.toJS,
+        onPopState,
+      );
+      listenersAttached = true;
 
       overlay.callMethod<JSAny?>('appendChild'.toJS, hint);
       overlay.callMethod<JSAny?>('appendChild'.toJS, video);
@@ -233,8 +339,13 @@ class WebNfceQrScanner extends NfceQrScanner {
         return await completer.future;
       }
       body.callMethod<JSAny?>('appendChild'.toJS, overlay);
+      cancelButton.callMethod<JSAny?>('focus'.toJS);
 
       await video.callMethod<JSPromise<JSAny?>>('play'.toJS).toDart;
+      if (!context.mounted || cleaned) {
+        cleanup();
+        return const NfceQrScanResult(status: NfceQrScanStatus.cancelled);
+      }
 
       pollTimer = Timer.periodic(const Duration(milliseconds: 280), (_) {
         final activeVideo = video;
@@ -248,6 +359,7 @@ class WebNfceQrScanner extends NfceQrScanner {
                   activeVideo,
                 )
                 .toDart;
+            if (cleaned) return;
             final list = results.toDart;
             for (final code in list) {
               final raw = code.getProperty<JSString?>('rawValue'.toJS)?.toDart;
@@ -262,6 +374,10 @@ class WebNfceQrScanner extends NfceQrScanner {
                 );
                 return;
               }
+              hint.setProperty(
+                'textContent'.toJS,
+                'QR Code lido não é de uma NFC-e. Aponte para o código no rodapé da nota.'.toJS,
+              );
             }
           } catch (_) {
           } finally {
@@ -273,8 +389,7 @@ class WebNfceQrScanner extends NfceQrScanner {
       return await completer.future;
     } catch (error) {
       cleanup();
-      final text = error.toString().toLowerCase();
-      if (text.contains('notallowed') || text.contains('permission')) {
+      if (_isPermissionDeniedError(error)) {
         return const NfceQrScanResult(
           status: NfceQrScanStatus.permissionDenied,
           message:

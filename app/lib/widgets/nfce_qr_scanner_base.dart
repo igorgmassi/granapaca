@@ -35,13 +35,26 @@ abstract class NfceQrScanner {
   String get unsupportedReason;
 
   Future<NfceQrScanResult> scan(BuildContext context);
+
+  /// Cancels any active scan session and releases platform camera resources.
+  void cancelActiveScan() {}
 }
 
-/// Validates and normalizes scanned NFC-e QR payload text (HTTPS/HTTP SEFAZ URL,
-/// XML fragment, or 44-digit access key) while blocking unsafe URI schemes.
+final RegExp _dangerousXmlDirective = RegExp(
+  r'<!\s*(?:doctype|entity|element|attlist|notation)\b|<\?\s*xml-stylesheet\b',
+  caseSensitive: false,
+);
+final RegExp _accessKey44 = RegExp(r'(?<!\d)\d{44}(?!\d)');
+
+/// Validates and normalizes scanned NFC-e QR payload text (HTTPS/HTTP SEFAZ URL
+/// containing a 44-digit access key, NFC-e XML fragment, or bare 44-digit key)
+/// while blocking unsafe URI schemes and XML directives.
 String? validateAndNormalizeScannedNfce(String raw) {
+  if (raw.length > maxScannedNfceLength) {
+    return null;
+  }
   final trimmed = raw.trim();
-  if (trimmed.isEmpty || trimmed.length > maxScannedNfceLength) {
+  if (trimmed.isEmpty) {
     return null;
   }
   final lower = trimmed.toLowerCase();
@@ -52,7 +65,12 @@ String? validateAndNormalizeScannedNfce(String raw) {
     return null;
   }
   if (trimmed.startsWith('<')) {
-    if (lower.contains('<!doctype') || lower.contains('<!entity')) {
+    if (_dangerousXmlDirective.hasMatch(trimmed)) {
+      return null;
+    }
+    if (!trimmed.contains('<prod') &&
+        !trimmed.contains('<NFe') &&
+        !trimmed.contains('<infNFe')) {
       return null;
     }
     return trimmed;
@@ -64,7 +82,9 @@ String? validateAndNormalizeScannedNfce(String raw) {
   final uri = Uri.tryParse(trimmed);
   if (uri != null &&
       (uri.scheme == 'https' || uri.scheme == 'http') &&
-      uri.host.isNotEmpty) {
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      _accessKey44.hasMatch(trimmed)) {
     return trimmed;
   }
   return null;

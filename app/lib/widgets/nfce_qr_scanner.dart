@@ -22,17 +22,19 @@ class NfceQrScanButton extends StatelessWidget {
   const NfceQrScanButton({
     super.key,
     required this.busy,
+    this.disabled = false,
     required this.onPressed,
   });
 
   final bool busy;
+  final bool disabled;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return OutlinedButton.icon(
       key: const Key('nfce_scan_qr_button'),
-      onPressed: busy ? null : onPressed,
+      onPressed: (busy || disabled) ? null : onPressed,
       icon: const Icon(Icons.qr_code_scanner_rounded),
       label: Text(busy ? 'Abrindo câmera...' : 'Ler QR Code pela câmera'),
     );

@@ -495,6 +495,9 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   @override
   void dispose() {
+    if (_scanningNfceQr) {
+      nfceQrScanner.cancelActiveScan();
+    }
     _nfceController.dispose();
     super.dispose();
   }
@@ -507,7 +510,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     });
     try {
       final result = await nfceQrScanner.scan(context);
-      if (!mounted) return;
+      if (!mounted || _submittingServer) return;
       switch (result.status) {
         case NfceQrScanStatus.scanned:
           final normalized = validateAndNormalizeScannedNfce(
@@ -539,6 +542,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         case NfceQrScanStatus.permissionDenied:
         case NfceQrScanStatus.error:
           setState(() {
+            _nfceError = null;
             _nfceScannerNotice =
                 result.message ?? nfceQrScanner.unsupportedReason;
           });
@@ -1091,6 +1095,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                         _nfceController.text =
                                             buildSampleNfceXmlForUf(uf);
                                         _nfceError = null;
+                                        _nfceScannerNotice = null;
                                       });
                                     },
                                   ),
@@ -1113,7 +1118,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                               children: [
                                 FilledButton.icon(
                                   key: const Key('nfce_parse_button'),
-                                  onPressed: _submittingServer
+                                  onPressed:
+                                      (_submittingServer || _scanningNfceQr)
                                       ? null
                                       : () => _parseNfce(state),
                                   icon: const Icon(
@@ -1124,7 +1130,11 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                 OutlinedButton.icon(
                                   key: const Key('nfce_load_sample_button'),
                                   onPressed: () {
-                                    _nfceController.text = _sampleNfceXml;
+                                    setState(() {
+                                      _nfceController.text = _sampleNfceXml;
+                                      _nfceError = null;
+                                      _nfceScannerNotice = null;
+                                    });
                                   },
                                   icon: const Icon(Icons.description_outlined),
                                   label: const Text(
@@ -1133,6 +1143,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                 ),
                                 NfceQrScanButton(
                                   busy: _scanningNfceQr,
+                                  disabled: _submittingServer,
                                   onPressed: () => _scanNfceQr(state),
                                 ),
                               ],

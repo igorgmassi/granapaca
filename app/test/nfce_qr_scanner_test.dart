@@ -177,12 +177,40 @@ void main() {
       );
     });
 
-    test('rejects unsafe schemes, DTD/ENTITY XML, empty and oversized strings', () {
+    test('rejects unsafe schemes, DTD/ENTITY/non-NFC-e XML, arbitrary URLs and oversized strings', () {
       expect(validateAndNormalizeScannedNfce('javascript:alert(1)'), isNull);
+      expect(validateAndNormalizeScannedNfce('JAVASCRIPT:alert(1)'), isNull);
+      expect(validateAndNormalizeScannedNfce('vbscript:msgbox(1)'), isNull);
       expect(validateAndNormalizeScannedNfce('data:text/html,hi'), isNull);
       expect(validateAndNormalizeScannedNfce('file:///etc/passwd'), isNull);
       expect(
         validateAndNormalizeScannedNfce('<!DOCTYPE foo><NFe/>'),
+        isNull,
+      );
+      expect(
+        validateAndNormalizeScannedNfce('<!ENTITY xxe "boom"><NFe/>'),
+        isNull,
+      );
+      expect(
+        validateAndNormalizeScannedNfce('<!ATTLIST foo bar CDATA #IMPLIED><NFe/>'),
+        isNull,
+      );
+      expect(
+        validateAndNormalizeScannedNfce('<script>alert(1)</script>'),
+        isNull,
+      );
+      expect(
+        validateAndNormalizeScannedNfce('https://example.invalid/menu'),
+        isNull,
+      );
+      expect(
+        validateAndNormalizeScannedNfce(
+          'https://user:pass@app.sefaz.es.gov.br/qrcode?p=32260300000000000000650010000001231000000123',
+        ),
+        isNull,
+      );
+      expect(
+        validateAndNormalizeScannedNfce('a' * (maxScannedNfceLength + 1)),
         isNull,
       );
       expect(validateAndNormalizeScannedNfce('   '), isNull);
@@ -274,14 +302,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('nfce_error_text')), findsOneWidget);
 
-        state.acceptReceiptConsent();
-        await tester.pumpAndSettle();
         const validQrUrl =
             'https://app.sefaz.es.gov.br/ConsultaNFCe/qrcode.aspx?p=32260300000000000000650010000001231000000123|2|1|1|ABC';
         fake.result = const NfceQrScanResult(
           status: NfceQrScanStatus.scanned,
           rawValue: validQrUrl,
         );
+        await tester.tap(scanBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('nfce_preview_card')), findsNothing);
+        expect(find.textContaining('Confirme o consentimento'), findsOneWidget);
+
+        state.acceptReceiptConsent();
+        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
           scanBtn,
           200,
@@ -323,6 +356,10 @@ void main() {
         await tester.ensureVisible(scanBtn2x);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(
+          tester.getSize(scanBtn2x).height,
+          greaterThanOrEqualTo(GranaSpacing.alvoDeToque),
+        );
 
         await _captureEvidenceIfRequested(
           tester,
