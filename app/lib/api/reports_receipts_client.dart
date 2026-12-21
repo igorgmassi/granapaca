@@ -370,7 +370,7 @@ class ReportsReceiptsClient {
     final headerName = _extractFileNameFromDisposition(
       response.headers['content-disposition'],
     );
-    final resolvedName = sanitizeTransferFileName(
+    final rawResolvedName = sanitizeTransferFileName(
       headerName ?? fallbackFileName ?? 'comprovante',
       fallback: 'comprovante',
     );
@@ -385,6 +385,21 @@ class ReportsReceiptsClient {
     final contentType = allowedReceiptContentTypes.contains(candidateType)
         ? candidateType
         : 'application/octet-stream';
+    const safeDownloadExtensions = {
+      '.jpg',
+      '.jpeg',
+      '.png',
+      '.webp',
+      '.pdf',
+      '.xml',
+    };
+    final ext = extensionOfFileName(rawResolvedName);
+    final resolvedName =
+        contentType == 'application/octet-stream' &&
+            ext.isNotEmpty &&
+            !safeDownloadExtensions.contains(ext)
+        ? '$rawResolvedName.bin'
+        : rawResolvedName;
 
     return DownloadedReceiptFile(
       fileName: resolvedName,

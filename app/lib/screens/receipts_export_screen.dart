@@ -293,15 +293,19 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
 
   Future<void> _applyServerReceiptSplits(
     AppState state,
-    ServerReceipt receipt,
-  ) async {
+    ServerReceipt receipt, {
+    int? fallbackSelectedTxId,
+  }) async {
     if (_busyReceiptIds.contains(receipt.id)) return;
     if (!state.isServerMode || state.isOffline || !state.isAuthenticated) {
       return;
     }
+    final candidateTxId = _selectedTxId ?? fallbackSelectedTxId;
     final resolvedTxUuid =
         receipt.transactionId ??
-        (_selectedTxId != null ? state.transactionUuidFor(_selectedTxId!) : null);
+        (candidateTxId != null
+            ? state.transactionUuidFor(candidateTxId)
+            : null);
     if (resolvedTxUuid == null || resolvedTxUuid.isEmpty) {
       setState(() {
         _serverReceiptsError =
@@ -322,6 +326,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       if (!mounted) return;
       setState(() {
         _receiptsRequestSeq++;
+        _loadingReceipts = false;
         _serverReceipts = _serverReceipts
             .map(
               (r) => r.id == receipt.id
@@ -1342,8 +1347,11 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                         onDownload: (r) => _downloadServerReceipt(state, r),
                         onDelete: (r) =>
                             _confirmAndDeleteServerReceipt(state, r),
-                        onApplySplits: (r) =>
-                            _applyServerReceiptSplits(state, r),
+                        onApplySplits: (r) => _applyServerReceiptSplits(
+                          state,
+                          r,
+                          fallbackSelectedTxId: effectiveSelectedTxId,
+                        ),
                       ),
                     ],
 
