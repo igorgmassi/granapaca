@@ -449,8 +449,22 @@ class AppState extends ChangeNotifier {
   /// restores either the encrypted offline server cache or the encrypted
   /// local-device vault when unlocked (RF-04, RF-21, ADR-030).
   Future<void> initialize() async {
-    _hasLocalVault = await _encryptedCache.hasLocalVault();
-    final hasWrappedKey = await _encryptedCache.hasPinWrappedKey();
+    try {
+      _hasLocalVault = await _encryptedCache.hasLocalVault();
+    } catch (_) {
+      _hasLocalVault = false;
+      _lastPersistenceError =
+          'Não foi possível acessar o armazenamento local cifrado neste aparelho.';
+      _safeNotifyListeners();
+    }
+    var hasWrappedKey = false;
+    try {
+      hasWrappedKey = await _encryptedCache.hasPinWrappedKey();
+    } catch (_) {
+      _lastPersistenceError =
+          'Não foi possível verificar a chave protegida por PIN neste aparelho.';
+      _safeNotifyListeners();
+    }
     if (hasWrappedKey && (!_appLock.isEnabled || !_appLock.hasPin)) {
       _appLock.forceLockForCorruptedConfig();
     }
@@ -1507,14 +1521,30 @@ class AppState extends ChangeNotifier {
           _safeNotifyListeners();
         }
       } catch (error) {
-        _lastPersistenceError = error is CacheIntegrityException
-            ? error.message
-            : 'Não foi possível salvar os dados locais cifrados neste aparelho.';
+        if (error is CacheIntegrityException) {
+          _lastPersistenceError = error.message;
+        } else if (_isStorageQuotaError(error)) {
+          _lastPersistenceError =
+              'Espaço de armazenamento esgotado (quota excedida) neste aparelho. '
+              'Exporte um backup .gpaca e libere espaço para continuar salvando.';
+        } else {
+          _lastPersistenceError =
+              'Não foi possível salvar os dados locais cifrados neste aparelho.';
+        }
         _lastMutationError = _lastPersistenceError;
         _safeNotifyListeners();
       }
     });
     return _localPersistChain;
+  }
+
+  static bool _isStorageQuotaError(Object error) {
+    final text = error.toString();
+    return RegExp(
+      r'quota|quotaexceeded|ns_error_dom_quota_reached|no space left|enospc|'
+      r'espaço insuficiente|armazenamento cheio|limite de armazenamento',
+      caseSensitive: false,
+    ).hasMatch(text);
   }
 
   void _advanceSequenceCountersFromState() {
@@ -2354,6 +2384,77 @@ class AppState extends ChangeNotifier {
       if (_assistantMessages.isEmpty) {
         _seedAssistantWelcome();
       }
+    }
+
+    try {
+      final detection = await _apiClient.detectInternalTransfers();
+      final hasDetectionPayload =
+          detection.containsKey('newlyLinked') ||
+          detection.containsKey('linkedCount') ||
+          detection.containsKey('candidatesCount');
+      if (hasDetectionPayload) {
+        final overview = await _apiClient.fetchInternalTransfers();
+        _serverTransfersOverview = overview;
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final radar = await _apiClient.fetchSubscriptionsRadar(
+        month: _spendingMonth,
+      );
+      if (radar.month.isNotEmpty) {
+        _serverSubscriptionsRadar = radar;
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final reserve = await _apiClient.fetchEmergencyReserve();
+      final hasReserveContent =
+          reserve.tiers.isNotEmpty ||
+          reserve.monthsAnalyzed > 0 ||
+          reserve.monthlyEssentialBaselineCents > 0 ||
+          reserve.targetCents > 0 ||
+          reserve.currentReserveCents > 0 ||
+          reserve.savingsAccountsBalanceCents > 0 ||
+          reserve.linkedGoalId != null;
+      if (hasReserveContent) {
+        _serverEmergencyReserve = reserve;
+        if (const {3, 6, 12}.contains(reserve.selectedTargetMonths)) {
+          _emergencyReserveTargetMonths = reserve.selectedTargetMonths;
+        }
+        _emergencyReserveLinkedGoalId = reserve.linkedGoalId;
+        _emergencyReserveIncludeSavings = reserve.includeSavingsAccounts;
+        _emergencyReserveMonthlyContributionCents =
+            reserve.monthlyContributionCents;
+      }
+    } on ApiException {
+      // Best-effort hydration.
+    }
+
+    try {
+      final targetYear = selectedIrpfYear;
+      final dossier = await _apiClient.fetchIrpfDossier(year: targetYear);
+      final hasDossierContent =
+          dossier.confirmedTotalCents > 0 ||
+          dossier.suggestedProbableTotalCents > 0 ||
+          dossier.suggestedReviewNeededCents > 0 ||
+          dossier.excludedCents > 0 ||
+          dossier.missingReceiptCount > 0 ||
+          dossier.missingCnpjCount > 0 ||
+          dossier.confirmedItems.isNotEmpty ||
+          dossier.suggestedProbableItems.isNotEmpty ||
+          dossier.suggestedReviewNeededItems.isNotEmpty ||
+          dossier.excludedItems.isNotEmpty ||
+          dossier.providerGroups.isNotEmpty;
+      if (dossier.year == targetYear && hasDossierContent) {
+        _serverIrpfDossier = dossier;
+      }
+    } on ApiException {
+      // Best-effort hydration.
     }
   }
 
@@ -4953,7 +5054,12 @@ class AppState extends ChangeNotifier {
   /// Evolved Subscriptions Radar with silent price-increase alerts and
   /// chronological due calendar.
   SubscriptionsRadarReport get subscriptionsRadar {
-    if (_serverSubscriptionsRadar != null) return _serverSubscriptionsRadar!;
+    final activeMonthKey =
+        '${_spendingMonth.year}-${_spendingMonth.month.toString().padLeft(2, '0')}';
+    if (_serverSubscriptionsRadar != null &&
+        _serverSubscriptionsRadar!.month == activeMonthKey) {
+      return _serverSubscriptionsRadar!;
+    }
     return buildSubscriptionsRadar(
       transactions: _effectiveDataset.transactions,
       month: _spendingMonth,
