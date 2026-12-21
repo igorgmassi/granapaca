@@ -1768,6 +1768,61 @@ class GranaPaCaApiClient {
     return CardBillDetailResponse.fromJson(_decodeJsonMap(response.body));
   }
 
+  /// Lists household tags with transaction counts (`GET /api/v1/tags`).
+  Future<List<TagItemDto>> fetchTags() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/tags',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar as tags no servidor.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final rawItems = (map['items'] as List<dynamic>?) ?? const [];
+    return rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(TagItemDto.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Creates a household tag (`POST /api/v1/tags`).
+  Future<TagItemDto> createTag({
+    required String name,
+    String? color,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/tags',
+      body: {
+        'name': name.trim(),
+        if (color != null && color.trim().isNotEmpty)
+          'color': color.trim().toUpperCase(),
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível criar a tag no servidor.',
+    );
+    return TagItemDto.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Deletes a household tag (`DELETE /api/v1/tags/{id}`).
+  Future<void> deleteTag(String tagId) async {
+    final encodedTagId = _encodePathSegment(tagId);
+    final response = await _sendAuthorized(
+      method: 'DELETE',
+      path: '/api/v1/tags/$encodedTagId',
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) {
+      return;
+    }
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível excluir a tag no servidor.',
+    );
+  }
+
   /// Lists rule suggestions derived from `>= 2` repeated manual corrections
   /// (`GET /api/v1/rules/suggestions`).
   Future<List<RuleSuggestionItem>> fetchRuleSuggestions({
@@ -2386,6 +2441,44 @@ class CardBillDetailResponse {
           .whereType<Map<String, dynamic>>()
           .map(CardBillPurchaseDto.fromJson)
           .toList(growable: false),
+    );
+  }
+}
+
+/// Tag record returned by `GET /api/v1/tags` and `POST /api/v1/tags`.
+class TagItemDto {
+  const TagItemDto({
+    required this.id,
+    required this.name,
+    required this.color,
+    required this.transactionCount,
+    this.createdAt,
+  });
+
+  final String id;
+  final String name;
+  final String color;
+  final int transactionCount;
+  final DateTime? createdAt;
+
+  static final RegExp _hexColorPattern = RegExp(r'^#[0-9A-Fa-f]{6}$');
+
+  static String normalizeColor(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (_hexColorPattern.hasMatch(trimmed)) {
+      return trimmed.toUpperCase();
+    }
+    return '#A0521A';
+  }
+
+  factory TagItemDto.fromJson(Map<String, dynamic> json) {
+    final createdRaw = json['createdAt'];
+    return TagItemDto(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] as String?)?.trim() ?? '',
+      color: normalizeColor(json['color'] as String?),
+      transactionCount: (json['transactionCount'] as num?)?.toInt() ?? 0,
+      createdAt: createdRaw is String ? DateTime.tryParse(createdRaw) : null,
     );
   }
 }
