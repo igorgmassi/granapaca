@@ -174,7 +174,7 @@ class _AppShellState extends State<AppShell> {
                           ? scheme.primary.withValues(alpha: 0.14)
                           : (isDark
                                 ? scheme.surfaceContainerHighest
-                                : const Color(0xFFF2F2F6)),
+                                : scheme.surfaceContainer),
                       shape: BoxShape.circle,
                     ),
                     child: Center(child: icon),
@@ -221,9 +221,7 @@ class _AppShellState extends State<AppShell> {
     return showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: isDark
-          ? const Color(0xFF111114)
-          : const Color(0xFFF6F6F8),
+      backgroundColor: isDark ? scheme.surfaceContainerLow : scheme.surface,
       builder: (sheetContext) => ListView(
         shrinkWrap: true,
         padding: const EdgeInsets.only(bottom: GranaSpacing.xl),
@@ -560,7 +558,7 @@ class _AppShellState extends State<AppShell> {
                 item.kind,
                 size: 22,
                 filled: true,
-                color: Colors.white,
+                color: granaOnAccentColor(context),
                 cutoutColor: tokens.accentPillEnd,
               ),
               label: Text(
@@ -894,8 +892,8 @@ class _AppShellState extends State<AppShell> {
                           NavigationRail(
                             extended: isWide && !state.dockCompactIcons,
                             backgroundColor: isDark
-                                ? const Color(0xFF0E0E11)
-                                : Colors.white,
+                                ? scheme.surfaceContainerLow
+                                : scheme.surfaceContainerLowest,
                             indicatorColor: tokens.accentPillEnd,
                             indicatorShape: const StadiumBorder(),
                             selectedLabelTextStyle: TextStyle(
@@ -1120,6 +1118,7 @@ class _HeaderPacocaButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
     return TocaPressScale(
@@ -1144,18 +1143,26 @@ class _HeaderPacocaButton extends StatelessWidget {
                       shape: BoxShape.circle,
                       gradient: RadialGradient(
                         colors: isDark
-                            ? const [Color(0xFF3A1B0D), Color(0xFF18110E)]
-                            : const [Color(0xFFFFFFFF), Color(0xFFFFEFE5)],
+                            ? [
+                                scheme.primaryContainer,
+                                scheme.surfaceContainerLow,
+                              ]
+                            : [
+                                scheme.surfaceContainerLowest,
+                                scheme.primaryContainer,
+                              ],
                       ),
                       border: Border.all(
                         color: scheme.primary.withValues(
-                          alpha: isDark ? 0.65 : 0.55,
+                          alpha: tokens.highContrast
+                              ? 1.0
+                              : (isDark ? 0.65 : 0.55),
                         ),
-                        width: 1.4,
+                        width: tokens.highContrast ? 1.8 : 1.4,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFFF5A1F).withValues(
+                          color: tokens.accentGlow.withValues(
                             alpha: isDark ? 0.28 : 0.18,
                           ),
                           blurRadius: 12,
@@ -1180,10 +1187,12 @@ class _HeaderPacocaButton extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: pendingCount > 0
                             ? scheme.primary
-                            : GranaTokens.of(context).mata,
+                            : tokens.mata,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: isDark ? const Color(0xFF09090B) : Colors.white,
+                          color: isDark
+                              ? scheme.surface
+                              : scheme.surfaceContainerLowest,
                           width: 2,
                         ),
                       ),
@@ -1680,29 +1689,39 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                                   gradient: RadialGradient(
                                     center: const Alignment(-0.2, -0.25),
                                     colors: isDark
-                                        ? const [
-                                            Color(0xFF47210E),
-                                            Color(0xFF191210),
+                                        ? [
+                                            Color.lerp(
+                                                  scheme.primaryContainer,
+                                                  tokens.accentPillStart,
+                                                  0.12,
+                                                ) ??
+                                                scheme.primaryContainer,
+                                            scheme.surfaceContainerLow,
                                           ]
-                                        : const [
-                                            Color(0xFFFFFFFF),
-                                            Color(0xFFFFEADF),
+                                        : [
+                                            scheme.surfaceContainerLowest,
+                                            scheme.primaryContainer,
                                           ],
                                   ),
                                   border: Border.all(
                                     color: _overDismissZone
                                         ? scheme.error
                                         : scheme.primary.withValues(
-                                            alpha: _dragging ? 0.95 : 0.78,
+                                            alpha: tokens.highContrast
+                                                ? 1.0
+                                                : (_dragging ? 0.95 : 0.78),
                                           ),
-                                    width: _overDismissZone ? 2.2 : 1.8,
+                                    width: _overDismissZone ||
+                                            tokens.highContrast
+                                        ? 2.2
+                                        : 1.8,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
                                       color:
                                           (_overDismissZone
                                                   ? scheme.error
-                                                  : const Color(0xFFFF5A1F))
+                                                  : tokens.accentGlow)
                                               .withValues(
                                                 alpha: _dragging
                                                     ? 0.48
@@ -1742,8 +1761,8 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                                     shape: BoxShape.circle,
                                     border: Border.all(
                                       color: isDark
-                                          ? const Color(0xFF09090B)
-                                          : Colors.white,
+                                          ? scheme.surface
+                                          : scheme.surfaceContainerLowest,
                                       width: 2.2,
                                     ),
                                     boxShadow: [
@@ -1904,10 +1923,10 @@ class _MeuKantoFloatingDockState extends State<_MeuKantoFloatingDock>
               ? Colors.white.withValues(alpha: 0.14)
               : Colors.white.withValues(alpha: 0.09));
     final inactiveColor = tokens.highContrast
-        ? const Color(0xFFE4E4EC)
+        ? granaHighContrastDarkColorScheme.onSurfaceVariant
         : (isDark
-              ? const Color(0xFF9E9EA8)
-              : const Color(0xFFA0A0AC));
+              ? scheme.onSurfaceVariant
+              : granaDarkColorScheme.onSurfaceVariant);
 
     final compactIcons = widget.compactIcons;
     final dockHeight = compactIcons ? 58.0 : 68.0;
@@ -2016,27 +2035,37 @@ class _MeuKantoFloatingDockState extends State<_MeuKantoFloatingDock>
                           duration: dismissFadeDur,
                           curve: Curves.easeOutCubic,
                           decoration: BoxDecoration(
-                            gradient: isDark
+                            gradient: tokens.highContrast
                                 ? LinearGradient(
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
                                     colors: [
-                                      const Color(
-                                        0xFF201D1E,
-                                      ).withValues(alpha: 0.88),
-                                      const Color(
-                                        0xFF111114,
-                                      ).withValues(alpha: 0.95),
+                                      granaHighContrastDarkColorScheme
+                                          .surfaceContainerLow,
+                                      granaHighContrastDarkColorScheme.surface,
                                     ],
                                   )
-                                : const LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Color(0xFF1C1C21),
-                                      Color(0xFF121215),
-                                    ],
-                                  ),
+                                : (isDark
+                                      ? LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            scheme.surfaceContainerHigh
+                                                .withValues(alpha: 0.88),
+                                            scheme.surfaceContainerLow
+                                                .withValues(alpha: 0.95),
+                                          ],
+                                        )
+                                      : LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            granaDarkColorScheme
+                                                .surfaceContainerHigh,
+                                            granaDarkColorScheme
+                                                .surfaceContainerLow,
+                                          ],
+                                        )),
                             borderRadius: BorderRadius.circular(
                               GranaRadius.pill,
                             ),
@@ -2320,30 +2349,33 @@ class _DockCenterActionOrbState extends State<_DockCenterActionOrb> {
       context,
       const Duration(milliseconds: 380),
     );
-    final ringCutoutColor = widget.isDark
-        ? const Color(0xFF09090B)
-        : const Color(0xFFF6F6F8);
+    final ringCutoutColor = scheme.surface;
 
     final targetScale = dismissHovered
         ? 1.24
         : (dismissMode ? 1.12 : (_pressed ? 0.88 : 1.0));
     final targetTurns = dismissMode ? 0.125 : (_pressed ? 0.0625 : 0.0);
-    final iconColor = dismissMode || isElevated
-        ? Colors.white
-        : const Color(0xFF0B0B0E);
+    final iconColor = dismissHovered || dismissMode || isElevated
+        ? granaOnAccentColor(context)
+        : granaLightColorScheme.onSurface;
 
     final LinearGradient fillGradient;
     final Border orbBorder;
     final List<BoxShadow> orbShadows;
 
     if (dismissHovered) {
+      final dismissBaseError = widget.isDark
+          ? (tokens.highContrast
+                ? granaHighContrastLightColorScheme.error
+                : granaLightColorScheme.error)
+          : scheme.error;
       fillGradient = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          const Color(0xFFFF666B),
-          scheme.error,
-          const Color(0xFFC62828),
+          dismissBaseError,
+          Color.lerp(dismissBaseError, Colors.black, 0.14) ?? dismissBaseError,
+          Color.lerp(dismissBaseError, Colors.black, 0.30) ?? dismissBaseError,
         ],
       );
       orbBorder = Border.all(
@@ -2368,8 +2400,15 @@ class _DockCenterActionOrbState extends State<_DockCenterActionOrb> {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: widget.isDark
-            ? const [Color(0xFF5A161C), Color(0xFF2D0A0E)]
-            : [const Color(0xFFEF5350), scheme.error],
+            ? [
+                scheme.errorContainer,
+                Color.lerp(scheme.errorContainer, Colors.black, 0.45) ??
+                    scheme.errorContainer,
+              ]
+            : [
+                Color.lerp(scheme.error, Colors.white, 0.16) ?? scheme.error,
+                scheme.error,
+              ],
       );
       orbBorder = Border.all(
         color: scheme.error.withValues(alpha: 0.92),
@@ -2411,10 +2450,13 @@ class _DockCenterActionOrbState extends State<_DockCenterActionOrb> {
         ),
       ];
     } else {
-      fillGradient = const LinearGradient(
+      fillGradient = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFFFFFFF), Color(0xFFE6E6EF)],
+        colors: [
+          granaLightColorScheme.surfaceContainerLowest,
+          granaLightColorScheme.surfaceContainerHigh,
+        ],
       );
       orbBorder = Border.all(
         color: Colors.white.withValues(alpha: 0.92),
