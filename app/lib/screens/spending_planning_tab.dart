@@ -24,6 +24,9 @@ class SpendingPlanningTab extends StatefulWidget {
 
 class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
   final TextEditingController _alertInputController = TextEditingController();
+  final Set<String> _pendingDeletedBudgetIds = {};
+  final Set<String> _pendingDeletedGoalIds = {};
+  final Set<String> _pendingDeletedAlertRuleIds = {};
   String? _alertInputError;
 
   @override
@@ -97,24 +100,44 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
     return confirmed ?? false;
   }
 
-  void _showUndoDeleteSnackBar(
+  void _scheduleDeferredDeletion(
     ScaffoldMessengerState messenger, {
     required String message,
     String? semanticsLabel,
-    required VoidCallback onUndo,
+    required Set<String> pendingIds,
+    required String entityId,
+    required VoidCallback onCommitDelete,
   }) {
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message, semanticsLabel: semanticsLabel),
-          duration: const Duration(seconds: 6),
-          action: SnackBarAction(
-            label: 'Desfazer',
-            onPressed: onUndo,
-          ),
+    pendingIds.add(entityId);
+    setState(() {});
+    messenger.hideCurrentSnackBar();
+    var undone = false;
+    final snackController = messenger.showSnackBar(
+      SnackBar(
+        content: Text(message, semanticsLabel: semanticsLabel),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Desfazer',
+          onPressed: () {
+            undone = true;
+            pendingIds.remove(entityId);
+            if (mounted) {
+              setState(() {});
+            }
+          },
         ),
-      );
+      ),
+    );
+    snackController.closed.then((reason) {
+      final stillPending = pendingIds.remove(entityId);
+      if (undone || reason == SnackBarClosedReason.action || !stillPending) {
+        return;
+      }
+      onCommitDelete();
+      if (mounted) {
+        setState(() {});
+      }
+    });
   }
 
   Future<void> _confirmDeleteBudget(
@@ -138,15 +161,18 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
           'desfazer logo em seguida.',
     );
     if (!confirmed || !mounted) return;
-    state.deleteBudget(budget.id);
-    _showUndoDeleteSnackBar(
+    if (!state.canEditTransactions) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text(AppState.offlineEditBlockedMessage)),
+      );
+      return;
+    }
+    _scheduleDeferredDeletion(
       messenger,
       message: 'Orçamento de $categoryLabel excluído.',
-      onUndo: () => state.upsertBudget(
-        category: budget.category,
-        limitCents: budget.limitCents,
-        alertThreshold: budget.alertThreshold,
-      ),
+      pendingIds: _pendingDeletedBudgetIds,
+      entityId: budget.id,
+      onCommitDelete: () => state.deleteBudget(budget.id),
     );
   }
 
@@ -162,31 +188,40 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
       );
       return;
     }
-    final wasLinkedToReserve =
-        state.emergencyReserveReport.linkedGoalId == goal.id;
+    final maskedName = maskCurrencyText(goal.name, state.hideValues);
+    final nameSemantics = maskedSemanticsLabel(goal.name, state.hideValues);
     final confirmed = await _confirmDeletion(
       context,
       title: 'Excluir meta?',
       message:
-          'A meta "${goal.name}" será removida. Você poderá desfazer logo em '
+          'A meta "$maskedName" será removida. Você poderá desfazer logo em '
           'seguida mantendo o valor guardado.',
+      messageSemanticsLabel: nameSemantics == null
+          ? null
+          : 'A meta "$nameSemantics" será removida. Você poderá desfazer logo '
+                'em seguida mantendo o valor guardado.',
     );
     if (!confirmed || !mounted) return;
-    state.deleteGoal(goal.id);
-    _showUndoDeleteSnackBar(
+    if (!state.canEditTransactions) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text(AppState.offlineEditBlockedMessage)),
+      );
+      return;
+    }
+    final freshMaskedName = maskCurrencyText(goal.name, state.hideValues);
+    final freshNameSemantics = maskedSemanticsLabel(
+      goal.name,
+      state.hideValues,
+    );
+    _scheduleDeferredDeletion(
       messenger,
-      message: 'Meta "${goal.name}" excluída.',
-      onUndo: () {
-        final restored = state.addGoal(
-          name: goal.name,
-          targetCents: goal.targetCents,
-          currentCents: goal.currentCents,
-          targetDate: goal.targetDate,
-        );
-        if (wasLinkedToReserve && restored != null) {
-          state.configureEmergencyReserve(linkedGoalId: restored.id);
-        }
-      },
+      message: 'Meta "$freshMaskedName" excluída.',
+      semanticsLabel: freshNameSemantics == null
+          ? null
+          : 'Meta "$freshNameSemantics" excluída.',
+      pendingIds: _pendingDeletedGoalIds,
+      entityId: goal.id,
+      onCommitDelete: () => state.deleteGoal(goal.id),
     );
   }
 
@@ -219,19 +254,26 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                 'logo em seguida.',
     );
     if (!confirmed || !mounted) return;
-    state.deleteSpendingAlertRule(rule.id);
-    _showUndoDeleteSnackBar(
+    if (!state.canEditTransactions) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text(AppState.offlineEditBlockedMessage)),
+      );
+      return;
+    }
+    final freshMaskedLabel = maskAlertExpression(rule.label, state.hideValues);
+    final freshLabelSemantics = maskedAlertSemanticsLabel(
+      rule.label,
+      state.hideValues,
+    );
+    _scheduleDeferredDeletion(
       messenger,
-      message: 'Alerta "$maskedLabel" excluído.',
-      semanticsLabel: labelSemantics == null
+      message: 'Alerta "$freshMaskedLabel" excluído.',
+      semanticsLabel: freshLabelSemantics == null
           ? null
-          : 'Alerta "$labelSemantics" excluído.',
-      onUndo: () {
-        final restored = state.addSpendingAlertRuleFromText(rule.rawExpression);
-        if (restored != null && !rule.isActive) {
-          state.toggleSpendingAlertRule(restored.id, false);
-        }
-      },
+          : 'Alerta "$freshLabelSemantics" excluído.',
+      pendingIds: _pendingDeletedAlertRuleIds,
+      entityId: rule.id,
+      onCommitDelete: () => state.deleteSpendingAlertRule(rule.id),
     );
   }
 
@@ -291,6 +333,16 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
     final horizonByGoalId = {
       for (final plan in state.goalHorizonPlans) plan.goal.id: plan,
     };
+
+    final visibleBudgets = state.budgets
+        .where((b) => !_pendingDeletedBudgetIds.contains(b.id))
+        .toList(growable: false);
+    final visibleGoals = state.goals
+        .where((g) => !_pendingDeletedGoalIds.contains(g.id))
+        .toList(growable: false);
+    final visibleAlertRules = state.spendingAlertRules
+        .where((r) => !_pendingDeletedAlertRuleIds.contains(r.id))
+        .toList(growable: false);
 
     final isDark = scheme.brightness == Brightness.dark;
 
@@ -579,14 +631,14 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                   ],
                 ),
                 const SizedBox(height: GranaSpacing.sm),
-                if (state.budgets.isEmpty)
+                if (visibleBudgets.isEmpty)
                   Text(
                     'Nenhum orçamento definido. Crie limites mensais por '
                     'categoria para acompanhar seu ritmo.',
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   )
                 else
-                  for (final budget in state.budgets) ...[
+                  for (final budget in visibleBudgets) ...[
                     () {
                       final spent = spentByCat[budget.category] ?? 0;
                       final ratio = budget.limitCents <= 0
@@ -846,14 +898,14 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                   ],
                 ),
                 const SizedBox(height: GranaSpacing.sm),
-                if (state.goals.isEmpty)
+                if (visibleGoals.isEmpty)
                   Text(
                     'Nenhuma meta criada ainda. Cadastre reservas ou objetivos '
                     'para acompanhar cada aporte.',
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   )
                 else
-                  for (final goal in state.goals) ...[
+                  for (final goal in visibleGoals) ...[
                     Padding(
                       padding: const EdgeInsets.only(bottom: GranaSpacing.md),
                       child: Column(
@@ -1013,7 +1065,9 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                               ),
                               IconButton(
                                 key: Key('delete_goal_${goal.id}'),
-                                tooltip: 'Excluir meta ${goal.name}',
+                                tooltip:
+                                    'Excluir meta '
+                                    '${maskedSemanticsLabel(goal.name, state.hideValues) ?? maskCurrencyText(goal.name, state.hideValues)}',
                                 constraints: const BoxConstraints(
                                   minWidth: GranaSpacing.alvoDeToque,
                                   minHeight: GranaSpacing.alvoDeToque,
@@ -1394,7 +1448,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                   ],
                 ),
                 const SizedBox(height: GranaSpacing.md),
-                for (final rule in state.spendingAlertRules) ...[
+                for (final rule in visibleAlertRules) ...[
                   () {
                     final eval = evaluateSpendingAlertRule(
                       rule,

@@ -194,7 +194,7 @@ void main() {
   });
 
   testWidgets(
-    'budget deletion requires confirmation, allows cancel, and supports undo',
+    'budget deletion requires confirmation, allows cancel, supports undo preserving id, and commits after SnackBar closes',
     (tester) async {
       final semanticsHandle = tester.ensureSemantics();
       try {
@@ -231,27 +231,22 @@ void main() {
           '01_confirm_delete_budget_dialog_light.png',
         );
 
-        expect(
-          tester
-              .getSize(find.byKey(const Key('planning_confirm_delete_cancel')))
-              .height,
-          greaterThanOrEqualTo(48.0),
+        final cancelSize = tester.getSize(
+          find.byKey(const Key('planning_confirm_delete_cancel')),
         );
-        expect(
-          tester
-              .getSize(find.byKey(const Key('planning_confirm_delete_confirm')))
-              .height,
-          greaterThanOrEqualTo(48.0),
+        final confirmSize = tester.getSize(
+          find.byKey(const Key('planning_confirm_delete_confirm')),
         );
+        expect(cancelSize.width, greaterThanOrEqualTo(48.0));
+        expect(cancelSize.height, greaterThanOrEqualTo(48.0));
+        expect(confirmSize.width, greaterThanOrEqualTo(48.0));
+        expect(confirmSize.height, greaterThanOrEqualTo(48.0));
 
         await tester.tap(
           find.byKey(const Key('planning_confirm_delete_cancel')),
         );
         await tester.pumpAndSettle();
-        expect(
-          state.budgets.any((b) => b.category == SpendingCategory.food),
-          isTrue,
-        );
+        expect(deleteBtn, findsOneWidget);
 
         await tester.tap(deleteBtn);
         await tester.pumpAndSettle();
@@ -260,20 +255,35 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(
-          state.budgets.any((b) => b.category == SpendingCategory.food),
-          isFalse,
-        );
+        expect(deleteBtn, findsNothing);
         expect(find.text('Desfazer'), findsOneWidget);
 
         await tester.tap(find.text('Desfazer'));
         await tester.pumpAndSettle();
 
+        expect(deleteBtn, findsOneWidget);
         final restored = state.budgets.firstWhere(
           (b) => b.category == SpendingCategory.food,
         );
+        expect(restored.id, initialBudget.id);
         expect(restored.limitCents, initialBudget.limitCents);
         expect(restored.alertThreshold, initialBudget.alertThreshold);
+
+        await tester.tap(deleteBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('planning_confirm_delete_confirm')),
+        );
+        await tester.pumpAndSettle();
+        expect(deleteBtn, findsNothing);
+
+        final scaffoldState = tester.state<ScaffoldState>(find.byType(Scaffold));
+        ScaffoldMessenger.of(scaffoldState.context).hideCurrentSnackBar();
+        await tester.pumpAndSettle();
+        expect(
+          state.budgets.any((b) => b.id == initialBudget.id),
+          isFalse,
+        );
       } finally {
         semanticsHandle.dispose();
       }
@@ -281,7 +291,7 @@ void main() {
   );
 
   testWidgets(
-    'goal deletion confirms and undo restores progress, targetDate and link',
+    'goal deletion confirms and undo restores same id, progress, targetDate and reserve link',
     (tester) async {
       final semanticsHandle = tester.ensureSemantics();
       try {
@@ -320,7 +330,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(state.goals.any((g) => g.name == targetGoal.name), isFalse);
+        expect(deleteBtn, findsNothing);
         expect(find.text('Desfazer'), findsOneWidget);
         await _captureEvidenceIfRequested(
           tester,
@@ -331,13 +341,12 @@ void main() {
         await tester.tap(find.text('Desfazer'));
         await tester.pumpAndSettle();
 
-        final restored = state.goals.firstWhere(
-          (g) => g.name == targetGoal.name,
-        );
+        expect(deleteBtn, findsOneWidget);
+        final restored = state.goals.firstWhere((g) => g.id == targetGoal.id);
         expect(restored.targetCents, targetGoal.targetCents);
         expect(restored.currentCents, targetGoal.currentCents);
         expect(restored.targetDate, targetGoal.targetDate);
-        expect(state.emergencyReserveReport.linkedGoalId, restored.id);
+        expect(state.emergencyReserveReport.linkedGoalId, targetGoal.id);
       } finally {
         semanticsHandle.dispose();
       }
@@ -345,7 +354,7 @@ void main() {
   );
 
   testWidgets(
-    'alert rule deletion masks values in privacy mode and undo preserves inactive state',
+    'alert rule deletion masks values in privacy mode and undo avoids spurious alerts for exceeded inactive rule',
     (tester) async {
       final semanticsHandle = tester.ensureSemantics();
       try {
@@ -353,12 +362,18 @@ void main() {
           preferencesStore: InMemoryPreferencesStore()..writeHideValues(true),
           initialMode: AppMode.demo,
         );
-        final rule = state.spendingAlertRules.first;
+        final initialAlertCount = state.alerts.length;
+        final rule = state.addSpendingAlertRuleFromText(
+          'me avise quando alimentacao passar de R\$ 10',
+        )!;
+        final alertsAfterCreate = state.alerts.length;
+        expect(alertsAfterCreate, greaterThan(initialAlertCount));
         state.toggleSpendingAlertRule(rule.id, false);
         final boundaryKey = await _pumpPlanning(
           tester,
           state,
           textScale: 2.0,
+          surfaceSize: const Size(360, 800),
         );
 
         final deleteBtn = find.byKey(Key('delete_spending_alert_${rule.id}'));
@@ -370,14 +385,14 @@ void main() {
         final semantics = tester.getSemantics(deleteBtn);
         final desc = '${semantics.label} ${semantics.tooltip}';
         expect(desc, contains('valor oculto'));
-        expect(desc, isNot(contains('300')));
+        expect(desc, isNot(contains('10,00')));
 
         await tester.tap(deleteBtn);
         await tester.pumpAndSettle();
         final dialog = find.byKey(const Key('planning_confirm_delete_dialog'));
         expect(find.text('Excluir alerta?'), findsOneWidget);
         expect(
-          find.descendant(of: dialog, matching: find.textContaining('300')),
+          find.descendant(of: dialog, matching: find.textContaining('10,00')),
           findsNothing,
         );
         expect(
@@ -397,12 +412,12 @@ void main() {
           find.byKey(const Key('planning_confirm_delete_confirm')),
         );
         await tester.pumpAndSettle();
-        expect(state.spendingAlertRules, isEmpty);
+        expect(deleteBtn, findsNothing);
         expect(find.text('Desfazer'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byType(SnackBar),
-            matching: find.textContaining('300'),
+            matching: find.textContaining('10,00'),
           ),
           findsNothing,
         );
@@ -410,11 +425,12 @@ void main() {
         await tester.tap(find.text('Desfazer'));
         await tester.pumpAndSettle();
 
-        expect(state.spendingAlertRules.length, 1);
-        final restored = state.spendingAlertRules.first;
-        expect(restored.category, rule.category);
-        expect(restored.thresholdCents, rule.thresholdCents);
+        expect(deleteBtn, findsOneWidget);
+        final restored = state.spendingAlertRules.firstWhere(
+          (r) => r.id == rule.id,
+        );
         expect(restored.isActive, isFalse);
+        expect(state.alerts.length, alertsAfterCreate);
         expect(tester.takeException(), isNull);
       } finally {
         semanticsHandle.dispose();
