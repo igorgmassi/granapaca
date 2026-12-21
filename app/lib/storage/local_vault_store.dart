@@ -5,8 +5,11 @@ import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 import 'cache_storage.dart';
+import 'drift_vault_driver.dart';
 import 'encrypted_cache.dart';
 import 'pure_crypto.dart';
+
+export 'drift_vault_driver.dart';
 
 /// Mandatory SQLCipher connection opening policy (ADR-031).
 class SqlCipherPragmaPolicy {
@@ -1014,6 +1017,25 @@ class LocalVaultStore {
 
   factory LocalVaultStore.attachedToEncryptedCache(EncryptedCacheStore cache) =>
       LocalVaultStore(driver: EncryptedCacheVaultDriver(cache));
+
+  /// Creates a vault store backed by the native `drift` + SQLCipher driver on
+  /// mobile/desktop platforms, falling back to [InMemoryVaultDriver] on Web
+  /// (ADR-008, ADR-031).
+  factory LocalVaultStore.sqlCipher({
+    String? baseDirectoryPath,
+    CacheStorage? keyStorage,
+    Uint8List? masterKey,
+    SqlCipherPragmaPolicy pragmaPolicy = const SqlCipherPragmaPolicy(),
+  }) => LocalVaultStore(
+    driver: createPlatformSqlCipherVaultDriver(
+      baseDirectoryPath: baseDirectoryPath,
+      keyStorage: keyStorage,
+      masterKey: masterKey,
+      pragmaPolicy: pragmaPolicy,
+    ),
+  );
+
+  static bool get isNativeSqlCipherSupported => isDriftSqlCipherSupported;
 
   static const String localDeviceNamespace =
       EncryptedCacheStore.localDeviceNamespace;
