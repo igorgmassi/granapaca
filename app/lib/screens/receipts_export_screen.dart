@@ -410,39 +410,99 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                     else
                       Card(
                         color: tokens.mata.withValues(alpha: 0.12),
-                        child: ListTile(
-                          leading: Icon(
-                            Icons.verified_user_outlined,
-                            color: tokens.mata,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: GranaSpacing.md,
+                            vertical: GranaSpacing.sm,
                           ),
-                          title: const Text(
-                            'Leitura de itens de NFC-e autorizada',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            state.isLocalDeviceMode
-                                ? 'Dados permanecem cifrados apenas neste aparelho.'
-                                : 'Dados permanecem apenas na sua instância.',
-                          ),
-                          trailing: TextButton(
-                            onPressed: state.revokeReceiptConsent,
-                            child: const Text('Revogar'),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final stackAction =
+                                  MediaQuery.textScalerOf(context).scale(1.0) >=
+                                      1.5 ||
+                                  constraints.maxWidth < 340;
+                              final info = Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Leitura de itens de NFC-e autorizada',
+                                    style: TextStyle(
+                                      fontFamily: granaBrandFontFamily,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    state.isLocalDeviceMode
+                                        ? 'Dados permanecem cifrados apenas neste aparelho.'
+                                        : 'Dados permanecem apenas na sua instância.',
+                                    style: TextStyle(
+                                      fontFamily: granaUiFontFamily,
+                                      fontSize: 13,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              );
+                              final revokeBtn = TextButton(
+                                onPressed: state.revokeReceiptConsent,
+                                child: const Text('Revogar'),
+                              );
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: Icon(
+                                      Icons.verified_user_outlined,
+                                      color: tokens.mata,
+                                    ),
+                                  ),
+                                  const SizedBox(width: GranaSpacing.md),
+                                  Expanded(
+                                    child: stackAction
+                                        ? Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              info,
+                                              const SizedBox(
+                                                height: GranaSpacing.xs,
+                                              ),
+                                              revokeBtn,
+                                            ],
+                                          )
+                                        : Row(
+                                            children: [
+                                              Expanded(child: info),
+                                              const SizedBox(
+                                                width: GranaSpacing.sm,
+                                              ),
+                                              revokeBtn,
+                                            ],
+                                          ),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                         ),
                       ),
-                    const SizedBox(height: GranaSpacing.xl),
+                    const SizedBox(height: GranaSpacing.lg),
 
-                    // NFC-e XML / QR URL section
                     Text(
                       'Ler nota fiscal (NFC-e)',
                       style: textTheme.titleMedium?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    const SizedBox(height: GranaSpacing.xs),
+                    const _NfceQrGuideCard(),
                     const SizedBox(height: GranaSpacing.sm),
                     Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(GranaSpacing.lg),
+                        padding: const EdgeInsets.all(GranaSpacing.md),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -460,18 +520,39 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                             const SizedBox(height: GranaSpacing.sm),
                             Wrap(
                               key: const Key('nfce_multi_uf_badges'),
-                              spacing: 6,
-                              runSpacing: 6,
+                              spacing: 8,
+                              runSpacing: 8,
                               children: [
                                 for (final uf in supportedNfceUfs)
                                   ChoiceChip(
                                     key: Key('nfce_uf_chip_$uf'),
-                                    label: Text(
-                                      uf,
-                                      style: const TextStyle(
-                                        fontFamily: granaUiFontFamily,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.padded,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 10,
+                                    ),
+                                    label: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 26,
+                                        minHeight: 20,
+                                      ),
+                                      child: Center(
+                                        widthFactor: 1.0,
+                                        heightFactor: 1.0,
+                                        child: Semantics(
+                                          label:
+                                              'Carregar exemplo de NFC-e de $uf',
+                                          excludeSemantics: true,
+                                          child: Text(
+                                            uf,
+                                            style: const TextStyle(
+                                              fontFamily: granaUiFontFamily,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                     selected: _selectedSampleUf == uf,
@@ -490,7 +571,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                             TextField(
                               key: const Key('nfce_input_field'),
                               controller: _nfceController,
-                              maxLines: 5,
+                              maxLines: 3,
                               decoration: const InputDecoration(
                                 labelText: 'XML da NFC-e ou URL do QR Code',
                                 hintText: 'Cole o XML ou link do QR Code',
@@ -600,12 +681,16 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                       ],
                                     ),
                                   ),
-                                  if (_parsedReceipt!.totalCents > 0)
-                                    MoneyText(
-                                      cents: _parsedReceipt!.totalCents,
-                                      hideValues: state.hideValues,
-                                      style: tokens.valorGrande,
+                                  if (_parsedReceipt!.totalCents > 0) ...[
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: MoneyText(
+                                        cents: _parsedReceipt!.totalCents,
+                                        hideValues: state.hideValues,
+                                        style: tokens.valorGrande,
+                                      ),
                                     ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: GranaSpacing.md),
@@ -759,7 +844,7 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                       ),
                     ],
 
-                    const SizedBox(height: GranaSpacing.xl),
+                    const SizedBox(height: GranaSpacing.lg),
 
                     // Annual IRPF Dossier section (ORD-0005 Block 6)
                     _IrpfDossierCard(
@@ -767,19 +852,21 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                       onExport: (fmt) => _generateIrpfExport(state, fmt),
                     ),
 
-                    const SizedBox(height: GranaSpacing.xl),
+                    const SizedBox(height: GranaSpacing.lg),
 
-                    // Export & Import section
                     Text(
                       'Exportação e importação',
                       style: textTheme.titleMedium?.copyWith(
+                        fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    const SizedBox(height: GranaSpacing.xs),
+                    const _StatementDownloadGuideCard(),
                     const SizedBox(height: GranaSpacing.sm),
                     Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(GranaSpacing.lg),
+                        padding: const EdgeInsets.all(GranaSpacing.md),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -790,11 +877,12 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                               'celular no modo local) ou importe extratos '
                               'OFX/CSV do seu banco.',
                               style: TextStyle(
+                                fontFamily: granaUiFontFamily,
                                 fontSize: 13,
                                 color: scheme.onSurfaceVariant,
                               ),
                             ),
-                            const SizedBox(height: GranaSpacing.md),
+                            const SizedBox(height: GranaSpacing.sm),
                             Wrap(
                               spacing: GranaSpacing.sm,
                               runSpacing: GranaSpacing.sm,
@@ -829,13 +917,16 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                             ),
                             if (_exportPreview != null) ...[
                               const SizedBox(height: GranaSpacing.lg),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                runSpacing: 4,
                                 children: [
                                   Text(
                                     'Prévia: $_exportFormatLabel',
                                     style: textTheme.labelLarge?.copyWith(
+                                      fontFamily: granaBrandFontFamily,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -1144,7 +1235,34 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
                           'aparelho (salvo cifrado).'
                     : 'Cole um trecho OFX ou CSV para importar na sua '
                           'instância self-hosted.',
-                style: const TextStyle(fontSize: 13),
+                style: const TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: GranaSpacing.sm),
+              Container(
+                key: const Key('import_dialog_quick_tip'),
+                padding: const EdgeInsets.all(GranaSpacing.sm),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(GranaRadius.field),
+                  border: Border.fromBorderSide(
+                    granaLuxuryBorderSide(Theme.of(context).colorScheme),
+                  ),
+                ),
+                child: Text(
+                  'Passo rápido: no app ou site do banco, exporte o extrato '
+                  'em OFX ou CSV, abra o arquivo, copie todo o texto e cole '
+                  'abaixo. Toque em "Pré-visualizar" para conferir antes de '
+                  'importar.',
+                  style: TextStyle(
+                    fontFamily: granaUiFontFamily,
+                    fontSize: 12,
+                    height: 1.38,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
               if (accounts.length > 1) ...[
                 const SizedBox(height: GranaSpacing.md),
@@ -1370,18 +1488,33 @@ class _IrpfDossierCard extends StatelessWidget {
             ),
             const SizedBox(height: GranaSpacing.sm),
             Wrap(
-              spacing: 6,
-              runSpacing: 6,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 for (final y in years)
                   ChoiceChip(
                     key: Key('irpf_year_chip_$y'),
-                    label: Text(
-                      '$y',
-                      style: const TextStyle(
-                        fontFamily: granaUiFontFamily,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 10,
+                    ),
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 20,
+                      ),
+                      child: Center(
+                        widthFactor: 1.0,
+                        heightFactor: 1.0,
+                        child: Text(
+                          '$y',
+                          style: const TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ),
                     selected: state.selectedIrpfYear == y,
@@ -1483,10 +1616,12 @@ class _IrpfDossierCard extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          MoneyText(
-                            cents: item.amountCents,
-                            hideValues: state.hideValues,
-                            style: tokens.valorLinha.copyWith(fontSize: 13),
+                          Flexible(
+                            child: MoneyText(
+                              cents: item.amountCents,
+                              hideValues: state.hideValues,
+                              style: tokens.valorLinha.copyWith(fontSize: 13),
+                            ),
                           ),
                         ],
                       ),
@@ -1627,6 +1762,254 @@ class _IrpfSummaryStat extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _NfceQrGuideCard extends StatelessWidget {
+  const _NfceQrGuideCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    const steps = [
+      (
+        number: '1',
+        title: 'Ache o QR Code na notinha',
+        description:
+            'Procure o quadrado pontilhado no rodapé do cupom fiscal.',
+      ),
+      (
+        number: '2',
+        title: 'Leia o QR e copie o link',
+        description:
+            'Aponte a câmera do celular para o QR Code e copie o endereço (URL).',
+      ),
+      (
+        number: '3',
+        title: 'Cole e toque em "Analisar nota"',
+        description:
+            'Cole o link (ou XML da nota) no campo abaixo e toque em "Analisar nota".',
+      ),
+      (
+        number: '4',
+        title: 'Divida os itens em 1 toque',
+        description:
+            'O app separa loja, estado e itens para dividir seu gasto na hora.',
+      ),
+    ];
+
+    return Card(
+      key: const Key('nfce_qr_guided_card'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: GranaSpacing.md,
+          vertical: GranaSpacing.sm + 2,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Como ler o QR Code de uma NFC-e sem complicação',
+              style: textTheme.titleSmall?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.xs + 2),
+            _ResponsiveStepGrid(steps: steps),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatementDownloadGuideCard extends StatelessWidget {
+  const _StatementDownloadGuideCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    const steps = [
+      (
+        number: '1',
+        title: 'Abra o app ou site do banco',
+        description: 'Entre na conta corrente ou na fatura do cartão.',
+      ),
+      (
+        number: '2',
+        title: 'Vá em Extrato > Exportar',
+        description:
+            'Escolha o mês desejado e toque em "Exportar" ou "Baixar".',
+      ),
+      (
+        number: '3',
+        title: 'Prefira OFX (ou CSV)',
+        description:
+            'OFX já vem pronto; se só existir CSV, baixe o CSV mesmo.',
+      ),
+      (
+        number: '4',
+        title: 'Toque em "Importar OFX / CSV"',
+        description:
+            'Cole o texto do arquivo, clique em "Pré-visualizar" e confirme.',
+      ),
+    ];
+
+    return Card(
+      key: const Key('statement_download_guided_card'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: GranaSpacing.md,
+          vertical: GranaSpacing.sm + 2,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Como baixar o extrato (CSV ou OFX) no app do banco',
+              style: textTheme.titleSmall?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.xs + 2),
+            _ResponsiveStepGrid(steps: steps),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResponsiveStepGrid extends StatelessWidget {
+  const _ResponsiveStepGrid({required this.steps});
+
+  final List<({String number, String title, String description})> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useTwoCols = constraints.maxWidth >= 680 && textScale < 1.5;
+        if (!useTwoCols) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (idx, step) in steps.indexed) ...[
+                if (idx > 0) const SizedBox(height: GranaSpacing.sm),
+                _ReceiptGuideStep(
+                  number: step.number,
+                  title: step.title,
+                  description: step.description,
+                ),
+              ],
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < steps.length; i += 2) ...[
+              if (i > 0) const SizedBox(height: GranaSpacing.sm),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _ReceiptGuideStep(
+                      number: steps[i].number,
+                      title: steps[i].title,
+                      description: steps[i].description,
+                    ),
+                  ),
+                  const SizedBox(width: GranaSpacing.md),
+                  Expanded(
+                    child: i + 1 < steps.length
+                        ? _ReceiptGuideStep(
+                            number: steps[i + 1].number,
+                            title: steps[i + 1].title,
+                            description: steps[i + 1].description,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ReceiptGuideStep extends StatelessWidget {
+  const _ReceiptGuideStep({
+    required this.number,
+    required this.title,
+    required this.description,
+  });
+
+  final String number;
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      container: true,
+      label: 'Passo $number: $title. $description',
+      child: ExcludeSemantics(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 13,
+              backgroundColor: scheme.primaryContainer,
+              child: Text(
+                number,
+                style: TextStyle(
+                  fontFamily: granaBrandFontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+            ),
+            const SizedBox(width: GranaSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontFamily: granaBrandFontFamily,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 13,
+                      height: 1.38,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
