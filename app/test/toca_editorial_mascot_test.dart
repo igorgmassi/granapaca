@@ -49,14 +49,14 @@ void main() {
   group('Toca Editorial theme tokens & Option 1 brand mark', () {
     test('light and dark schemes and typography match Toca Editorial tokens', () {
       expect(granaLightColorScheme.surface, const Color(0xFFF6F6F8));
-      expect(granaLightColorScheme.primary, const Color(0xFFE84E10));
+      expect(granaLightColorScheme.primary, const Color(0xFFA84C19));
       expect(granaLightColorScheme.onSurface, const Color(0xFF111114));
       expect(granaLightColorScheme.surfaceDim, const Color(0xFFEAEAEF));
       expect(granaLightColorScheme.surfaceBright, const Color(0xFFFFFFFF));
       expect(granaLightColorScheme.inverseSurface, const Color(0xFF141417));
       expect(granaLightColorScheme.onInverseSurface, const Color(0xFFFAFAFA));
       expect(granaLightColorScheme.inversePrimary, const Color(0xFFFF6B2B));
-      expect(granaLightColorScheme.surfaceTint, const Color(0xFFE84E10));
+      expect(granaLightColorScheme.surfaceTint, const Color(0xFFA84C19));
       expect(GranaTokens.light.mata, const Color(0xFF12805C));
 
       expect(granaDarkColorScheme.surface, const Color(0xFF09090B));
@@ -67,7 +67,7 @@ void main() {
       expect(granaDarkColorScheme.surfaceBright, const Color(0xFF2A2A30));
       expect(granaDarkColorScheme.inverseSurface, const Color(0xFFFAFAFA));
       expect(granaDarkColorScheme.onInverseSurface, const Color(0xFF111114));
-      expect(granaDarkColorScheme.inversePrimary, const Color(0xFFE84E10));
+      expect(granaDarkColorScheme.inversePrimary, const Color(0xFFA84C19));
       expect(granaDarkColorScheme.surfaceTint, const Color(0xFFFF6B2B));
       expect(GranaTokens.dark.mata, const Color(0xFF34D399));
 
