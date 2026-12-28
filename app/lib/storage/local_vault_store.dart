@@ -368,6 +368,7 @@ abstract class VaultDriver {
   SqlCipherPragmaPolicy get pragmaPolicy;
   bool get isPersistent;
   bool get hasUnlockedSession;
+  bool get isSqlCipherBacked => false;
 
   Future<bool> exists(String namespace);
 
@@ -390,6 +391,12 @@ abstract class VaultDriver {
   Future<void> deleteNamespace(String namespace);
 
   void lockInMemory();
+
+  Future<bool> unlockWithPin(String pin) async => true;
+
+  Future<void> deleteAllNamespaces() async {}
+
+  Future<void> close() async {}
 }
 
 /// Web and ephemeral fallback driver holding indexed records strictly in RAM
@@ -499,6 +506,9 @@ class InMemoryVaultDriver implements VaultDriver {
   }
 
   @override
+  bool get isSqlCipherBacked => false;
+
+  @override
   void lockInMemory() {
     for (final index in _indexes.values) {
       index.clear();
@@ -506,6 +516,22 @@ class InMemoryVaultDriver implements VaultDriver {
     _indexes.clear();
     _unlocked = false;
   }
+
+  @override
+  Future<bool> unlockWithPin(String pin) async {
+    _unlocked = true;
+    return true;
+  }
+
+  @override
+  Future<void> deleteAllNamespaces() async {
+    _bundles.clear();
+    _indexes.clear();
+    _unlocked = true;
+  }
+
+  @override
+  Future<void> close() async {}
 }
 
 /// Authenticated encrypted indexed vault driver storing isolated `.db` files
@@ -599,6 +625,7 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
     }
   }
 
+  @override
   Future<bool> unlockWithPin(String pin) async {
     final raw = await _keyStorage.readBytes(wrappedDekKey);
     if (raw == null || raw.isEmpty) return true;
@@ -795,6 +822,9 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
   }
 
   @override
+  bool get isSqlCipherBacked => false;
+
+  @override
   void lockInMemory() {
     PureCrypto.zeroBytes(_masterKey);
     _masterKey = null;
@@ -803,6 +833,15 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
     }
     _indexes.clear();
   }
+
+  @override
+  Future<void> deleteAllNamespaces() async {
+    await _storage.deleteAll();
+    lockInMemory();
+  }
+
+  @override
+  Future<void> close() async {}
 }
 
 /// Vault driver backed by an existing [EncryptedCacheStore] instance so
@@ -1040,6 +1079,9 @@ class EncryptedCacheVaultDriver implements VaultDriver {
   }
 
   @override
+  bool get isSqlCipherBacked => false;
+
+  @override
   void lockInMemory() {
     _memoryLocked = true;
     for (final index in _indexes.values) {
@@ -1047,6 +1089,25 @@ class EncryptedCacheVaultDriver implements VaultDriver {
     }
     _indexes.clear();
   }
+
+  @override
+  Future<bool> unlockWithPin(String pin) async {
+    if (!_cache.hasUnlockedKeyInMemory && await _cache.hasPinWrappedKey()) {
+      final ok = await _cache.unlockWithPin(pin);
+      if (!ok) return false;
+    }
+    _memoryLocked = false;
+    return true;
+  }
+
+  @override
+  Future<void> deleteAllNamespaces() async {
+    _indexes.clear();
+    _memoryLocked = false;
+  }
+
+  @override
+  Future<void> close() async {}
 }
 
 /// SQLCipher-ready local vault store providing strict namespace isolation,
@@ -1088,6 +1149,22 @@ class LocalVaultStore {
       pragmaPolicy: pragmaPolicy,
     ),
   );
+
+  factory LocalVaultStore.defaultForPlatform(
+    EncryptedCacheStore legacyCache, {
+    bool? nativeSqlCipherSupported,
+    String? baseDirectoryPath,
+    CacheStorage? keyStorage,
+  }) {
+    final useSqlCipher = nativeSqlCipherSupported ?? isNativeSqlCipherSupported;
+    if (useSqlCipher) {
+      return LocalVaultStore.sqlCipher(
+        baseDirectoryPath: baseDirectoryPath,
+        keyStorage: keyStorage,
+      );
+    }
+    return LocalVaultStore.attachedToEncryptedCache(legacyCache);
+  }
 
   static bool get isNativeSqlCipherSupported => isDriftSqlCipherSupported;
 
@@ -1221,6 +1298,10 @@ class LocalVaultStore {
 
   Future<void> wipeNamespace(String namespace) =>
       driver.deleteNamespace(namespace);
+
+  Future<void> wipeAll() => driver.deleteAllNamespaces();
+
+  Future<bool> unlockWithPin(String pin) => driver.unlockWithPin(pin);
 
   void lockInMemory() => driver.lockInMemory();
 }

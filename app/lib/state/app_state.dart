@@ -263,6 +263,28 @@ class AppState extends ChangeNotifier {
   final GranaPaCaApiClient _apiClient;
   final EncryptedCacheStore _encryptedCache;
   final AppLockController _appLock;
+  Future<void> Function(String pin)? _vaultPinUnlockHandler;
+  Future<void> Function({required bool serverOnly})? _vaultWipeHandler;
+
+  void registerVaultLifecycle({
+    required Future<void> Function(String pin) onPinUnlock,
+    required Future<void> Function({required bool serverOnly}) onWipe,
+  }) {
+    _vaultPinUnlockHandler = onPinUnlock;
+    _vaultWipeHandler = onWipe;
+  }
+
+  void clearVaultLifecycle({
+    required Future<void> Function(String pin) onPinUnlock,
+    required Future<void> Function({required bool serverOnly}) onWipe,
+  }) {
+    if (identical(_vaultPinUnlockHandler, onPinUnlock)) {
+      _vaultPinUnlockHandler = null;
+    }
+    if (identical(_vaultWipeHandler, onWipe)) {
+      _vaultWipeHandler = null;
+    }
+  }
 
   late AppMode _mode;
   String? _serverUrl;
@@ -857,6 +879,10 @@ class AppState extends ChangeNotifier {
     } else {
       unawaited(_encryptedCache.wipeAll());
     }
+    final wipeHandler = _vaultWipeHandler;
+    if (wipeHandler != null) {
+      unawaited(wipeHandler(serverOnly: _hasLocalVault));
+    }
     unawaited(_preferences.writeHasActiveServerProfile(false));
     notifyListeners();
   }
@@ -866,6 +892,7 @@ class AppState extends ChangeNotifier {
   /// disables PIN lock, and starts a clean local workspace.
   Future<void> resetLocalVaultAfterForgottenPin() async {
     await _encryptedCache.wipeAll();
+    await (_vaultWipeHandler?.call(serverOnly: false) ?? Future<void>.value());
     _hasLocalVault = false;
     await _appLock.resetAndDisable();
     await startLocalDeviceMode();
@@ -905,7 +932,9 @@ class AppState extends ChangeNotifier {
     required bool shouldRestoreLocal,
   }) async {
     try {
-      await _encryptedCache.unlockWithPin(pin);
+      final cacheUnlocked = await _encryptedCache.unlockWithPin(pin);
+      if (!cacheUnlocked) return;
+      await (_vaultPinUnlockHandler?.call(pin) ?? Future<void>.value());
       if (shouldRestoreServer) {
         _serverMemoryClearedOnLock = false;
         if (!isAuthenticated && !_isOffline) {
@@ -2117,6 +2146,7 @@ class AppState extends ChangeNotifier {
     _clearServerSessionData();
     await _appLock.resetAndDisable();
     await _encryptedCache.wipeAll();
+    await (_vaultWipeHandler?.call(serverOnly: false) ?? Future<void>.value());
     _hasLocalVault = false;
     await _preferences.writeHasActiveServerProfile(false);
     notifyListeners();
@@ -2138,6 +2168,7 @@ class AppState extends ChangeNotifier {
     _clearServerSessionData();
     await _appLock.resetAndDisable();
     await _encryptedCache.wipeAll();
+    await (_vaultWipeHandler?.call(serverOnly: false) ?? Future<void>.value());
     _hasLocalVault = false;
     await _preferences.writeHasActiveServerProfile(false);
     notifyListeners();

@@ -309,6 +309,9 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
   @override
   bool get hasUnlockedSession => _masterKey != null;
 
+  @override
+  bool get isSqlCipherBacked => true;
+
   Directory _resolveBaseDirectory() {
     final explicit = _explicitBaseDirectory;
     if (explicit != null) return explicit;
@@ -416,6 +419,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     }
   }
 
+  @override
   Future<bool> unlockWithPin(String pin) async {
     final epoch = _sessionEpoch;
     final raw = await _keyStorage.readBytes(wrappedDekKey);
@@ -1578,7 +1582,27 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     }
   }
 
+  @override
+  Future<void> deleteAllNamespaces() async {
+    await close();
+    final dir = _resolveBaseDirectory();
+    if (!await dir.exists()) return;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (name.endsWith('.db') ||
+          name.endsWith('.db-wal') ||
+          name.endsWith('.db-shm') ||
+          name.endsWith('.db-journal')) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   /// Closes all open SQLCipher connections and zeroes the in-memory key.
+  @override
   Future<void> close() async {
     lockInMemory();
     final pending = _namespaceQueue.values.toList(growable: false);
