@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -11,6 +12,7 @@ import 'package:granapaca/storage/cache_storage.dart';
 import 'package:granapaca/storage/encrypted_cache.dart';
 import 'package:granapaca/theme/grana_theme.dart';
 import 'package:granapaca/widgets/nfce_qr_scanner.dart';
+import 'package:granapaca/widgets/nfce_qr_scanner_io.dart';
 import 'package:material_ui/material_ui.dart';
 
 bool _fontsLoadedForEvidence = false;
@@ -368,5 +370,222 @@ void main() {
         );
       },
     );
+  });
+
+  group('Issue #187 — NativeNfceQrScanner', () {
+    const channel = MethodChannel(nfceQrScannerChannelName);
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      registerNfceQrScanner(null);
+    });
+
+    Future<BuildContext> pumpHost(WidgetTester tester) async {
+      late BuildContext captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: granaLightTheme(),
+          home: Builder(
+            builder: (context) {
+              captured = context;
+              return const Scaffold(body: SizedBox.shrink());
+            },
+          ),
+        ),
+      );
+      return captured;
+    }
+
+    test('default scanner on IO is NativeNfceQrScanner and desktop falls back cleanly', () async {
+      registerNfceQrScanner(null);
+      expect(nfceQrScanner, isA<NativeNfceQrScanner>());
+      expect(nfceQrScanner.isSupported, isFalse);
+    });
+
+    testWidgets('returns unsupported on desktop without invoking native channel', (tester) async {
+      var invoked = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        invoked = true;
+        return null;
+      });
+      final context = await pumpHost(tester);
+      final scanner = NativeNfceQrScanner(
+        channel: channel,
+        isMobilePlatform: () => false,
+      );
+
+      final result = await scanner.scan(context);
+      expect(result.status, NfceQrScanStatus.unsupported);
+      expect(result.message, contains('cole no campo acima'));
+      expect(invoked, isFalse);
+    });
+
+    testWidgets('returns scanned payload normalized with GranaTokens colors sent', (tester) async {
+      const sefazUrl =
+          'https://app.sefaz.es.gov.br/ConsultaNFCe/qrcode.aspx?p=32260300000000000000650010000001231000000123|2|1|1|ABC';
+      Map<Object?, Object?>? receivedArgs;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'scanQrCode') {
+          receivedArgs = call.arguments as Map<Object?, Object?>?;
+          return <String, Object?>{
+            'status': 'scanned',
+            'rawValue': '  $sefazUrl  ',
+          };
+        }
+        return null;
+      });
+
+      final context = await pumpHost(tester);
+      final tokens = Theme.of(context).extension<GranaTokens>()!;
+      final scanner = NativeNfceQrScanner(
+        channel: channel,
+        isMobilePlatform: () => true,
+      );
+
+      final result = await scanner.scan(context);
+      expect(result.status, NfceQrScanStatus.scanned);
+      expect(result.isScanned, isTrue);
+      expect(result.rawValue, equals(sefazUrl));
+      expect(receivedArgs?['accentColor'], equals(tokens.accentPillEnd.toARGB32()));
+      expect(receivedArgs?['frameColor'], equals(tokens.accentPillStart.toARGB32()));
+    });
+
+    testWidgets('rejects unsafe scanned payload and reports error', (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        return <String, Object?>{
+          'status': 'scanned',
+          'rawValue': 'javascript:alert(1)',
+        };
+      });
+
+      final context = await pumpHost(tester);
+      final scanner = NativeNfceQrScanner(
+        channel: channel,
+        isMobilePlatform: () => true,
+      );
+
+      final result = await scanner.scan(context);
+      expect(result.status, NfceQrScanStatus.error);
+      expect(result.isScanned, isFalse);
+    });
+
+    testWidgets('handles cancelled, permissionDenied, unsupported, and cancelActiveScan', (tester) async {
+      final methodsCalled = <String>[];
+      final pendingNative = Completer<Map<String, Object?>?>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        methodsCalled.add(call.method);
+        if (call.method == 'scanQrCode') {
+          return pendingNative.future;
+        }
+        return null;
+      });
+
+      final context = await pumpHost(tester);
+      final scanner = NativeNfceQrScanner(
+        channel: channel,
+        isMobilePlatform: () => true,
+      );
+
+      final scanFuture = scanner.scan(context);
+      await tester.pump();
+      scanner.cancelActiveScan();
+      final cancelledResult = await scanFuture;
+      await tester.pump();
+      expect(cancelledResult.status, NfceQrScanStatus.cancelled);
+      expect(methodsCalled, contains('cancelScan'));
+      pendingNative.complete(<String, Object?>{'status': 'scanned', 'rawValue': '32260300000000000000650010000001231000000123'});
+      await tester.pump();
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{
+          'status': 'permission_denied',
+          'message': 'Permissão negada pelo sistema.',
+        };
+      });
+      final deniedResult = await scanner.scan(context);
+      expect(deniedResult.status, NfceQrScanStatus.permissionDenied);
+      expect(deniedResult.message, equals('Permissão negada pelo sistema.'));
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(
+          code: 'permission_denied',
+          message: 'Acesso à câmera bloqueado.',
+        );
+      });
+      final deniedExceptionResult = await scanner.scan(context);
+      expect(deniedExceptionResult.status, NfceQrScanStatus.permissionDenied);
+      expect(deniedExceptionResult.message, equals('Acesso à câmera bloqueado.'));
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw MissingPluginException();
+      });
+      final unsupportedResult = await scanner.scan(context);
+      expect(unsupportedResult.status, NfceQrScanStatus.unsupported);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{'status': 'cancelled'};
+      });
+      final explicitCancel = await scanner.scan(context);
+      expect(explicitCancel.status, NfceQrScanStatus.cancelled);
+    });
+
+    testWidgets('uses scheme primary contrast colors in highContrastDark and cancels prior scan on re-entry', (tester) async {
+      Map<Object?, Object?>? receivedArgs;
+      final firstCompleter = Completer<Map<String, Object?>?>();
+      var callCount = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'scanQrCode') {
+          callCount++;
+          receivedArgs = call.arguments as Map<Object?, Object?>?;
+          if (callCount == 1) {
+            return firstCompleter.future;
+          }
+          return <String, Object?>{'status': 'cancelled'};
+        }
+        return null;
+      });
+
+      late BuildContext hcContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: granaDarkTheme(highContrast: true),
+          home: Builder(
+            builder: (context) {
+              hcContext = context;
+              return const Scaffold(body: SizedBox.shrink());
+            },
+          ),
+        ),
+      );
+      final scheme = Theme.of(hcContext).colorScheme;
+      final scanner = NativeNfceQrScanner(
+        channel: channel,
+        isMobilePlatform: () => true,
+      );
+
+      final firstFuture = scanner.scan(hcContext);
+      await tester.pump();
+      expect(receivedArgs?['accentColor'], equals(scheme.primary.toARGB32()));
+      expect(receivedArgs?['onAccentColor'], equals(scheme.onPrimary.toARGB32()));
+      expect(receivedArgs?['frameColor'], equals(scheme.primary.toARGB32()));
+
+      final secondFuture = scanner.scan(hcContext);
+      final firstResult = await firstFuture;
+      final secondResult = await secondFuture;
+      firstCompleter.complete(const <String, Object?>{'status': 'cancelled'});
+      await tester.pump();
+      expect(firstResult.status, NfceQrScanStatus.cancelled);
+      expect(secondResult.status, NfceQrScanStatus.cancelled);
+    });
   });
 }
