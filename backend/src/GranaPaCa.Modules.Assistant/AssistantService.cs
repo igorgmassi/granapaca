@@ -1533,8 +1533,8 @@ internal sealed partial class AssistantService(
 
             if (metrics.SpentByCategoryCents.TryGetValue("services", out var servicesCents) && servicesCents > 0)
             {
-                Cite($"Serviços e assinaturas ({periodUsed})", servicesCents);
-                sb.Append($" Na categoria Serviços e assinaturas, o total foi {AssistantFormatting.FormatBrl(servicesCents)}.");
+                Cite($"Assinaturas e serviços ({periodUsed})", servicesCents);
+                sb.Append($" Na categoria Assinaturas e serviços, o total foi {AssistantFormatting.FormatBrl(servicesCents)}.");
             }
 
             return (sb.ToString(), cited);
