@@ -12,6 +12,7 @@ import 'screens/server_auth_screen.dart';
 import 'security/app_lock.dart';
 import 'state/app_state.dart';
 import 'state/preferences_store.dart';
+import 'state/vault_and_shared_state.dart';
 import 'storage/encrypted_cache.dart';
 import 'theme/grana_theme.dart';
 import 'widgets/toca_launch_intro.dart';
@@ -60,6 +61,7 @@ class GranaPaCaApp extends StatefulWidget {
 class _GranaPaCaAppState extends State<GranaPaCaApp>
     with WidgetsBindingObserver {
   late final AppState _state;
+  late final VaultAndSharedController _vaultController;
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   String? _lastSessionClearedNotice;
 
@@ -81,6 +83,10 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
       initialLastSyncedAt: widget.initialLastSyncedAt,
     );
     _lastSessionClearedNotice = _state.sessionClearedNotice;
+    _vaultController = VaultAndSharedScope.forState(
+      _state,
+      autoHydrate: false,
+    );
     _state.addListener(_handleStateChange);
     unawaited(_state.initialize());
   }
@@ -102,6 +108,7 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _state.removeListener(_handleStateChange);
+    _vaultController.dispose();
     _state.dispose();
     super.dispose();
   }

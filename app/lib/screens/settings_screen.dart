@@ -1731,11 +1731,10 @@ class _LocalVaultAndGpacaCardBody extends StatelessWidget {
     final isDark = scheme.brightness == Brightness.dark;
     final lastBackup = controller.lastGpacaBackupAtUtc;
     final overdue = controller.isBackupOverdue;
-    final dbName = controller.activeVaultDbFileName;
 
     final statusSubtitle = lastBackup == null
-        ? 'Banco isolado ($dbName) · temp_store = MEMORY · nenhuma cópia .gpaca exportada ainda'
-        : 'Banco isolado ($dbName) · última cópia .gpaca em ${formatFullDate(lastBackup.toLocal())}';
+        ? '${controller.vaultStorageSubtitlePrefix} · nenhuma cópia .gpaca exportada ainda'
+        : '${controller.vaultStorageSubtitlePrefix} · última cópia .gpaca em ${formatFullDate(lastBackup.toLocal())}';
 
     return Padding(
       padding: const EdgeInsets.all(GranaSpacing.lg),
@@ -1770,7 +1769,7 @@ class _LocalVaultAndGpacaCardBody extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          'Cofre local indexado (SQLCipher)',
+                          controller.vaultStorageTitle,
                           style: TextStyle(
                             fontFamily: granaBrandFontFamily,
                             fontSize: 15,

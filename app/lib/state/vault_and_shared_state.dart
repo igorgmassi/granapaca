@@ -8,6 +8,7 @@ import '../finance/planning_queries.dart';
 import '../finance/shared_expenses.dart';
 import '../finance/taxonomy.dart';
 import '../services/local_reminders.dart';
+import '../storage/cache_storage.dart';
 import '../storage/encrypted_cache.dart';
 import '../storage/gpaca_backup_codec.dart';
 import '../storage/local_vault_store.dart';
@@ -20,6 +21,14 @@ import 'app_state.dart';
 abstract final class VaultAndSharedScope {
   static final Expando<VaultAndSharedController> _controllers =
       Expando<VaultAndSharedController>('VaultAndSharedController');
+
+  static void attach(AppState state, VaultAndSharedController controller) {
+    final previous = _controllers[state];
+    _controllers[state] = controller;
+    if (previous != null && !identical(previous, controller)) {
+      previous.dispose();
+    }
+  }
 
   static VaultAndSharedController forState(
     AppState state, {
@@ -41,15 +50,31 @@ class VaultAndSharedController extends ChangeNotifier {
   VaultAndSharedController(
     this.state, {
     LocalVaultStore? localVaultStore,
+    bool? nativeSqlCipherSupported,
+    String? baseDirectoryPath,
+    CacheStorage? keyStorage,
     DateTime Function()? clock,
-  }) : localVaultStore =
+  }) : _nativeSqlCipherSupported =
+           nativeSqlCipherSupported ??
+           LocalVaultStore.isNativeSqlCipherSupported,
+       _ownsLocalVaultStore = localVaultStore == null,
+       localVaultStore =
            localVaultStore ??
-           LocalVaultStore.attachedToEncryptedCache(state.encryptedCache),
+           LocalVaultStore.defaultForPlatform(
+             state.encryptedCache,
+             nativeSqlCipherSupported: nativeSqlCipherSupported,
+             baseDirectoryPath: baseDirectoryPath,
+             keyStorage: keyStorage,
+           ),
        _clock = clock ?? DateTime.now {
     _wasLocked = state.appLock.isLocked;
     _hydratedNamespace = activeNamespace;
     state.appLock.addListener(_handleAppLockChanged);
     state.addListener(_handleAppStateChanged);
+    state.registerVaultLifecycle(
+      onPinUnlock: _handlePinUnlocked,
+      onWipe: _handleWipeRequested,
+    );
   }
 
   static const String demoShowcaseNamespace = 'demo://showcase';
@@ -58,6 +83,8 @@ class VaultAndSharedController extends ChangeNotifier {
 
   final AppState state;
   final LocalVaultStore localVaultStore;
+  final bool _nativeSqlCipherSupported;
+  final bool _ownsLocalVaultStore;
   final DateTime Function() _clock;
   final VaultMigrationService _migrationService = const VaultMigrationService();
 
@@ -96,6 +123,30 @@ class VaultAndSharedController extends ChangeNotifier {
 
   String get activeVaultDbFileName =>
       LocalVaultStore.fileKeyForNamespace(activeNamespace);
+
+  bool get usesNativeSqlCipher =>
+      _nativeSqlCipherSupported && localVaultStore.driver.isSqlCipherBacked;
+
+  String get vaultStorageTitle {
+    if (usesNativeSqlCipher) return 'Cofre local indexado (SQLCipher)';
+    if (!_nativeSqlCipherSupported) {
+      return 'Armazenamento cifrado no navegador';
+    }
+    if (localVaultStore.driver is InMemoryVaultDriver) {
+      return 'Cofre local em memória';
+    }
+    return 'Cofre local cifrado (arquivo)';
+  }
+
+  String get vaultStorageSubtitlePrefix {
+    if (usesNativeSqlCipher) {
+      return 'Banco isolado ($activeVaultDbFileName) · temp_store = MEMORY';
+    }
+    if (!_nativeSqlCipherSupported) {
+      return 'Armazenamento cifrado local do navegador';
+    }
+    return 'Armazenamento isolado ($activeVaultDbFileName)';
+  }
 
   bool get isBackupOverdue {
     final today = state.effectiveDataset.today;
@@ -136,10 +187,34 @@ class VaultAndSharedController extends ChangeNotifier {
       final drv = localVaultStore.driver;
       if (drv is InMemoryVaultDriver) {
         drv.unlockInMemory();
+        unawaited(ensureHydrated(force: true));
+      } else if (!drv.isSqlCipherBacked || drv.hasUnlockedSession) {
+        unawaited(ensureHydrated(force: true));
       }
-      unawaited(ensureHydrated(force: true));
     }
     _wasLocked = nowLocked;
+  }
+
+  Future<void> _handlePinUnlocked(String pin) async {
+    if (_disposed) return;
+    final unlocked = await localVaultStore.unlockWithPin(pin);
+    if (unlocked && !_disposed && !state.appLock.isLocked) {
+      await ensureHydrated(force: true);
+    }
+  }
+
+  Future<void> _handleWipeRequested({required bool serverOnly}) async {
+    if (serverOnly) {
+      final url = state.serverUrl?.trim();
+      if (url != null && url.isNotEmpty) {
+        await localVaultStore.wipeNamespace(url);
+      }
+    } else {
+      await localVaultStore.wipeAll();
+    }
+    if (_disposed) return;
+    _clearInMemoryExtensions(nextNamespace: activeNamespace);
+    _safeNotifyListeners();
   }
 
   void _handleAppStateChanged() {
@@ -166,15 +241,37 @@ class VaultAndSharedController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  @override
-  void dispose() {
+  void _detachListeners() {
     _disposed = true;
+    state.clearVaultLifecycle(
+      onPinUnlock: _handlePinUnlocked,
+      onWipe: _handleWipeRequested,
+    );
     try {
       state.appLock.removeListener(_handleAppLockChanged);
     } catch (_) {}
     try {
       state.removeListener(_handleAppStateChanged);
     } catch (_) {}
+  }
+
+  Future<void> disposeAsync() async {
+    if (!_disposed) {
+      _detachListeners();
+      super.dispose();
+    }
+    if (_ownsLocalVaultStore) {
+      await localVaultStore.driver.close();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _detachListeners();
+    if (_ownsLocalVaultStore) {
+      unawaited(localVaultStore.driver.close());
+    }
     super.dispose();
   }
 
@@ -227,12 +324,14 @@ class VaultAndSharedController extends ChangeNotifier {
         targetVault: localVaultStore,
         namespace: targetNamespace,
       );
+      if (_disposed) return;
       _lastMigrationResult = migration;
       if (migration.status != VaultMigrationStatus.noLegacySnapshot) {
         changed = true;
       }
 
       final bundle = await localVaultStore.loadBundle(targetNamespace);
+      if (_disposed) return;
       if (bundle != null) {
         final rawShared = bundle.extensions[_extSharedExpenses];
         if (rawShared != null) {
