@@ -866,9 +866,53 @@ Map<String, dynamic> txSplitToJson(TxSplit split) => {
   'essentiality': split.essentiality?.name,
 };
 
+final RegExp _isoCivilDatePrefix = RegExp(
+  r'^([+-]?\d{4,6})-?(\d{2})-?(\d{2})(?:$|[T\s])',
+);
+
+DateTime normalizeTransactionDate(DateTime date) =>
+    DateTime(date.year, date.month, date.day);
+
+String formatTransactionDate(DateTime date) {
+  final year = date.year.toString().padLeft(4, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  return '$year-$month-$day';
+}
+
+DateTime? tryParseTransactionDate(String raw) {
+  final trimmed = raw.trim();
+  final parsed = DateTime.tryParse(trimmed);
+  if (parsed == null) return null;
+  final match = _isoCivilDatePrefix.firstMatch(trimmed);
+  if (match != null) {
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    final candidate = DateTime(year, month, day);
+    if (candidate.year == year &&
+        candidate.month == month &&
+        candidate.day == day) {
+      return candidate;
+    }
+    return null;
+  }
+  return normalizeTransactionDate(parsed);
+}
+
+DateTime parseStrictTransactionDate(String raw) {
+  final parsed = tryParseTransactionDate(raw);
+  if (parsed == null) {
+    throw FormatException('Invalid transaction date', raw);
+  }
+  return parsed;
+}
+
 Transaction transactionFromJson(Map<String, dynamic> json) {
   final rawDate = (json['date'] ?? json['occurredOn'] ?? '').toString();
-  final parsedDate = DateTime.tryParse(rawDate) ?? DateTime.now();
+  final parsedDate =
+      tryParseTransactionDate(rawDate) ??
+      normalizeTransactionDate(DateTime.now());
   final rawTags = (json['tags'] as List<dynamic>?) ?? const [];
   final rawSplits =
       (json['splits'] as List<dynamic>?) ??
@@ -902,7 +946,7 @@ Transaction transactionFromJson(Map<String, dynamic> json) {
   return Transaction(
     id: stableTransactionId(json['id']),
     accountId: (json['accountId'] ?? '').toString(),
-    date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
+    date: parsedDate,
     description: rawDescription.toString(),
     amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
     kind: parseTxKind(rawKind),
@@ -932,7 +976,7 @@ Transaction transactionFromJson(Map<String, dynamic> json) {
 Map<String, dynamic> transactionToJson(Transaction tx) => {
   'id': tx.id,
   'accountId': tx.accountId,
-  'date': tx.date.toIso8601String(),
+  'date': formatTransactionDate(tx.date),
   'description': tx.description,
   'amountCents': tx.amountCents,
   'kind': tx.kind.name,

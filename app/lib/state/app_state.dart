@@ -2208,7 +2208,7 @@ class AppState extends ChangeNotifier {
           final clientMutationId =
               (p['clientMutationId'] as String?) ?? mutation.id;
           final created = await _apiClient.createCashTransaction(
-            date: DateTime.parse(p['date'] as String),
+            date: parseStrictTransactionDate(p['date'] as String),
             description: p['description'] as String,
             amountCents: (p['amountCents'] as num).toInt(),
             category: parseSpendingCategory(p['category'] as String?),
@@ -3607,7 +3607,7 @@ class AppState extends ChangeNotifier {
           localTxId: tx.id,
           payload: {
             'clientMutationId': clientMutationId,
-            'date': normalizedDate.toIso8601String(),
+            'date': formatTransactionDate(normalizedDate),
             'description': cleanedDesc,
             'amountCents': amountCents.abs(),
             'category': category?.name,
