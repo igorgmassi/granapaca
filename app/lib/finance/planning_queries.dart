@@ -1187,7 +1187,9 @@ Transaction _parseServerBackupTransaction(
   final rawDate =
       (original['occurredOn'] ?? original['date'] ?? raw['occurredOn'] ?? '')
           .toString();
-  final parsedDate = DateTime.tryParse(rawDate) ?? DateTime.now();
+  final parsedDate =
+      tryParseTransactionDate(rawDate) ??
+      normalizeTransactionDate(DateTime.now());
   final rawPaymentMethod =
       (original['paymentMethod'] ?? effective['paymentMethod']) as String?;
   final rawKind = (effective['kind'] ?? original['kind']) as String?;
@@ -1199,7 +1201,7 @@ Transaction _parseServerBackupTransaction(
   return Transaction(
     id: txId,
     accountId: (raw['accountId'] ?? original['accountId'] ?? '').toString(),
-    date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
+    date: parsedDate,
     description:
         (original['description'] ?? effective['description'] ?? '').toString(),
     amountCents:

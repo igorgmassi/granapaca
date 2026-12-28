@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../api/api_models.dart';
 import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
@@ -100,7 +101,7 @@ class VaultRecordBundle {
     extensions: extensions ?? this.extensions,
   );
 
-  String computeIntegrityDigest() {
+  String _computeDigestWithDateFormatter(String Function(DateTime) formatDate) {
     final canonical = StringBuffer()
       ..write('v:$schemaVersion|ns:${snapshot.serverUrl}|')
       ..write('b:${snapshot.banks.length}|a:${snapshot.accounts.length}|')
@@ -112,7 +113,7 @@ class VaultRecordBundle {
       ..write('sp:${snapshot.splitsByTxId.length}|');
     for (final tx in snapshot.transactions) {
       canonical.write(
-        '${tx.id}:${tx.accountId}:${tx.date.toIso8601String()}:${tx.amountCents};',
+        '${tx.id}:${tx.accountId}:${formatDate(tx.date)}:${tx.amountCents};',
       );
     }
     final sortedExtKeys = extensions.keys.toList()..sort();
@@ -123,6 +124,16 @@ class VaultRecordBundle {
       Uint8List.fromList(utf8.encode(canonical.toString())),
     );
     return PureCrypto.toHex(digest);
+  }
+
+  String computeIntegrityDigest() =>
+      _computeDigestWithDateFormatter(formatTransactionDate);
+
+  bool matchesIntegrityDigest(String? expectedDigest) {
+    if (expectedDigest == null) return false;
+    if (expectedDigest == computeIntegrityDigest()) return true;
+    return expectedDigest ==
+        _computeDigestWithDateFormatter((date) => date.toIso8601String());
   }
 
   Map<String, dynamic> toJson({required SqlCipherPragmaPolicy pragmaPolicy}) => {
@@ -184,8 +195,7 @@ class VaultRecordBundle {
       extensions: parsedExtensions,
     );
     final expectedDigest = json['integrityDigest'] as String?;
-    if (expectedDigest == null ||
-        expectedDigest != bundle.computeIntegrityDigest()) {
+    if (!bundle.matchesIntegrityDigest(expectedDigest)) {
       throw const CacheIntegrityException(
         'Falha na verificação PRAGMA integrity_check do cofre local.',
       );
@@ -315,6 +325,44 @@ class VaultTransactionIndex {
   }
 }
 
+List<Transaction> _normalizeTransactions(List<Transaction> transactions) => [
+  for (final tx in transactions) transactionFromJson(transactionToJson(tx)),
+];
+
+VaultRecordBundle _normalizeBundleTransactions(VaultRecordBundle bundle) {
+  final s = bundle.snapshot;
+  final normalizedTransactions = _normalizeTransactions(s.transactions);
+  return VaultRecordBundle(
+    snapshot: CachedSnapshot(
+      serverUrl: s.serverUrl,
+      lastSyncedAt: s.lastSyncedAt,
+      syncCursor: s.syncCursor,
+      banks: s.banks,
+      accounts: s.accounts,
+      transactions: normalizedTransactions,
+      bills: s.bills,
+      connections: s.connections,
+      rules: s.rules,
+      adjustments: s.adjustments,
+      alerts: s.alerts,
+      transactionUuidById: s.transactionUuidById,
+      pendingOutbox: s.pendingOutbox,
+      budgets: s.budgets,
+      goals: s.goals,
+      spendingAlertRules: s.spendingAlertRules,
+      receiptConsentAccepted: s.receiptConsentAccepted,
+      splitsByTxId: s.splitsByTxId,
+      profileAnswersJson: s.profileAnswersJson,
+      aiProviderConfig: s.aiProviderConfig,
+    ),
+    schemaVersion: bundle.schemaVersion,
+    updatedAtUtc: bundle.updatedAtUtc,
+    migratedFromLegacy: bundle.migratedFromLegacy,
+    migratedAtUtc: bundle.migratedAtUtc,
+    extensions: bundle.extensions,
+  );
+}
+
 /// Abstract SQLCipher-ready vault driver contract (ADR-031).
 abstract class VaultDriver {
   SqlCipherPragmaPolicy get pragmaPolicy;
@@ -394,9 +442,12 @@ class InMemoryVaultDriver implements VaultDriver {
     VaultRecordBundle bundle,
   ) async {
     final ns = LocalVaultStore.normalizeNamespace(namespace);
+    final normalizedBundle = _normalizeBundleTransactions(bundle);
     _unlocked = true;
-    _bundles[ns] = bundle;
-    _indexes[ns] = VaultTransactionIndex(bundle.snapshot.transactions);
+    _bundles[ns] = normalizedBundle;
+    _indexes[ns] = VaultTransactionIndex(
+      normalizedBundle.snapshot.transactions,
+    );
   }
 
   @override
@@ -691,7 +742,9 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
       await _storage.writeBytes(stagingKey, sealed);
       await _storage.writeBytes(fileKey, sealed);
       await _storage.delete(stagingKey);
-      _indexes[ns] = VaultTransactionIndex(bundle.snapshot.transactions);
+      _indexes[ns] = VaultTransactionIndex(
+        _normalizeTransactions(bundle.snapshot.transactions),
+      );
     } finally {
       PureCrypto.zeroBytes(plaintext);
     }
@@ -874,8 +927,7 @@ class EncryptedCacheVaultDriver implements VaultDriver {
       extensions: parsedExtensions,
     );
     final expectedDigest = rawMeta['integrityDigest'] as String?;
-    if (expectedDigest == null ||
-        expectedDigest != bundle.computeIntegrityDigest()) {
+    if (!bundle.matchesIntegrityDigest(expectedDigest)) {
       throw const CacheIntegrityException(
         'Falha na verificação PRAGMA integrity_check do cofre local.',
       );
@@ -939,7 +991,9 @@ class EncryptedCacheVaultDriver implements VaultDriver {
 
     await _cache.saveSnapshot(carrier, fileKey: fileKey);
     _memoryLocked = false;
-    _indexes[ns] = VaultTransactionIndex(bundle.snapshot.transactions);
+    _indexes[ns] = VaultTransactionIndex(
+      _normalizeTransactions(bundle.snapshot.transactions),
+    );
   }
 
   Future<VaultTransactionIndex?> _ensureIndex(String namespace) async {

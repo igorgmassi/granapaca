@@ -982,8 +982,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
       );
 
       final expectedDigest = meta[_metaIntegrityDigest];
-      if (expectedDigest == null ||
-          expectedDigest != bundle.computeIntegrityDigest()) {
+      if (!bundle.matchesIntegrityDigest(expectedDigest)) {
         throw const CacheIntegrityException(
           'Falha na verificação PRAGMA integrity_check do cofre local.',
         );
@@ -1186,7 +1185,7 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
           Variable.withInt(tx.id),
           Variable.withInt(i),
           Variable.withString(tx.accountId),
-          Variable.withString(tx.date.toIso8601String()),
+          Variable.withString(formatTransactionDate(tx.date)),
           Variable.withInt(tx.date.microsecondsSinceEpoch),
           Variable.withString(tx.description),
           Variable.withString(merchantKeyFor(tx.description)),
