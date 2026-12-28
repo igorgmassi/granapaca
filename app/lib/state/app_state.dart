@@ -2890,6 +2890,7 @@ class AppState extends ChangeNotifier {
         adjustments: _adjustments,
         accountsById: accountsById,
         splitsByTxId: _splitsByTxId,
+        cnpjByTxId: _nfceCnpjByTxId,
       ),
     );
     _effectiveDataset = Dataset(
@@ -2944,10 +2945,19 @@ class AppState extends ChangeNotifier {
   }
 
   int ruleMatchCount(UserRule rule) {
+    final ruleCnpj = normalizeCnpj(rule.matchCnpj);
     final ruleKey = merchantKeyFor(rule.merchantKey);
-    if (ruleKey.isEmpty) return 0;
+    if (ruleCnpj == null && ruleKey.isEmpty) return 0;
     return _dataset.transactions
-        .where((t) => merchantKeyFor(t.description).contains(ruleKey))
+        .where(
+          (t) => ruleMatchesTransaction(
+            rule,
+            merchantKey: merchantKeyFor(t.description),
+            transactionCnpj:
+                normalizeCnpj(_nfceCnpjByTxId[t.id]) ??
+                extractCnpjFromText(t.description),
+          ),
+        )
         .length;
   }
 
@@ -5995,6 +6005,7 @@ class AppState extends ChangeNotifier {
         detectRepeatedCorrectionRuleSuggestions(
           effectiveTransactions: _effectiveTransactions,
           existingRules: _rules,
+          cnpjByTxId: _nfceCnpjByTxId,
           dismissedSuggestionKeys: _dismissedRuleSuggestionKeys,
         );
     return source
@@ -6005,15 +6016,20 @@ class AppState extends ChangeNotifier {
   /// Creates an active user rule in 1 tap from a repeated-correction suggestion.
   UserRule? applyRepeatedCorrectionRuleSuggestion(RuleSuggestionItem item) {
     if (!canEditTransactions) return null;
-    final resolvedMerchantKey =
+    final normalizedCnpj = normalizeCnpj(item.matchCnpj);
+    final normalizedMerchant =
         (item.merchantNormalized != null &&
             item.merchantNormalized!.trim().isNotEmpty)
         ? item.merchantNormalized!.trim()
-        : merchantKeyFor(item.suggestedName);
-    if (resolvedMerchantKey.isEmpty) return null;
+        : null;
+    final resolvedMerchantKey =
+        normalizedMerchant ??
+        (normalizedCnpj == null ? merchantKeyFor(item.suggestedName) : '');
+    if (resolvedMerchantKey.isEmpty && normalizedCnpj == null) return null;
     final rule = UserRule(
       id: 'user-rule-${_ruleSeq++}',
       merchantKey: resolvedMerchantKey,
+      matchCnpj: normalizedCnpj,
       name: item.suggestedName,
       explanation: item.explanation,
       category: item.category,
@@ -6031,8 +6047,8 @@ class AppState extends ChangeNotifier {
       _enqueueServerMutation(() async {
         try {
           final persisted = await _apiClient.applyRuleSuggestion(
-            matchCnpj: item.matchCnpj,
-            merchantNormalized: item.merchantNormalized,
+            matchCnpj: normalizedCnpj,
+            merchantNormalized: normalizedMerchant,
             category: item.category,
             essentiality: item.essentiality,
             brand: item.brand,
@@ -6069,8 +6085,10 @@ class AppState extends ChangeNotifier {
   /// parsing/split application so the annual IRPF dossier reflects it.
   void recordNfceMetadataForTransaction(int txId, {String? issuerCnpj}) {
     _nfceReceiptTxIds.add(txId);
-    if (issuerCnpj != null && issuerCnpj.trim().isNotEmpty) {
-      _nfceCnpjByTxId[txId] = issuerCnpj.trim();
+    final normalizedCnpj = normalizeCnpj(issuerCnpj);
+    if (normalizedCnpj != null && _nfceCnpjByTxId[txId] != normalizedCnpj) {
+      _nfceCnpjByTxId[txId] = normalizedCnpj;
+      _recompute();
     }
     _serverIrpfDossier = null;
     notifyListeners();

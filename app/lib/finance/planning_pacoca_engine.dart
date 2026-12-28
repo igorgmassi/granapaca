@@ -1569,6 +1569,7 @@ PurchaseSimulationReport simulateInstallmentPurchase({
 List<RuleSuggestionItem> detectRepeatedCorrectionRuleSuggestions({
   required List<EffectiveTransaction> effectiveTransactions,
   required List<UserRule> existingRules,
+  Map<int, String>? cnpjByTxId,
   Set<String> dismissedSuggestionKeys = const {},
   int minOccurrences = 2,
 }) {
@@ -1578,8 +1579,14 @@ List<RuleSuggestionItem> detectRepeatedCorrectionRuleSuggestions({
       .map((r) => merchantKeyFor(r.merchantKey))
       .where((k) => k.isNotEmpty)
       .toList(growable: false);
+  final activeUserRuleCnpjs = existingRules
+      .where((r) => r.isActive && r.layer == RuleLayer.user)
+      .map((r) => normalizeCnpj(r.matchCnpj))
+      .whereType<String>()
+      .toSet();
 
-  bool isCoveredByUserRule(String merchantNorm) {
+  bool isCoveredByUserRule(String merchantNorm, String? txCnpj) {
+    if (txCnpj != null && activeUserRuleCnpjs.contains(txCnpj)) return true;
     for (final rk in activeUserRuleKeys) {
       if (rk == merchantNorm || merchantNorm.contains(rk)) return true;
     }
@@ -1606,7 +1613,10 @@ List<RuleSuggestionItem> detectRepeatedCorrectionRuleSuggestions({
     if (!hasClassAdjustment) continue;
     if (tx.category == null && tx.essentiality == null) continue;
     final mk = merchantKeyFor(tx.original.description);
-    if (mk.isEmpty || isCoveredByUserRule(mk)) continue;
+    final txCnpj =
+        normalizeCnpj(cnpjByTxId?[tx.id]) ??
+        extractCnpjFromText(tx.original.description);
+    if (mk.isEmpty || isCoveredByUserRule(mk, txCnpj)) continue;
     final gKey = (mk, tx.category, tx.essentiality);
     groups.putIfAbsent(gKey, () => []).add(tx);
   }
