@@ -522,7 +522,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.12)
                 : (isDark
                       ? scheme.surfaceContainerHighest
-                      : const Color(0xFFF2F2F6)));
+                      : scheme.surfaceContainer));
       final fg = done
           ? tokens.mata
           : (active ? scheme.primary : scheme.onSurfaceVariant);
@@ -692,7 +692,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
 
     final pillBg = isDark
         ? scheme.surfaceContainerHighest
-        : const Color(0xFFF2F2F6);
+        : scheme.surfaceContainer;
 
     Widget metaPill(String label, {Color? bg, Color? fg}) {
       return Container(
@@ -1403,7 +1403,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                       ? tokens.mata.withValues(alpha: 0.16)
                       : (isDark
                             ? scheme.surfaceContainerHighest
-                            : const Color(0xFFF2F2F6)),
+                            : scheme.surfaceContainer),
                   shape: BoxShape.circle,
                 ),
                 child: Center(
@@ -1462,7 +1462,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
           child: TocaScrollFadeEdge(
             topHeight: 14,
             bottomHeight: 18,
-            color: isDark ? scheme.surface : const Color(0xFFFAF8F5),
+            color: scheme.surface,
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
                 GranaSpacing.lg,
@@ -1940,7 +1940,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                         decoration: BoxDecoration(
                           color: isDark
                               ? scheme.surfaceContainerHighest
-                              : const Color(0xFFF2F2F6),
+                              : scheme.surfaceContainer,
                           shape: BoxShape.circle,
                         ),
                         child: Icon(

@@ -746,48 +746,66 @@ class _LeatherFinish {
 
 class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
     with SingleTickerProviderStateMixin {
-  static const _finishes = [
-    _LeatherFinish(
-      id: 'terracota',
-      name: 'Couro Terracota',
-      top: Color(0xFFC44C18),
-      bottom: Color(0xFF692107),
-      stitch: Color(0xFFFFCBA8),
-      swatch: Color(0xFFC44C18),
-    ),
-    _LeatherFinish(
-      id: 'cacau',
-      name: 'Couro Cacau',
-      top: Color(0xFF6E432C),
-      bottom: Color(0xFF3A2013),
-      stitch: Color(0xFFE5C4AE),
-      swatch: Color(0xFF6E432C),
-    ),
-    _LeatherFinish(
-      id: 'obsidiana',
-      name: 'Couro Obsidiana',
-      top: Color(0xFF282830),
-      bottom: Color(0xFF101014),
-      stitch: Color(0xFFA0A0AC),
-      swatch: Color(0xFF202026),
-    ),
-    _LeatherFinish(
-      id: 'mata',
-      name: 'Couro Mata',
-      top: Color(0xFF196E4B),
-      bottom: Color(0xFF0D3D29),
-      stitch: Color(0xFF86EFAC),
-      swatch: Color(0xFF196E4B),
-    ),
-    _LeatherFinish(
-      id: 'caramelo',
-      name: 'Couro Caramelo',
-      top: Color(0xFFE07A28),
-      bottom: Color(0xFF944710),
-      stitch: Color(0xFFFFE4C4),
-      swatch: Color(0xFFE07A28),
-    ),
-  ];
+  List<_LeatherFinish> _finishesFor(GranaTokens tokens) {
+    final terracotaTop = Color.lerp(
+      GranaTokens.light.essencial,
+      tokens.accentPillEnd,
+      tokens.highContrast ? 0.15 : 0.25,
+    )!;
+    final cacauBase = Color(GranaTokens.cashBankColor);
+    final cacauTop = Color.lerp(cacauBase, Colors.black, 0.12)!;
+    final mataBase = tokens.highContrast
+        ? GranaTokens.highContrastLight.mata
+        : GranaTokens.light.mata;
+    final mataTop = Color.lerp(mataBase, Colors.black, 0.14)!;
+    final carameloBase = Color(GranaTokens.bankPalette.first);
+    return [
+      _LeatherFinish(
+        id: 'terracota',
+        name: 'Couro Terracota',
+        top: terracotaTop,
+        bottom: Color.lerp(terracotaTop, Colors.black, 0.45)!,
+        stitch: granaDarkColorScheme.onPrimaryContainer,
+        swatch: terracotaTop,
+      ),
+      _LeatherFinish(
+        id: 'cacau',
+        name: 'Couro Cacau',
+        top: cacauTop,
+        bottom: Color.lerp(cacauBase, Colors.black, 0.52)!,
+        stitch: Color.lerp(
+          granaLightColorScheme.primaryContainer,
+          cacauBase,
+          0.22,
+        )!,
+        swatch: cacauTop,
+      ),
+      _LeatherFinish(
+        id: 'obsidiana',
+        name: 'Couro Obsidiana',
+        top: granaDarkColorScheme.surfaceContainerHigh,
+        bottom: granaDarkColorScheme.surface,
+        stitch: granaDarkColorScheme.onSurfaceVariant,
+        swatch: granaDarkColorScheme.surfaceContainer,
+      ),
+      _LeatherFinish(
+        id: 'mata',
+        name: 'Couro Mata',
+        top: mataTop,
+        bottom: Color.lerp(mataBase, Colors.black, 0.52)!,
+        stitch: GranaTokens.highContrastDark.mata,
+        swatch: mataTop,
+      ),
+      _LeatherFinish(
+        id: 'caramelo',
+        name: 'Couro Caramelo',
+        top: carameloBase,
+        bottom: Color.lerp(carameloBase, Colors.black, 0.36)!,
+        stitch: granaLightColorScheme.primaryContainer,
+        swatch: carameloBase,
+      ),
+    ];
+  }
 
   late final AnimationController _controller;
   late final Animation<double> _openAnim;
@@ -830,7 +848,8 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
-    final finish = _finishes[_selectedFinish];
+    final finishes = _finishesFor(tokens);
+    final finish = finishes[_selectedFinish];
     final primaryCard = widget.cardAccounts.firstOrNull;
     final primaryCardTitle = primaryCard?.name ?? 'Cartão da Toca';
     final primaryDigits = primaryCard?.lastFourDigits != null
@@ -983,7 +1002,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                         Color.lerp(
                                               finish.top,
                                               Colors.white,
-                                              0.14,
+                                              0.04,
                                             ) ??
                                             finish.top,
                                         finish.bottom,
@@ -1045,7 +1064,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final (idx, item) in _finishes.indexed) ...[
+                    for (final (idx, item) in finishes.indexed) ...[
                       if (idx > 0) const SizedBox(width: 8),
                       Semantics(
                         button: true,
@@ -1830,9 +1849,14 @@ class _InteractiveBankVisualCardState
                                   spacing: 6,
                                   runSpacing: 6,
                                   children: [
-                                    const CustomPaint(
-                                      size: Size(28, 20),
-                                      painter: _EmvChipPainter(),
+                                    CustomPaint(
+                                      size: const Size(28, 20),
+                                      painter: _EmvChipPainter(
+                                        milho: tokens.milho,
+                                        brownBase: Color(
+                                          GranaTokens.cashBankColor,
+                                        ),
+                                      ),
                                     ),
                                     ConstrainedBox(
                                       constraints: BoxConstraints(
@@ -1993,7 +2017,13 @@ class _BankCardPatternPainter extends CustomPainter {
 }
 
 class _EmvChipPainter extends CustomPainter {
-  const _EmvChipPainter();
+  const _EmvChipPainter({
+    required this.milho,
+    required this.brownBase,
+  });
+
+  final Color milho;
+  final Color brownBase;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2002,15 +2032,21 @@ class _EmvChipPainter extends CustomPainter {
       const Radius.circular(4.5),
     );
     final fill = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFF5E2B8), Color(0xFFD5B16B), Color(0xFFA9833E)],
+        colors: [
+          Color.lerp(milho, Colors.white, 0.72)!,
+          Color.lerp(milho, Colors.white, 0.42)!,
+          Color.lerp(milho, brownBase, 0.48)!,
+        ],
       ).createShader(Offset.zero & size);
     canvas.drawRRect(rrect, fill);
 
     final line = Paint()
-      ..color = const Color(0xFF6B4F1C).withValues(alpha: 0.55)
+      ..color = Color.lerp(brownBase, Colors.black, 0.25)!.withValues(
+        alpha: 0.55,
+      )
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.85;
     canvas.drawRRect(rrect, line);
@@ -2037,7 +2073,8 @@ class _EmvChipPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _EmvChipPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _EmvChipPainter oldDelegate) =>
+      oldDelegate.milho != milho || oldDelegate.brownBase != brownBase;
 }
 
 class _AddBankDashedCard extends StatelessWidget {

@@ -812,7 +812,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         style: TextButton.styleFrom(
           backgroundColor: isDark
               ? Colors.white.withValues(alpha: 0.075)
-              : const Color(0xFFF2F2F6),
+              : scheme.surfaceContainer,
           foregroundColor: scheme.onSurface,
           shape: const StadiumBorder(),
           minimumSize: const Size(0, 34),
@@ -1384,7 +1384,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                             boxShadow: msg.isUser
                                 ? [
                                     BoxShadow(
-                                      color: const Color(0xFFFF5A1F).withValues(
+                                      color: tokens.accentGlow.withValues(
                                         alpha: isDark ? 0.30 : 0.24,
                                       ),
                                       blurRadius: 18,
@@ -1439,7 +1439,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                               ? Colors.white.withValues(
                                                   alpha: 0.075,
                                                 )
-                                              : const Color(0xFFF2F2F6),
+                                              : scheme.surfaceContainer,
                                           borderRadius: BorderRadius.circular(
                                             GranaRadius.pill,
                                           ),
@@ -1521,7 +1521,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                               ? Colors.white.withValues(
                                                   alpha: 0.065,
                                                 )
-                                              : const Color(0xFFF2F2F6),
+                                              : scheme.surfaceContainer,
                                           borderRadius: BorderRadius.circular(
                                             GranaRadius.pill,
                                           ),
@@ -1628,7 +1628,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                             ? Colors.white.withValues(
                                                 alpha: 0.075,
                                               )
-                                            : const Color(0xFFF2F2F6),
+                                            : scheme.surfaceContainer,
                                         borderRadius: BorderRadius.circular(
                                           GranaRadius.pill,
                                         ),
@@ -1682,7 +1682,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                               ? Colors.white.withValues(
                                                   alpha: 0.065,
                                                 )
-                                              : const Color(0xFFF2F2F6),
+                                              : scheme.surfaceContainer,
                                           borderRadius: BorderRadius.circular(
                                             GranaRadius.pill,
                                           ),
@@ -1879,7 +1879,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   child: Container(
                     padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF141418) : Colors.white,
+                      color: scheme.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(GranaRadius.pill),
                       border: Border.all(
                         color: _isTyping

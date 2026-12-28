@@ -607,7 +607,7 @@ class EmptyStateView extends StatelessWidget {
                     shape: BoxShape.circle,
                     color: isDark
                         ? Colors.white.withValues(alpha: 0.065)
-                        : const Color(0xFFF2F2F6),
+                        : scheme.surfaceContainer,
                     border: Border.all(
                       color: accent.withValues(alpha: 0.26),
                       width: 1.5,
@@ -814,7 +814,7 @@ class _TransactionRowState extends State<TransactionRow> {
 
     final circleBg = isDark
         ? scheme.surfaceContainerHighest
-        : const Color(0xFFF2F2F6);
+        : scheme.surfaceContainer;
 
     Widget buildLeadingGraphic() => TransactionClayIcon(
       description: tx.description,
@@ -948,7 +948,7 @@ class _TransactionRowState extends State<TransactionRow> {
                                           ? tokens.rio.withValues(alpha: 0.12)
                                           : (isDark
                                                 ? scheme.surfaceContainerHighest
-                                                : const Color(0xFFF2F2F6)))),
+                                                : scheme.surfaceContainer))),
                           fg: tx.kind == TxKind.income
                               ? tokens.mata
                               : (tx.kind == TxKind.expense
@@ -962,7 +962,7 @@ class _TransactionRowState extends State<TransactionRow> {
                             label: tx.category!.label,
                             bg: isDark
                                 ? scheme.surfaceContainerHighest
-                                : const Color(0xFFF2F2F6),
+                                : scheme.surfaceContainer,
                             fg: scheme.onSurfaceVariant,
                           )
                         else if (isSpendingKind(tx.kind))
@@ -980,7 +980,7 @@ class _TransactionRowState extends State<TransactionRow> {
                                 'Parcela ${tx.installment} de ${tx.installmentCount}',
                             bg: isDark
                                 ? scheme.surfaceContainerHighest
-                                : const Color(0xFFF2F2F6),
+                                : scheme.surfaceContainer,
                             fg: scheme.onSurfaceVariant,
                           ),
                         if (tx.isAtypical)
@@ -1006,7 +1006,7 @@ class _TransactionRowState extends State<TransactionRow> {
                             label: '#$tag',
                             bg: isDark
                                 ? scheme.surfaceContainerHighest
-                                : const Color(0xFFF2F2F6),
+                                : scheme.surfaceContainer,
                             fg: scheme.onSurfaceVariant,
                           ),
                       ],
