@@ -25,6 +25,7 @@ import 'receipts_export_screen.dart';
 import 'review_queue_screen.dart';
 import 'rules_screen.dart';
 import 'server_auth_screen.dart';
+import 'tags_management_screen.dart';
 
 /// Settings screen covering privacy, app lock, theme, rules, review queue,
 /// profile guide, bank connections, server authentication, active sessions,
@@ -121,6 +122,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
     final activeRuleCount = state.rules.where((r) => r.isActive).length;
+    final tagCount = state.allTags.length;
     final reviewGroupCount = state.reviewQueueGroups.length;
     final lock = state.appLock;
 
@@ -1117,6 +1119,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const RulesScreen()),
+            ),
+          ),
+          insetDivider(),
+          ListTile(
+            key: const Key('settings_manage_tags'),
+            leading: iconDisc(
+              Icon(
+                Icons.label_outline_rounded,
+                size: 19,
+                color: scheme.onSurface,
+              ),
+            ),
+            title: Text(
+              'Gerenciar tags',
+              style: TextStyle(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            subtitle: Text(
+              tagCount == 0
+                  ? 'Nenhuma tag em uso'
+                  : '$tagCount tag(s) encontrada(s)',
+            ),
+            trailing: Icon(
+              Icons.chevron_right_rounded,
+              color: scheme.onSurfaceVariant,
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const TagsManagementScreen(),
+              ),
             ),
           ),
           insetDivider(),
