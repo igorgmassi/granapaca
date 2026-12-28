@@ -182,9 +182,12 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
                     enabled: !isLocked,
                     child: ExcludeSemantics(
                       excluding: isLocked,
-                      child: IgnorePointer(
-                        ignoring: isLocked,
-                        child: child ?? const SizedBox.shrink(),
+                      child: ExcludeFocus(
+                        excluding: isLocked,
+                        child: IgnorePointer(
+                          ignoring: isLocked,
+                          child: child ?? const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
