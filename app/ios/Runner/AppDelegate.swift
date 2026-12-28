@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var nfceQrScannerPlugin: NfceQrScannerPlugin?
+  private var fileTransferPlugin: NativeFileTransferPlugin?
 
   override func application(
     _ application: UIApplication,
@@ -14,8 +15,11 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NfceQrScannerPlugin") {
-      nfceQrScannerPlugin = NfceQrScannerPlugin(messenger: registrar.messenger())
+    if let qrRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NfceQrScannerPlugin") {
+      nfceQrScannerPlugin = NfceQrScannerPlugin(messenger: qrRegistrar.messenger())
+    }
+    if let fileRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeFileTransferPlugin") {
+      fileTransferPlugin = NativeFileTransferPlugin(messenger: fileRegistrar.messenger())
     }
   }
 }
