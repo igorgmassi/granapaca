@@ -462,11 +462,15 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: GranaSpacing.sm,
+                    runSpacing: GranaSpacing.xs,
+                    children: [
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
@@ -483,28 +487,28 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                           ),
                         ],
                       ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : const Color(0xFFF2F2F6),
-                        borderRadius: BorderRadius.circular(GranaRadius.pill),
-                      ),
-                      child: Text(
-                        'Dia ${projection.elapsedDays} de ${projection.totalDays}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.onSurfaceVariant,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? scheme.surfaceContainerHighest
+                              : scheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(GranaRadius.pill),
+                        ),
+                        child: Text(
+                          'Dia ${projection.elapsedDays} de ${projection.totalDays}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
                 Text(
@@ -585,6 +589,7 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                       borderRadius: BorderRadius.circular(GranaRadius.chip),
                     ),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Icon(
                           Icons.info_outline_rounded,
@@ -593,22 +598,30 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                         ),
                         const SizedBox(width: GranaSpacing.sm),
                         Expanded(
-                          child: Text(
-                            '${projection.atypicalCount} despesa(s) atípica(s) '
-                            'excluída(s) da projeção diária.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onTertiaryContainer,
-                            ),
-                          ),
-                        ),
-                        MoneyText(
-                          cents: projection.atypicalSpentCents,
-                          hideValues: state.hideValues,
-                          style: tokens.valorLinha.copyWith(
-                            fontSize: 13,
-                            color: scheme.onTertiaryContainer,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: GranaSpacing.sm,
+                            runSpacing: GranaSpacing.xs,
+                            children: [
+                              Text(
+                                '${projection.atypicalCount} despesa(s) atípica(s) '
+                                'excluída(s) da projeção diária.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onTertiaryContainer,
+                                ),
+                              ),
+                              MoneyText(
+                                cents: projection.atypicalSpentCents,
+                                hideValues: state.hideValues,
+                                style: tokens.valorLinha.copyWith(
+                                  fontSize: 13,
+                                  color: scheme.onTertiaryContainer,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -636,10 +649,15 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: GranaSpacing.sm,
+                    runSpacing: GranaSpacing.xs,
+                    children: [
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
@@ -656,14 +674,14 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                           ),
                         ],
                       ),
-                    ),
-                    TextButton.icon(
-                      key: const Key('add_budget_button'),
-                      onPressed: () => _showAddBudgetDialog(context, state),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Novo'),
-                    ),
-                  ],
+                      TextButton.icon(
+                        key: const Key('add_budget_button'),
+                        onPressed: () => _showAddBudgetDialog(context, state),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Novo'),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
                 if (visibleBudgets.isEmpty)
@@ -700,8 +718,8 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                   height: 34,
                                   decoration: BoxDecoration(
                                     color: isDark
-                                        ? Colors.white.withValues(alpha: 0.06)
-                                        : const Color(0xFFF2F2F6),
+                                        ? scheme.surfaceContainerHighest
+                                        : scheme.surfaceContainer,
                                     shape: BoxShape.circle,
                                   ),
                                   child: Center(
@@ -941,23 +959,28 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: GranaSpacing.sm,
+                    runSpacing: GranaSpacing.xs,
+                    children: [
+                      Text(
                         'Metas financeiras',
                         style: textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ),
-                    TextButton.icon(
-                      key: const Key('add_goal_button'),
-                      onPressed: () => _showAddGoalDialog(context, state),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Nova'),
-                    ),
-                  ],
+                      TextButton.icon(
+                        key: const Key('add_goal_button'),
+                        onPressed: () => _showAddGoalDialog(context, state),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Nova'),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
                 if (visibleGoals.isEmpty)
@@ -980,8 +1003,8 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                 height: 36,
                                 decoration: BoxDecoration(
                                   color: isDark
-                                      ? Colors.white.withValues(alpha: 0.06)
-                                      : const Color(0xFFF2F2F6),
+                                      ? scheme.surfaceContainerHighest
+                                      : scheme.surfaceContainer,
                                   shape: BoxShape.circle,
                                 ),
                                 child: Center(
@@ -1183,40 +1206,54 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                               ),
                             ],
                           ),
-                          Row(
-                            children: [
-                              MoneyText(
-                                cents: goal.currentCents,
-                                hideValues: state.hideValues,
-                                style: tokens.valorLinha.copyWith(fontSize: 13),
-                              ),
-                              Text(
-                                ' de ',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onSurfaceVariant,
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: GranaSpacing.sm,
+                              runSpacing: GranaSpacing.xs,
+                              children: [
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    MoneyText(
+                                      cents: goal.currentCents,
+                                      hideValues: state.hideValues,
+                                      style: tokens.valorLinha.copyWith(
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    Text(
+                                      ' de ',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    MoneyText(
+                                      cents: goal.targetCents,
+                                      hideValues: state.hideValues,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: scheme.onSurfaceVariant,
+                                        fontFeatures:
+                                            GranaTokens.tabularFeatures,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              MoneyText(
-                                cents: goal.targetCents,
-                                hideValues: state.hideValues,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: scheme.onSurfaceVariant,
-                                  fontFeatures: GranaTokens.tabularFeatures,
+                                Text(
+                                  formatPercent(goal.progress, decimals: 0),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.mata,
+                                    fontFeatures: GranaTokens.tabularFeatures,
+                                  ),
                                 ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                formatPercent(goal.progress, decimals: 0),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: tokens.mata,
-                                  fontFeatures: GranaTokens.tabularFeatures,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 6),
                           ClipRRect(
@@ -1254,23 +1291,28 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: GranaSpacing.sm,
+                      runSpacing: GranaSpacing.xs,
+                      children: [
+                        Text(
                           'Assinaturas e recorrências detectadas',
                           style: textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                      if (radar.subscriptions.isNotEmpty)
-                        MoneyText(
-                          cents: radar.monthlyTotalCents,
-                          hideValues: state.hideValues,
-                          style: tokens.valorLinha,
-                        ),
-                    ],
+                        if (radar.subscriptions.isNotEmpty)
+                          MoneyText(
+                            cents: radar.monthlyTotalCents,
+                            hideValues: state.hideValues,
+                            style: tokens.valorLinha,
+                          ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -1312,13 +1354,16 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                           for (final inc in radar.priceIncreases)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 2),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: GranaSpacing.xs,
+                                  runSpacing: 2,
+                                  children: [
+                                    Text(
                                       '${inc.displayName} (+${inc.increasePercent.toStringAsFixed(1)}%)',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontFamily: granaUiFontFamily,
                                         fontSize: 12,
@@ -1329,21 +1374,20 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                             : tokens.sobreMilho,
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  MoneyText(
-                                    cents: inc.increaseCents,
-                                    hideValues: state.hideValues,
-                                    showPlusSign: true,
-                                    style: tokens.valorLinha.copyWith(
-                                      fontSize: 12.5,
-                                      color:
-                                          scheme.brightness == Brightness.dark
-                                          ? tokens.milho
-                                          : tokens.sobreMilho,
+                                    MoneyText(
+                                      cents: inc.increaseCents,
+                                      hideValues: state.hideValues,
+                                      showPlusSign: true,
+                                      style: tokens.valorLinha.copyWith(
+                                        fontSize: 12.5,
+                                        color:
+                                            scheme.brightness == Brightness.dark
+                                            ? tokens.milho
+                                            : tokens.sobreMilho,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                         ],
@@ -1381,19 +1425,15 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                                 ),
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Flexible(
-                                  child: Text(
-                                    '${cal.displayName} · em ${cal.daysUntilDue}d · ',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontFamily: granaUiFontFamily,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                Text(
+                                  '${cal.displayName} · em ${cal.daysUntilDue}d · ',
+                                  style: const TextStyle(
+                                    fontFamily: granaUiFontFamily,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                                 MoneyText(
@@ -1526,28 +1566,48 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                   ),
                 ),
                 const SizedBox(height: GranaSpacing.md),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const Key('spending_alert_input'),
-                        controller: _alertInputController,
-                        onSubmitted: (_) => _addCustomAlertRule(state),
-                        decoration: InputDecoration(
-                          labelText: 'Regra em linguagem natural',
-                          hintText: 'Ex.: delivery passar de R\$ 300',
-                          errorText: _alertInputError,
-                        ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final alertInput = TextField(
+                      key: const Key('spending_alert_input'),
+                      controller: _alertInputController,
+                      onSubmitted: (_) => _addCustomAlertRule(state),
+                      decoration: InputDecoration(
+                        labelText: 'Regra em linguagem natural',
+                        hintText: 'Ex.: delivery passar de R\$ 300',
+                        errorText: _alertInputError,
                       ),
-                    ),
-                    const SizedBox(width: GranaSpacing.sm),
-                    FilledButton(
+                    );
+                    final alertButton = FilledButton(
                       key: const Key('add_spending_alert_button'),
                       onPressed: () => _addCustomAlertRule(state),
                       child: const Text('Criar alerta'),
-                    ),
-                  ],
+                    );
+                    final isCompact =
+                        constraints.maxWidth < 360 ||
+                        MediaQuery.textScalerOf(context).scale(14) > 18;
+                    if (isCompact) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          alertInput,
+                          const SizedBox(height: GranaSpacing.sm),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: alertButton,
+                          ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: alertInput),
+                        const SizedBox(width: GranaSpacing.sm),
+                        alertButton,
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: GranaSpacing.md),
                 for (final rule in visibleAlertRules) ...[
@@ -1573,88 +1633,134 @@ class _SpendingPlanningTabState extends State<SpendingPlanningTab> {
                       rule.rawExpression,
                       state.hideValues,
                     );
-                    return ListTile(
+                    return Padding(
                       key: Key('spending_alert_tile_${rule.id}'),
-                      contentPadding: EdgeInsets.zero,
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              maskedLabel,
-                              semanticsLabel: labelSemantics,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (eval.triggered)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: scheme.errorContainer,
-                                borderRadius: BorderRadius.circular(
-                                  GranaRadius.chip,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: GranaSpacing.xs,
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final titleBlock = Wrap(
+                            spacing: GranaSpacing.sm,
+                            runSpacing: GranaSpacing.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                maskedLabel,
+                                semanticsLabel: labelSemantics,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              child: Text(
-                                'Disparado',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: scheme.onErrorContainer,
+                              if (eval.triggered)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.errorContainer,
+                                    borderRadius: BorderRadius.circular(
+                                      GranaRadius.chip,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'Disparado',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.onErrorContainer,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                          final subtitleBlock = Text(
+                            '"$maskedExpr" · '
+                            '${formatPercent(eval.ratio, decimals: 0)} do limite',
+                            semanticsLabel: state.hideValues
+                                ? '${exprSemantics ?? maskedExpr} · '
+                                      '${formatPercent(eval.ratio, decimals: 0)} do limite'
+                                : null,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          );
+                          final controls = Wrap(
+                            spacing: GranaSpacing.xs,
+                            runSpacing: GranaSpacing.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.end,
+                            children: [
+                              Semantics(
+                                container: true,
+                                label:
+                                    'Ativar alerta '
+                                    '${labelSemantics ?? maskedLabel}',
+                                child: Switch(
+                                  value: rule.isActive,
+                                  onChanged: (v) => state
+                                      .toggleSpendingAlertRule(rule.id, v),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                      subtitle: Text(
-                        '"$maskedExpr" · '
-                        '${formatPercent(eval.ratio, decimals: 0)} do limite',
-                        semanticsLabel: state.hideValues
-                            ? '${exprSemantics ?? maskedExpr} · '
-                                  '${formatPercent(eval.ratio, decimals: 0)} do limite'
-                            : null,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Semantics(
-                            container: true,
-                            label:
-                                'Ativar alerta ${labelSemantics ?? maskedLabel}',
-                            child: Switch(
-                              value: rule.isActive,
-                              onChanged: (v) =>
-                                  state.toggleSpendingAlertRule(rule.id, v),
-                            ),
-                          ),
-                          IconButton(
-                            key: Key('delete_spending_alert_${rule.id}'),
-                            tooltip:
-                                'Excluir alerta '
-                                '${labelSemantics ?? maskedLabel}',
-                            constraints: const BoxConstraints(
-                              minWidth: GranaSpacing.alvoDeToque,
-                              minHeight: GranaSpacing.alvoDeToque,
-                            ),
-                            onPressed: () => _confirmDeleteAlertRule(
-                              context,
-                              state,
-                              rule,
-                            ),
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 18,
-                            ),
-                          ),
-                        ],
+                              IconButton(
+                                key: Key('delete_spending_alert_${rule.id}'),
+                                tooltip:
+                                    'Excluir alerta '
+                                    '${labelSemantics ?? maskedLabel}',
+                                constraints: const BoxConstraints(
+                                  minWidth: GranaSpacing.alvoDeToque,
+                                  minHeight: GranaSpacing.alvoDeToque,
+                                ),
+                                onPressed: () => _confirmDeleteAlertRule(
+                                  context,
+                                  state,
+                                  rule,
+                                ),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          );
+                          final isCompact =
+                              constraints.maxWidth < 360 ||
+                              MediaQuery.textScalerOf(context).scale(14) > 18;
+                          if (isCompact) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                titleBlock,
+                                const SizedBox(height: 2),
+                                subtitleBlock,
+                                const SizedBox(height: GranaSpacing.xs),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: controls,
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    titleBlock,
+                                    const SizedBox(height: 2),
+                                    subtitleBlock,
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: GranaSpacing.sm),
+                              controls,
+                            ],
+                          );
+                        },
                       ),
                     );
                   }(),
