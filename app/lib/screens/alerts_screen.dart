@@ -395,9 +395,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                 vertical: 30,
                               ),
                               decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xFF151519)
-                                    : Colors.white,
+                                color: scheme.surfaceContainerLow,
                                 borderRadius: BorderRadius.circular(
                                   GranaRadius.card,
                                 ),
@@ -454,12 +452,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                   pressedScale: 0.985,
                                   child: Material(
                                     color: isUnread
-                                        ? (isDark
-                                              ? const Color(0xFF1F1613)
-                                              : const Color(0xFFFFF6F1))
-                                        : (isDark
-                                              ? const Color(0xFF141418)
-                                              : Colors.white),
+                                        ? Color.alphaBlend(
+                                            scheme.primaryContainer.withValues(
+                                              alpha: isDark ? 0.45 : 0.42,
+                                            ),
+                                            scheme.surfaceContainerLow,
+                                          )
+                                        : scheme.surfaceContainerLow,
                                     clipBehavior: Clip.antiAlias,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(18),
@@ -842,9 +841,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                           Container(
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: isDark
-                                  ? const Color(0xFF141418)
-                                  : Colors.white,
+                              color: scheme.surfaceContainerLow,
                               borderRadius: BorderRadius.circular(18),
                               border: Border.all(
                                 color: scheme.outlineVariant.withValues(

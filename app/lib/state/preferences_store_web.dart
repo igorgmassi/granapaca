@@ -31,6 +31,12 @@ class WebPreferencesStore implements PreferencesStore {
   bool _dockCompactIcons = false;
   bool _ambientGlowEnabled = true;
   bool _reduceAnimations = false;
+  bool _highContrast = false;
+  double _textScaleFactor = 1.0;
+  bool _guideTourCompleted = false;
+  bool _homeChecklistDismissed = false;
+  List<String> _guideChecklistSteps = const [];
+  List<String> _guideChecklistSuppressedSteps = const [];
 
   @override
   bool get hasLoadError => _loadFailed;
@@ -90,6 +96,30 @@ class WebPreferencesStore implements PreferencesStore {
       if (ambientGlow is bool) _ambientGlowEnabled = ambientGlow;
       final reduceAnim = decoded['reduceAnimations'];
       if (reduceAnim is bool) _reduceAnimations = reduceAnim;
+      final highContrast = decoded['highContrast'];
+      if (highContrast is bool) _highContrast = highContrast;
+      final textScale = decoded['textScaleFactor'];
+      if (textScale is num) {
+        _textScaleFactor = normalizeTextScaleFactor(textScale.toDouble());
+      }
+      final tourCompleted = decoded['guideTourCompleted'];
+      if (tourCompleted is bool) {
+        _guideTourCompleted = tourCompleted;
+      }
+      final checklistDismissed = decoded['homeChecklistDismissed'];
+      if (checklistDismissed is bool) {
+        _homeChecklistDismissed = checklistDismissed;
+      }
+      final checklistSteps = decoded['guideChecklistSteps'];
+      if (checklistSteps is List) {
+        _guideChecklistSteps = normalizeChecklistStepIds(checklistSteps);
+      }
+      final suppressedSteps = decoded['guideChecklistSuppressedSteps'];
+      if (suppressedSteps is List) {
+        _guideChecklistSuppressedSteps = normalizeChecklistStepIds(
+          suppressedSteps,
+        );
+      }
     } catch (_) {
       _loadFailed = true;
     }
@@ -111,6 +141,12 @@ class WebPreferencesStore implements PreferencesStore {
           'dockCompactIcons': _dockCompactIcons,
           'ambientGlowEnabled': _ambientGlowEnabled,
           'reduceAnimations': _reduceAnimations,
+          'highContrast': _highContrast,
+          'textScaleFactor': _textScaleFactor,
+          'guideTourCompleted': _guideTourCompleted,
+          'homeChecklistDismissed': _homeChecklistDismissed,
+          'guideChecklistSteps': _guideChecklistSteps,
+          'guideChecklistSuppressedSteps': _guideChecklistSuppressedSteps,
         }),
       );
     } catch (_) {
@@ -214,6 +250,62 @@ class WebPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeReduceAnimations(bool value) async {
     _reduceAnimations = value;
+    _save();
+  }
+
+  @override
+  bool readHighContrast() => _highContrast;
+
+  @override
+  Future<void> writeHighContrast(bool value) async {
+    _highContrast = value;
+    _save();
+  }
+
+  @override
+  double readTextScaleFactor() => _textScaleFactor;
+
+  @override
+  Future<void> writeTextScaleFactor(double value) async {
+    _textScaleFactor = normalizeTextScaleFactor(value);
+    _save();
+  }
+
+  @override
+  bool readGuideTourCompleted() => _guideTourCompleted;
+
+  @override
+  Future<void> writeGuideTourCompleted(bool value) async {
+    _guideTourCompleted = value;
+    _save();
+  }
+
+  @override
+  bool readHomeChecklistDismissed() => _homeChecklistDismissed;
+
+  @override
+  Future<void> writeHomeChecklistDismissed(bool value) async {
+    _homeChecklistDismissed = value;
+    _save();
+  }
+
+  @override
+  List<String> readGuideChecklistSteps() =>
+      List<String>.unmodifiable(_guideChecklistSteps);
+
+  @override
+  Future<void> writeGuideChecklistSteps(List<String> steps) async {
+    _guideChecklistSteps = normalizeChecklistStepIds(steps);
+    _save();
+  }
+
+  @override
+  List<String> readGuideChecklistSuppressedSteps() =>
+      List<String>.unmodifiable(_guideChecklistSuppressedSteps);
+
+  @override
+  Future<void> writeGuideChecklistSuppressedSteps(List<String> steps) async {
+    _guideChecklistSuppressedSteps = normalizeChecklistStepIds(steps);
     _save();
   }
 }

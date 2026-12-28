@@ -214,11 +214,13 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                   constraints: const BoxConstraints(
                     maxWidth: GranaSpacing.maxContentWidth,
                   ),
-                  child: ListView(
+                  child: SingleChildScrollView(
                     controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(GranaSpacing.lg),
-                    children: [
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                       // Prominent renewal warning when any consent expires <= 30d or is expired (RF-14)
                       if (expiring.isNotEmpty) ...[
                         Card(
@@ -325,7 +327,7 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                                 const SizedBox(height: GranaSpacing.md),
                                 for (final bank in state.originalDataset.banks)
                                   ListTile(
-                                    dense: true,
+                                    minTileHeight: GranaSpacing.alvoDeToque,
                                     contentPadding: EdgeInsets.zero,
                                     leading: CircleAvatar(
                                       radius: 14,
@@ -339,11 +341,15 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                                     title: Text(
                                       bank.name,
                                       style: const TextStyle(
+                                        fontFamily: granaBrandFontFamily,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                     subtitle: Text(
                                       '${state.originalDataset.accounts.where((a) => a.bankId == bank.id).length} conta(s) · ${bank.lastSyncedLabel}',
+                                      style: const TextStyle(
+                                        fontFamily: granaUiFontFamily,
+                                      ),
                                     ),
                                     trailing: const Icon(
                                       Icons.chevron_right_rounded,
@@ -396,6 +402,22 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                           ),
                         ),
                         const SizedBox(height: GranaSpacing.xl),
+                        _StatementAndNfceGuideCard(
+                          onOpenReceipts: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ReceiptsExportScreen(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: GranaSpacing.lg),
+                        _BrBankPresetsCard(
+                          state: state,
+                          onImported: (msg) =>
+                              setState(() => _feedbackMessage = msg),
+                        ),
+                        const SizedBox(height: GranaSpacing.lg),
+                        _InternalTransfersCard(state: state),
+                        const SizedBox(height: GranaSpacing.xl),
                       ],
 
                       Text(
@@ -416,22 +438,31 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                       const SizedBox(height: GranaSpacing.md),
 
                       if (connections.isEmpty)
-                        Card(
-                          color: scheme.surfaceContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.all(GranaSpacing.lg),
-                            child: Text(
-                              state.isLocalDeviceMode
-                                  ? 'Você está no modo local. Se quiser '
-                                        'sincronização automática via Open '
-                                        'Finance no futuro, basta migrar para '
-                                        'um servidor próprio em Ajustes.'
-                                  : 'Nenhum banco conectado ainda. Siga os 3 '
-                                        'passos abaixo para conectar suas '
-                                        'contas pelo Meu Pluggy.',
-                            ),
-                          ),
-                        )
+                        state.isLocalDeviceMode
+                            ? _LocalEmptyConnectionsCard(
+                                hasLocalAccounts:
+                                    state.originalDataset.accounts.isNotEmpty,
+                                onAddLocalAccount: () =>
+                                    showAddLocalAccountSheet(context),
+                                onImportStatement: () =>
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const ReceiptsExportScreen(),
+                                      ),
+                                    ),
+                              )
+                            : Card(
+                                color: scheme.surfaceContainer,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(GranaSpacing.lg),
+                                  child: Text(
+                                    'Nenhum banco conectado ainda. Siga os 3 '
+                                    'passos abaixo para conectar suas '
+                                    'contas pelo Meu Pluggy.',
+                                  ),
+                                ),
+                              )
                       else
                         for (final conn in connections) ...[
                           _ConnectionCard(
@@ -597,19 +628,30 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                         ),
                       ),
 
-                      const SizedBox(height: GranaSpacing.xl),
-                      _BrBankPresetsCard(
-                        state: state,
-                        onImported: (msg) =>
-                            setState(() => _feedbackMessage = msg),
-                      ),
-                      const SizedBox(height: GranaSpacing.lg),
-                      _InternalTransfersCard(state: state),
+                      if (!state.isLocalDeviceMode) ...[
+                        const SizedBox(height: GranaSpacing.xl),
+                        _StatementAndNfceGuideCard(
+                          onOpenReceipts: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ReceiptsExportScreen(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: GranaSpacing.lg),
+                        _BrBankPresetsCard(
+                          state: state,
+                          onImported: (msg) =>
+                              setState(() => _feedbackMessage = msg),
+                        ),
+                        const SizedBox(height: GranaSpacing.lg),
+                        _InternalTransfersCard(state: state),
+                      ],
                     ],
                   ),
                 ),
               ),
             ),
+          ),
           ),
         ],
       ),
@@ -627,6 +669,171 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
           '${days == 1 ? 'dia' : 'dias'}.';
     }
     return '• ${conn.institutionName}: autorização próxima do vencimento.';
+  }
+}
+
+class _LocalEmptyConnectionsCard extends StatelessWidget {
+  const _LocalEmptyConnectionsCard({
+    required this.hasLocalAccounts,
+    required this.onAddLocalAccount,
+    required this.onImportStatement,
+  });
+
+  final bool hasLocalAccounts;
+  final VoidCallback onAddLocalAccount;
+  final VoidCallback onImportStatement;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final title = hasLocalAccounts
+        ? 'Sem conexões Open Finance neste aparelho'
+        : 'Nenhuma conta cadastrada neste aparelho';
+    final description = hasLocalAccounts
+        ? 'Você está no modo local. Adicione outra conta local ou importe um '
+              'extrato CSV/OFX para manter seus dados em dia. Se quiser '
+              'sincronização automática via Open Finance no futuro, basta '
+              'migrar para um servidor próprio em Ajustes.'
+        : 'Comece adicionando uma conta local ou importando um extrato '
+              'CSV/OFX — tudo fica salvo e cifrado só neste celular. Se '
+              'quiser sincronização automática via Open Finance no futuro, '
+              'migre para um servidor próprio em Ajustes.';
+
+    final addAccountButton = FilledButton.icon(
+      key: const Key('connections_empty_add_local_account_button'),
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(
+          GranaSpacing.alvoDeToque,
+          GranaSpacing.alvoDeToque,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      ),
+      onPressed: onAddLocalAccount,
+      icon: const Icon(Icons.add_card_outlined, size: 18),
+      label: Semantics(
+        hint:
+            'Abre o formulário para cadastrar uma conta ou cartão salvo neste '
+            'aparelho.',
+        child: const Text(
+          'Adicionar conta local',
+          softWrap: true,
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
+
+    final importStatementButton = OutlinedButton.icon(
+      key: const Key('connections_empty_import_statement_button'),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(
+          GranaSpacing.alvoDeToque,
+          GranaSpacing.alvoDeToque,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        foregroundColor: scheme.onSurface,
+      ).copyWith(
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: scheme.primary, width: 2.4);
+          }
+          return BorderSide(
+            color: scheme.outline,
+            width: tokens.highContrast ? 1.6 : 1.0,
+          );
+        }),
+      ),
+      onPressed: onImportStatement,
+      icon: const Icon(Icons.file_upload_outlined, size: 18),
+      label: Semantics(
+        hint: 'Abre a tela para importar extratos bancários em CSV ou OFX.',
+        child: const Text(
+          'Importar extrato CSV/OFX',
+          softWrap: true,
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
+
+    return Card(
+      key: const Key('connections_local_empty_cta_card'),
+      color: scheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 22,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(width: GranaSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PRIMEIRO PASSO · MODO LOCAL',
+                        style: granaSectionEyebrowStyle(scheme),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        title,
+                        style: textTheme.titleSmall?.copyWith(
+                          fontFamily: granaBrandFontFamily,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Text(
+              description,
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 13,
+                height: 1.4,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final scaledFont = MediaQuery.textScalerOf(context).scale(14);
+                final stackVertically =
+                    constraints.maxWidth < 460 || scaledFont > 20;
+                if (stackVertically) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      addAccountButton,
+                      const SizedBox(height: GranaSpacing.sm),
+                      importStatementButton,
+                    ],
+                  );
+                }
+                return Wrap(
+                  spacing: GranaSpacing.sm,
+                  runSpacing: GranaSpacing.sm,
+                  children: [addAccountButton, importStatementButton],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -802,6 +1009,147 @@ class _ConnectionCard extends StatelessWidget {
   }
 }
 
+class _StatementAndNfceGuideCard extends StatelessWidget {
+  const _StatementAndNfceGuideCard({required this.onOpenReceipts});
+
+  final VoidCallback onOpenReceipts;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
+
+    return Card(
+      key: const Key('connections_statement_download_guide'),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'GUIA PASSO A PASSO · EXTRATO DO BANCO',
+              style: granaSectionEyebrowStyle(scheme, color: scheme.primary),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Como baixar o extrato (CSV ou OFX) no app do banco',
+              style: textTheme.titleMedium?.copyWith(
+                fontFamily: granaBrandFontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Você traz seus gastos sem passar a senha do seu banco. '
+              'Baixe o arquivo no aplicativo ou site do banco e cole aqui.',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 13,
+                height: 1.4,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.lg),
+            const _GuidedStepTile(
+              number: '1',
+              title: 'Abra o extrato ou a fatura no app do banco',
+              description:
+                  'Entre no aplicativo ou site do seu banco e vá em Conta > '
+                  'Extrato ou Cartão > Fatura do mês.',
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            const _GuidedStepTile(
+              number: '2',
+              title: 'Toque em Exportar, Baixar ou Compartilhar',
+              description:
+                  'Escolha o período desejado (por exemplo, este mês ou os '
+                  'últimos 30 dias) e toque na opção de exportar o extrato.',
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            const _GuidedStepTile(
+              number: '3',
+              title: 'Prefira o formato OFX (ou CSV)',
+              description:
+                  'Se o banco oferecer OFX, escolha OFX — ele já traz datas e '
+                  'valores prontos. Se só existir CSV, baixe o CSV mesmo.',
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            const _GuidedStepTile(
+              number: '4',
+              title: 'Copie o texto e cole no banco abaixo',
+              description:
+                  'Abra o arquivo salvo no celular, copie o conteúdo e toque em '
+                  '"Colar extrato" nos presets brasileiros logo abaixo.',
+            ),
+            const Divider(height: 28),
+            Container(
+              key: const Key('connections_nfce_qr_mini_guide'),
+              padding: const EdgeInsets.all(GranaSpacing.md),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
+                    : scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(GranaRadius.field),
+                border: Border.fromBorderSide(granaLuxuryBorderSide(scheme)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.qr_code_scanner_rounded,
+                        size: 20,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: GranaSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Como ler QR Code de NFC-e (cupom fiscal)',
+                          style: textTheme.titleSmall?.copyWith(
+                            fontFamily: granaBrandFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '1. Aponte a câmera do celular para o QR Code no rodapé da '
+                    'notinha e copie o endereço (URL) que aparecer.\n'
+                    '2. Toque no botão abaixo para abrir Comprovantes e NFC-e, '
+                    'cole o link (ou XML) e divida os itens por categoria em '
+                    'segundos.',
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 12.5,
+                      height: 1.42,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: GranaSpacing.md),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.tonalIcon(
+                      key: const Key('connections_open_import_nfce_button'),
+                      onPressed: onOpenReceipts,
+                      icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                      label: const Text('Abrir guia e leitor de NFC-e'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _GuidedStepTile extends StatelessWidget {
   const _GuidedStepTile({
     required this.number,
@@ -816,39 +1164,54 @@ class _GuidedStepTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CircleAvatar(
-          radius: 14,
-          backgroundColor: scheme.primaryContainer,
-          child: Text(
-            number,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: scheme.onPrimaryContainer,
+    return Semantics(
+      container: true,
+      label: 'Passo $number: $title. $description',
+      child: ExcludeSemantics(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 14,
+              backgroundColor: scheme.primaryContainer,
+              child: Text(
+                number,
+                style: TextStyle(
+                  fontFamily: granaBrandFontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: GranaSpacing.md),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w700),
+            const SizedBox(width: GranaSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontFamily: granaBrandFontFamily,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 13,
+                      height: 1.38,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 2),
-              Text(
-                description,
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -909,7 +1272,7 @@ class _BrBankPresetsCardState extends State<_BrBankPresetsCard> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Escolha seu banco para importar extratos CSV (`;` ou `,`, '
+              'Escolha seu banco para importar extratos CSV (";" ou ",", '
               'cabeçalhos institucionais, Crédito/Débito separados ou faturas) '
               'e arquivos OFX sem configurar colunas manualmente.',
               style: TextStyle(
@@ -926,12 +1289,32 @@ class _BrBankPresetsCardState extends State<_BrBankPresetsCard> {
                 for (final preset in brBankPresets)
                   ChoiceChip(
                     key: Key('br_preset_chip_${preset.bankCode}'),
-                    label: Text(
-                      preset.shortLabel,
-                      style: const TextStyle(
-                        fontFamily: granaUiFontFamily,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 10,
+                    ),
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 20,
+                      ),
+                      child: Center(
+                        widthFactor: 1.0,
+                        heightFactor: 1.0,
+                        child: Semantics(
+                          label:
+                              'Selecionar formato de extrato ${preset.institutionName}',
+                          excludeSemantics: true,
+                          child: Text(
+                            preset.shortLabel,
+                            style: const TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                     selected: _selectedPreset.bankCode == preset.bankCode,
@@ -1053,28 +1436,41 @@ class _BrPresetImportDialogState extends State<_BrPresetImportDialog> {
       title: Text('Importar ${widget.preset.institutionName}'),
       content: SizedBox(
         width: 460,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Formato suportado: ${widget.preset.supportedFormatsLabel}',
-              style: const TextStyle(
-                fontFamily: granaUiFontFamily,
-                fontSize: 12.5,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Formato suportado: ${widget.preset.supportedFormatsLabel}',
+                style: const TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 12.5,
+                ),
               ),
-            ),
-            const SizedBox(height: GranaSpacing.sm),
-            TextField(
-              key: const Key('br_preset_statement_field'),
-              controller: _controller,
-              maxLines: 5,
-              decoration: InputDecoration(
-                labelText: 'Conteúdo CSV ou OFX',
-                errorText: _error,
+              const SizedBox(height: GranaSpacing.xs),
+              Text(
+                'Dica: no app ou site do ${widget.preset.institutionName}, '
+                'exporte o extrato em OFX ou CSV, abra o arquivo, copie todo '
+                'o conteúdo e cole abaixo.',
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: GranaSpacing.sm),
+              TextField(
+                key: const Key('br_preset_statement_field'),
+                controller: _controller,
+                maxLines: 5,
+                decoration: InputDecoration(
+                  labelText: 'Conteúdo CSV ou OFX',
+                  errorText: _error,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -1150,8 +1546,10 @@ class _InternalTransfersCard extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 4,
+                      runSpacing: 2,
                       children: [
                         Text(
                           'Saídas neutras: ',
@@ -1181,8 +1579,10 @@ class _InternalTransfersCard extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 4,
+                      runSpacing: 2,
                       children: [
                         Text(
                           'Entradas neutras: ',
@@ -1328,6 +1728,10 @@ class _InternalTransfersCard extends StatelessWidget {
                       IconButton(
                         key: Key('unlink_transfer_${pair.linkId}'),
                         tooltip: 'Desvincular par',
+                        constraints: const BoxConstraints(
+                          minWidth: GranaSpacing.alvoDeToque,
+                          minHeight: GranaSpacing.alvoDeToque,
+                        ),
                         onPressed: () => state.unlinkTransferPair(pair.linkId),
                         icon: const Icon(Icons.link_off_rounded, size: 18),
                       ),

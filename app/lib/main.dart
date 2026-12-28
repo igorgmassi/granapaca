@@ -134,9 +134,19 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
           debugShowCheckedModeBanner: false,
           theme: granaLightTheme(
             ambientGlowEnabled: _state.ambientGlowEnabled,
+            highContrast: _state.highContrast,
           ),
           darkTheme: granaDarkTheme(
             ambientGlowEnabled: _state.ambientGlowEnabled,
+            highContrast: _state.highContrast,
+          ),
+          highContrastTheme: granaLightTheme(
+            ambientGlowEnabled: false,
+            highContrast: true,
+          ),
+          highContrastDarkTheme: granaDarkTheme(
+            ambientGlowEnabled: false,
+            highContrast: true,
           ),
           themeMode: _state.themeMode,
           home: TocaLaunchIntroWrapper(
@@ -153,6 +163,16 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
           builder: (context, child) {
             final outerMq = MediaQuery.of(context);
             final isLocked = _state.appLock.isLocked;
+            final systemScale = outerMq.textScaler.scale(14.0) / 14.0;
+            final appScale = _state.textScaleFactor;
+            final effectiveTextScaler = appScale == 1.0
+                ? outerMq.textScaler
+                : TextScaler.linear((systemScale * appScale).clamp(0.5, 4.0));
+            final effectiveDisableAnimations =
+                outerMq.disableAnimations || _state.reduceAnimations;
+            final needsMqOverride =
+                appScale != 1.0 ||
+                effectiveDisableAnimations != outerMq.disableAnimations;
             final guarded = Stack(
               fit: StackFit.expand,
               children: [
@@ -187,9 +207,12 @@ class _GranaPaCaAppState extends State<GranaPaCaApp>
             );
             return TocaSystemMotionScope(
               systemDisableAnimations: outerMq.disableAnimations,
-              child: _state.reduceAnimations && !outerMq.disableAnimations
+              child: needsMqOverride
                   ? MediaQuery(
-                      data: outerMq.copyWith(disableAnimations: true),
+                      data: outerMq.copyWith(
+                        textScaler: effectiveTextScaler,
+                        disableAnimations: effectiveDisableAnimations,
+                      ),
                       child: guarded,
                     )
                   : guarded,

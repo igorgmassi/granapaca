@@ -39,20 +39,25 @@ class _TransactionDetailSheet extends StatefulWidget {
 
 class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
   late TextEditingController _descriptionController;
+  late TextEditingController _amountController;
   late TextEditingController _reasonController;
   late TextEditingController _tagController;
+  late DateTime _selectedDate;
+  late String _selectedAccountId;
   late TxKind _kind;
   SpendingCategory? _category;
   Essentiality? _essentiality;
   late PaymentMethod _paymentMethod;
   late List<String> _tags;
   late bool _isAtypical;
+  String? _manualErrorMessage;
   bool _initialized = false;
 
   @override
   void initState() {
     super.initState();
     _descriptionController = TextEditingController();
+    _amountController = TextEditingController();
     _reasonController = TextEditingController();
     _tagController = TextEditingController();
   }
@@ -61,31 +66,47 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_initialized) {
-      _syncFromState(AppScope.of(context));
-      _initialized = true;
+      _initialized = _syncFromState(AppScope.of(context));
     }
   }
 
-  void _syncFromState(AppState state) {
-    final tx = state.effectiveById(widget.txId);
+  bool _syncFromState(AppState state) {
+    final tx = state.effectiveTransactions
+        .where((t) => t.id == widget.txId)
+        .firstOrNull;
+    if (tx == null) return false;
     _descriptionController.text = tx.description;
+    _amountController.text = _centsToEditableBrl(tx.amountCents.abs());
+    _selectedDate = tx.date;
+    _selectedAccountId = tx.accountId;
     _kind = tx.kind;
     _category = tx.category;
     _essentiality = tx.essentiality;
     _paymentMethod = tx.paymentMethod;
     _tags = List<String>.from(tx.tags);
     _isAtypical = tx.isAtypical;
+    _manualErrorMessage = null;
+    return true;
+  }
+
+  static String _centsToEditableBrl(int cents) {
+    final abs = cents.abs();
+    return '${abs ~/ 100},${(abs % 100).toString().padLeft(2, '0')}';
   }
 
   @override
   void dispose() {
     _descriptionController.dispose();
+    _amountController.dispose();
     _reasonController.dispose();
     _tagController.dispose();
     super.dispose();
   }
 
-  bool _hasPendingChanges(EffectiveTransaction tx) {
+  bool _hasPendingChanges(
+    EffectiveTransaction tx, {
+    required bool isManualEntry,
+  }) {
     final descChanged =
         _descriptionController.text.trim().isNotEmpty &&
         _descriptionController.text.trim() != tx.description;
@@ -96,13 +117,133 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
     final pmChanged = _paymentMethod != tx.paymentMethod;
     final tagsChanged = encodeTags(_tags) != encodeTags(tx.tags);
     final atypicalChanged = _isAtypical != tx.isAtypical;
+    final manualChanged =
+        isManualEntry &&
+        (_amountController.text.trim() !=
+                _centsToEditableBrl(tx.amountCents.abs()) ||
+            _selectedDate != tx.date ||
+            _selectedAccountId != tx.accountId);
     return descChanged ||
         kindChanged ||
         catChanged ||
         essChanged ||
         pmChanged ||
         tagsChanged ||
-        atypicalChanged;
+        atypicalChanged ||
+        manualChanged;
+  }
+
+  Future<void> _pickManualDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedDate = DateTime(picked.year, picked.month, picked.day);
+      });
+    }
+  }
+
+  Future<void> _saveManualTransaction(
+    AppState state,
+    EffectiveTransaction tx,
+  ) async {
+    final rawAmount = _amountController.text.trim();
+    final parsedCents = parseBrlToCents(rawAmount);
+    if (parsedCents == null || parsedCents <= 0) {
+      setState(() {
+        _manualErrorMessage =
+            'Informe um valor válido maior que zero (ex.: 45,90).';
+      });
+      return;
+    }
+
+    final previous = state.manualTransactionSnapshot(tx.id);
+    if (previous == null) return;
+
+    final updated = await state.editManualTransaction(
+      txId: tx.id,
+      description: _descriptionController.text,
+      amountCents: parsedCents.abs(),
+      date: _selectedDate,
+      accountId: _selectedAccountId,
+      paymentMethod: _paymentMethod,
+      kind: _kind,
+      category: _category,
+      essentiality: _essentiality,
+      tags: _tags,
+      isAtypical: _isAtypical,
+    );
+    if (updated == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Lançamento manual atualizado.'),
+        action: SnackBarAction(
+          label: 'Desfazer',
+          onPressed: () {
+            state.restoreManualTransactionSnapshot(previous);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmAndDeleteManualTransaction(
+    AppState state,
+    EffectiveTransaction tx,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir lançamento manual?'),
+        content: Text(
+          'O lançamento "${tx.description}" será removido do seu extrato local. '
+          'Você poderá desfazer logo em seguida.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('manual_tx_confirm_delete_button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+              minimumSize: const Size(
+                GranaSpacing.alvoDeToque,
+                GranaSpacing.alvoDeToque,
+              ),
+            ),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final snapshot = await state.deleteManualTransaction(tx.id);
+    if (snapshot == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('"${snapshot.transaction.description}" excluído.'),
+        action: SnackBarAction(
+          label: 'Desfazer',
+          onPressed: () {
+            state.restoreManualTransactionSnapshot(snapshot);
+          },
+        ),
+      ),
+    );
   }
 
   void _addTagFromInput() {
@@ -226,7 +367,11 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final tx = state.effectiveById(widget.txId);
+    final tx = state.effectiveTransactions
+        .where((t) => t.id == widget.txId)
+        .firstOrNull;
+    if (tx == null) return const SizedBox.shrink();
+    final isManualEntry = state.isManualTransaction(tx.id);
     final account = state.originalDataset.account(tx.accountId);
     final bank = state.originalDataset.bank(account.bankId);
     final historyEntries = state.adjustmentsFor(tx.id);
@@ -239,8 +384,13 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
     final isDark = scheme.brightness == Brightness.dark;
-    final canSave = _hasPendingChanges(tx);
+    final canSave = _hasPendingChanges(tx, isManualEntry: isManualEntry);
     final showSpendingFields = isSpendingKind(_kind);
+    final availableAccounts = state.originalDataset.accounts;
+    final resolvedDropdownAccountId =
+        availableAccounts.any((a) => a.id == _selectedAccountId)
+        ? _selectedAccountId
+        : account.id;
 
     return Column(
       children: [
@@ -359,23 +509,31 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'REGISTRO ORIGINAL',
+                        isManualEntry
+                            ? 'LANÇAMENTO MANUAL'
+                            : 'REGISTRO ORIGINAL',
                         style: granaSectionEyebrowStyle(scheme),
                       ),
                       const SizedBox(height: 2),
                       Row(
                         children: [
                           Icon(
-                            Icons.lock_outline,
+                            isManualEntry
+                                ? Icons.edit_note_rounded
+                                : Icons.lock_outline,
                             size: 17,
                             color: scheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Dados originais do banco',
-                            style: textTheme.titleSmall?.copyWith(
-                              fontFamily: granaBrandFontFamily,
-                              fontWeight: FontWeight.w700,
+                          Expanded(
+                            child: Text(
+                              isManualEntry
+                                  ? 'Dados do lançamento manual'
+                                  : 'Dados originais do banco',
+                              style: textTheme.titleSmall?.copyWith(
+                                fontFamily: granaBrandFontFamily,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
@@ -397,22 +555,30 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                         label: 'Meio de pagamento',
                         value: inferPaymentMethod(tx.original, account).label,
                       ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Valor original',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: scheme.onSurfaceVariant,
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: GranaSpacing.md,
+                          runSpacing: 2,
+                          children: [
+                            Text(
+                              isManualEntry
+                                  ? 'Valor registrado'
+                                  : 'Valor original',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                          MoneyText(
-                            cents: tx.original.amountCents,
-                            hideValues: state.hideValues,
-                            style: tokens.valorLinha,
-                          ),
-                        ],
+                            MoneyText(
+                              cents: tx.original.amountCents,
+                              hideValues: state.hideValues,
+                              style: tokens.valorLinha,
+                            ),
+                          ],
+                        ),
                       ),
                       if (tx.installment != null &&
                           tx.installmentCount != null) ...[
@@ -425,7 +591,9 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                       ],
                       const SizedBox(height: GranaSpacing.sm),
                       Text(
-                        'O registro original do banco é imutável e nunca é apagado.',
+                        isManualEntry
+                            ? 'Lançamento criado neste aparelho. Você pode editar valor, data e conta ou excluir com opção de desfazer.'
+                            : 'O registro original do banco é imutável e nunca é apagado.',
                         style: TextStyle(
                           fontSize: 12,
                           color: scheme.onSurfaceVariant,
@@ -482,12 +650,12 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
 
               // Manual correction form (RF-22, RF-23, RF-24)
               Text(
-                'AJUSTE MANUAL',
+                isManualEntry ? 'EDIÇÃO' : 'AJUSTE MANUAL',
                 style: granaSectionEyebrowStyle(scheme),
               ),
               const SizedBox(height: 2),
               Text(
-                'Corrigir transação',
+                isManualEntry ? 'Editar lançamento' : 'Corrigir transação',
                 style: textTheme.titleMedium?.copyWith(
                   fontFamily: granaBrandFontFamily,
                   fontWeight: FontWeight.w700,
@@ -523,11 +691,103 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
               TextField(
                 key: const Key('tx_description_field'),
                 controller: _descriptionController,
-                decoration: const InputDecoration(
-                  labelText: 'Descrição corrigida',
+                decoration: InputDecoration(
+                  labelText: isManualEntry
+                      ? 'Descrição do lançamento'
+                      : 'Descrição corrigida',
                 ),
                 onChanged: (_) => setState(() {}),
               ),
+              if (isManualEntry) ...[
+                const SizedBox(height: GranaSpacing.md),
+                TextField(
+                  key: const Key('manual_tx_amount_field'),
+                  controller: _amountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Valor (R\$)',
+                    prefixText: 'R\$ ',
+                    hintText: 'Ex.: 45,90',
+                  ),
+                  onChanged: (_) => setState(() {
+                    if (_manualErrorMessage != null) {
+                      _manualErrorMessage = null;
+                    }
+                  }),
+                ),
+                const SizedBox(height: GranaSpacing.md),
+                Semantics(
+                  button: true,
+                  label:
+                      'Alterar data do lançamento. Data atual: ${formatFullDate(_selectedDate)}.',
+                  child: OutlinedButton.icon(
+                    key: const Key('manual_tx_date_button'),
+                    onPressed: _pickManualDate,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(
+                        GranaSpacing.alvoDeToque,
+                        GranaSpacing.alvoDeToque,
+                      ),
+                      alignment: Alignment.centerLeft,
+                    ),
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(
+                      'Data: ${formatFullDate(_selectedDate)}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                if (availableAccounts.isNotEmpty) ...[
+                  const SizedBox(height: GranaSpacing.md),
+                  DropdownButtonFormField<String>(
+                    key: const Key('manual_tx_account_dropdown'),
+                    initialValue: resolvedDropdownAccountId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Conta'),
+                    items: [
+                      for (final acct in availableAccounts)
+                        DropdownMenuItem<String>(
+                          value: acct.id,
+                          child: Text(
+                            '${acct.name} · ${state.originalDataset.bank(acct.bankId).name}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _selectedAccountId = value);
+                      }
+                    },
+                  ),
+                ],
+                if (_manualErrorMessage != null) ...[
+                  const SizedBox(height: GranaSpacing.sm),
+                  Semantics(
+                    liveRegion: true,
+                    container: true,
+                    child: Container(
+                      key: const Key('manual_tx_error_message'),
+                      padding: const EdgeInsets.all(GranaSpacing.md),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer,
+                        borderRadius: BorderRadius.circular(GranaRadius.field),
+                        border: Border.all(color: scheme.error),
+                      ),
+                      child: Text(
+                        _manualErrorMessage!,
+                        style: TextStyle(
+                          color: scheme.onErrorContainer,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
               const SizedBox(height: GranaSpacing.lg),
 
               Text(
@@ -778,22 +1038,61 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                 ],
               ),
 
-              const SizedBox(height: GranaSpacing.lg),
-              TextField(
-                key: const Key('tx_reason_field'),
-                controller: _reasonController,
-                decoration: const InputDecoration(
-                  labelText: 'Justificativa (opcional)',
-                  hintText: 'Ex.: almoço ou compra dividida',
+              if (isManualEntry) ...[
+                const SizedBox(height: GranaSpacing.lg),
+                FilledButton.icon(
+                  key: const Key('manual_tx_save_button'),
+                  onPressed: canSave
+                      ? () => _saveManualTransaction(state, tx)
+                      : null,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(
+                      GranaSpacing.alvoDeToque,
+                      GranaSpacing.alvoDeToque,
+                    ),
+                  ),
+                  icon: const Icon(Icons.check_rounded),
+                  label: const Text('Salvar lançamento'),
                 ),
-              ),
-              const SizedBox(height: GranaSpacing.lg),
-              FilledButton.icon(
-                key: const Key('save_correction_button'),
-                onPressed: canSave ? () => _saveCorrection(state, tx) : null,
-                icon: const Icon(Icons.check_rounded),
-                label: const Text('Salvar correção'),
-              ),
+                const SizedBox(height: GranaSpacing.sm),
+                Semantics(
+                  button: true,
+                  label:
+                      'Excluir lançamento manual ${tx.description}. Pede confirmação antes de remover.',
+                  child: OutlinedButton.icon(
+                    key: const Key('manual_tx_delete_button'),
+                    onPressed: () =>
+                        _confirmAndDeleteManualTransaction(state, tx),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(
+                        GranaSpacing.alvoDeToque,
+                        GranaSpacing.alvoDeToque,
+                      ),
+                      foregroundColor: scheme.error,
+                      side: BorderSide(color: scheme.error),
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    label: const Text('Excluir lançamento'),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: GranaSpacing.lg),
+                TextField(
+                  key: const Key('tx_reason_field'),
+                  controller: _reasonController,
+                  decoration: const InputDecoration(
+                    labelText: 'Justificativa (opcional)',
+                    hintText: 'Ex.: almoço ou compra dividida',
+                  ),
+                ),
+                const SizedBox(height: GranaSpacing.lg),
+                FilledButton.icon(
+                  key: const Key('save_correction_button'),
+                  onPressed: canSave ? () => _saveCorrection(state, tx) : null,
+                  icon: const Icon(Icons.check_rounded),
+                  label: const Text('Salvar correção'),
+                ),
+              ],
 
               // Splits & NFC-e section (RN-24)
               if (showSpendingFields) ...[
@@ -1038,22 +1337,24 @@ class _InfoLine extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(width: GranaSpacing.md),
-          Expanded(
-            child: Text(
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: GranaSpacing.md,
+          runSpacing: 2,
+          children: [
+            Text(
+              label,
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+            Text(
               value,
               textAlign: TextAlign.end,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1076,10 +1377,13 @@ class _ProvenanceLine extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          runSpacing: 2,
           children: [
             Text(
-              '$field: ',
+              '$field:',
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
             Text(

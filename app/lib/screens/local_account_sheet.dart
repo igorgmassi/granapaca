@@ -6,6 +6,7 @@ import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
+import '../theme/grana_widgets.dart';
 import '../theme/pacoca_mascot.dart';
 import '../widgets/toca_clay_art.dart';
 import '../widgets/toca_icons.dart';
@@ -24,6 +25,61 @@ Future<Account?> showAddLocalAccountSheet(BuildContext context) {
       child: AddLocalAccountSheet(),
     ),
   );
+}
+
+class _LocalAccountUndoFeedback {
+  const _LocalAccountUndoFeedback({
+    required this.message,
+    required this.onUndo,
+  });
+
+  final String message;
+  final Future<void> Function() onUndo;
+}
+
+Future<Account?> showEditLocalAccountSheet(
+  BuildContext context,
+  Account account,
+) {
+  return showModalBottomSheet<Account>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheetContext) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: AddLocalAccountSheet(
+        key: ValueKey(account.id),
+        editingAccount: account,
+      ),
+    ),
+  );
+}
+
+Future<_LocalAccountUndoFeedback?> _showStackedEditLocalAccountSheet(
+  BuildContext context,
+  Account account,
+) {
+  return showModalBottomSheet<_LocalAccountUndoFeedback>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheetContext) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: AddLocalAccountSheet(
+        key: ValueKey(account.id),
+        editingAccount: account,
+        returnUndoFeedbackOnPop: true,
+      ),
+    ),
+  );
+}
+
+String _centsToEditableAccountBrl(int cents) {
+  final sign = cents < 0 ? '-' : '';
+  final abs = cents.abs();
+  return '$sign${abs ~/ 100},${(abs % 100).toString().padLeft(2, '0')}';
 }
 
 class _BrAccountShortcut {
@@ -216,7 +272,14 @@ _AccountKindGuide _guideForKind(AccountKind kind) {
 }
 
 class AddLocalAccountSheet extends StatefulWidget {
-  const AddLocalAccountSheet({super.key});
+  const AddLocalAccountSheet({
+    super.key,
+    this.editingAccount,
+    this.returnUndoFeedbackOnPop = false,
+  });
+
+  final Account? editingAccount;
+  final bool returnUndoFeedbackOnPop;
 
   @override
   State<AddLocalAccountSheet> createState() => _AddLocalAccountSheetState();
@@ -230,7 +293,57 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
 
   AccountKind _kind = AccountKind.checking;
   String? _errorMessage;
+  _LocalAccountUndoFeedback? _undoFeedback;
   bool _saving = false;
+  bool _initialized = false;
+
+  bool get _isEditing => widget.editingAccount != null;
+
+  void _syncFormFromWidget(AppState state) {
+    final editing = widget.editingAccount;
+    _errorMessage = null;
+    _undoFeedback = null;
+    if (editing == null) {
+      _bankController.clear();
+      _accountController.clear();
+      _balanceController.clear();
+      _lastFourController.clear();
+      _kind = AccountKind.checking;
+      return;
+    }
+    final bank = state.originalDataset.banks
+        .where((b) => b.id == editing.bankId)
+        .firstOrNull;
+    _bankController.text = bank?.name ?? '';
+    _accountController.text = editing.name;
+    _kind = editing.kind;
+    if (editing.kind == AccountKind.creditCard) {
+      _balanceController.clear();
+      _lastFourController.text = editing.lastFourDigits ?? '';
+    } else {
+      _lastFourController.clear();
+      _balanceController.text = editing.openingBalanceCents == 0
+          ? ''
+          : _centsToEditableAccountBrl(editing.openingBalanceCents);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _syncFormFromWidget(AppScope.of(context));
+      _initialized = true;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AddLocalAccountSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.editingAccount?.id != widget.editingAccount?.id) {
+      _syncFormFromWidget(AppScope.of(context));
+    }
+  }
 
   @override
   void dispose() {
@@ -334,6 +447,53 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
     });
 
     try {
+      final editing = widget.editingAccount;
+      if (editing != null) {
+        final previous = state.localAccountEditSnapshot(editing.id);
+        final updated = await state.updateLocalBankAccount(
+          accountId: editing.id,
+          bankName: bankName,
+          accountName: _accountController.text.trim().isEmpty
+              ? _kind.label
+              : _accountController.text.trim(),
+          kind: _kind,
+          openingBalanceCents: openingBalanceCents,
+          lastFourDigits: _kind == AccountKind.creditCard
+              ? _lastFourController.text.trim()
+              : null,
+          colorValue: matched?.colorValue,
+        );
+        if (!mounted || updated == null) return;
+        final feedback = _LocalAccountUndoFeedback(
+          message: '${updated.name} ($bankName) atualizada.',
+          onUndo: () async {
+            if (previous != null) {
+              await state.restoreLocalAccountEditSnapshot(previous);
+            }
+          },
+        );
+        if (widget.returnUndoFeedbackOnPop) {
+          Navigator.of(context).pop(feedback);
+          return;
+        }
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.of(context).pop(updated);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(feedback.message),
+            action: previous == null
+                ? null
+                : SnackBarAction(
+                    label: 'Desfazer',
+                    onPressed: () {
+                      state.restoreLocalAccountEditSnapshot(previous);
+                    },
+                  ),
+          ),
+        );
+        return;
+      }
+
       final created = await state.addLocalBankAccount(
         bankName: bankName,
         accountName: _accountController.text.trim().isEmpty
@@ -364,9 +524,87 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
     }
   }
 
+  Future<void> _confirmAndDeleteAccount(
+    AppState state,
+    Account account, {
+    required bool popOnDelete,
+  }) async {
+    final linkedCount = state.originalDataset.transactions
+        .where((t) => t.accountId == account.id)
+        .length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Excluir "${account.name}"?'),
+        content: Text(
+          linkedCount > 0
+              ? 'Esta conta possui $linkedCount lançamento(s) vinculado(s) que '
+                    'também serão removidos. Você poderá desfazer logo em seguida.'
+              : 'A conta será removida deste aparelho. Você poderá desfazer '
+                    'logo em seguida.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('local_account_confirm_delete_button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+              minimumSize: const Size(
+                GranaSpacing.alvoDeToque,
+                GranaSpacing.alvoDeToque,
+              ),
+            ),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final snapshot = await state.deleteLocalBankAccount(account.id);
+    if (snapshot == null || !mounted) return;
+    final feedback = _LocalAccountUndoFeedback(
+      message: '"${snapshot.account.name}" excluída.',
+      onUndo: () async {
+        await state.restoreDeletedLocalAccount(snapshot);
+      },
+    );
+    if (popOnDelete) {
+      if (widget.returnUndoFeedbackOnPop) {
+        Navigator.of(context).pop(feedback);
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(feedback.message),
+          action: SnackBarAction(
+            label: 'Desfazer',
+            onPressed: () {
+              state.restoreDeletedLocalAccount(snapshot);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _undoFeedback = feedback);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final editing = widget.editingAccount;
+    if (editing != null &&
+        !state.originalDataset.accounts.any((a) => a.id == editing.id)) {
+      return const SizedBox.shrink();
+    }
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
@@ -377,6 +615,9 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
     final suggestionApplied =
         _accountController.text.trim().toLowerCase() ==
         suggestedName.toLowerCase();
+    final managedAccounts = _isEditing
+        ? const <Account>[]
+        : state.editableLocalAccounts;
 
     return Column(
       children: [
@@ -412,12 +653,14 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'NOVA CONTA',
+                      _isEditing ? 'EDITAR CONTA' : 'NOVA CONTA',
                       style: granaSectionEyebrowStyle(scheme),
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      'Adicionar banco ou cartão',
+                      _isEditing
+                          ? 'Editar banco ou cartão'
+                          : 'Adicionar banco ou cartão',
                       style: textTheme.titleMedium?.copyWith(
                         fontFamily: granaBrandFontFamily,
                         fontWeight: FontWeight.w700,
@@ -654,9 +897,135 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
                   FilledButton.icon(
                     key: const Key('local_account_save_button'),
                     onPressed: _saving ? null : () => _submit(state),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(
+                        GranaSpacing.alvoDeToque,
+                        GranaSpacing.alvoDeToque,
+                      ),
+                    ),
                     icon: const Icon(Icons.check_rounded),
-                    label: const Text('Adicionar conta'),
+                    label: Text(
+                      _isEditing ? 'Salvar alterações' : 'Adicionar conta',
+                    ),
                   ),
+                  if (_isEditing && editing != null) ...[
+                    const SizedBox(height: GranaSpacing.sm),
+                    Semantics(
+                      button: true,
+                      label:
+                          'Excluir conta ${editing.name}. Pede confirmação antes de remover.',
+                      child: OutlinedButton.icon(
+                        key: const Key('local_account_delete_button'),
+                        onPressed: _saving
+                            ? null
+                            : () => _confirmAndDeleteAccount(
+                                state,
+                                editing,
+                                popOnDelete: true,
+                              ),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(
+                            GranaSpacing.alvoDeToque,
+                            GranaSpacing.alvoDeToque,
+                          ),
+                          foregroundColor: scheme.error,
+                          side: BorderSide(color: scheme.error),
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        label: const Text('Excluir conta'),
+                      ),
+                    ),
+                  ],
+                  if (_undoFeedback != null) ...[
+                    const SizedBox(height: GranaSpacing.lg),
+                    Semantics(
+                      liveRegion: true,
+                      container: true,
+                      child: Container(
+                        key: const Key('local_account_undo_banner'),
+                        padding: const EdgeInsets.all(GranaSpacing.md),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(
+                            GranaRadius.bento,
+                          ),
+                          border: Border.all(color: scheme.outlineVariant),
+                        ),
+                        child: Wrap(
+                          spacing: GranaSpacing.sm,
+                          runSpacing: GranaSpacing.sm,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              _undoFeedback!.message,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                            OutlinedButton(
+                              key: const Key('local_account_undo_delete_button'),
+                              onPressed: () async {
+                                final action = _undoFeedback;
+                                if (action == null) return;
+                                await action.onUndo();
+                                if (mounted) {
+                                  setState(() => _undoFeedback = null);
+                                }
+                              },
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(
+                                  GranaSpacing.alvoDeToque,
+                                  GranaSpacing.alvoDeToque,
+                                ),
+                              ),
+                              child: const Text('Desfazer'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (managedAccounts.isNotEmpty) ...[
+                    const SizedBox(height: GranaSpacing.xl),
+                    Divider(height: 1, color: scheme.outlineVariant),
+                    const SizedBox(height: GranaSpacing.lg),
+                    Text(
+                      'CONTAS E CARTÕES CADASTRADOS',
+                      style: granaSectionEyebrowStyle(scheme),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Editar ou excluir contas locais',
+                      style: textTheme.titleSmall?.copyWith(
+                        fontFamily: granaBrandFontFamily,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: GranaSpacing.sm),
+                    for (final acct in managedAccounts)
+                      _ManagedLocalAccountCard(
+                        account: acct,
+                        bank: state.originalDataset.bank(acct.bankId),
+                        hideValues: state.hideValues,
+                        onEdit: () async {
+                          final feedback =
+                              await _showStackedEditLocalAccountSheet(
+                                context,
+                                acct,
+                              );
+                          if (feedback != null && mounted) {
+                            setState(() => _undoFeedback = feedback);
+                          }
+                        },
+                        onDelete: () => _confirmAndDeleteAccount(
+                          state,
+                          acct,
+                          popOnDelete: false,
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -1128,6 +1497,153 @@ class _PrivacyGuaranteeBanner extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+class _ManagedLocalAccountCard extends StatelessWidget {
+  const _ManagedLocalAccountCard({
+    required this.account,
+    required this.bank,
+    required this.hideValues,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Account account;
+  final Bank bank;
+  final bool hideValues;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final digitsSuffix =
+        account.lastFourDigits != null && account.lastFourDigits!.isNotEmpty
+        ? ' · •••• ${account.lastFourDigits}'
+        : '';
+
+    return Card(
+      key: Key('managed_local_account_${account.id}'),
+      margin: const EdgeInsets.only(bottom: GranaSpacing.sm),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranaRadius.bento),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(GranaSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Container(
+                    width: 12,
+                    height: 12,
+                    margin: const EdgeInsets.only(top: 5),
+                    decoration: BoxDecoration(
+                      color: Color(bank.colorValue),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: GranaSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        account.name,
+                        style: const TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${bank.name} · ${account.kind.label}$digitsSuffix',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (account.kind != AccountKind.creditCard) ...[
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'Saldo inicial:',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            MoneyText(
+                              cents: account.openingBalanceCents,
+                              hideValues: hideValues,
+                              style: tokens.valorLinha.copyWith(fontSize: 12.5),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Wrap(
+              spacing: GranaSpacing.sm,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                Semantics(
+                  button: true,
+                  label: 'Editar conta ${account.name}',
+                  child: OutlinedButton.icon(
+                    key: Key('manage_local_account_edit_${account.id}'),
+                    onPressed: onEdit,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(
+                        GranaSpacing.alvoDeToque,
+                        GranaSpacing.alvoDeToque,
+                      ),
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Editar'),
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label:
+                      'Excluir conta ${account.name}. Pede confirmação antes de remover.',
+                  child: OutlinedButton.icon(
+                    key: Key('manage_local_account_delete_${account.id}'),
+                    onPressed: onDelete,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(
+                        GranaSpacing.alvoDeToque,
+                        GranaSpacing.alvoDeToque,
+                      ),
+                      foregroundColor: scheme.error,
+                      side: BorderSide(color: scheme.error),
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: const Text('Excluir'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

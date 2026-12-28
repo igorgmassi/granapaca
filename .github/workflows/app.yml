@@ -90,7 +90,7 @@ jobs:
         with:
           persist-credentials: false
       - if: matrix.target == 'android'
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -105,3 +105,10 @@ jobs:
       - env:
           ARGS: ${{ matrix.args }}
         run: flutter build $ARGS
+      - if: matrix.target == 'android'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: granapaca-android-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -10,6 +10,7 @@ import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../theme/pacoca_mascot.dart';
 import '../widgets/toca_clay_art.dart';
+import '../widgets/toca_guide_widgets.dart';
 import '../widgets/toca_icons.dart';
 import '../widgets/toca_motion.dart';
 import 'alerts_screen.dart';
@@ -28,6 +29,43 @@ import 'spending_screen.dart';
 
 typedef _PacocaDragState = ({bool dragging, bool overDismiss});
 
+class _SelectTabIntent extends Intent {
+  const _SelectTabIntent(this.index);
+
+  final int index;
+}
+
+class _FocusExtratoSearchIntent extends Intent {
+  const _FocusExtratoSearchIntent();
+}
+
+class _NewEntryIntent extends Intent {
+  const _NewEntryIntent();
+}
+
+class _EscapeOverlayIntent extends Intent {
+  const _EscapeOverlayIntent();
+}
+
+class _GuardedCallbackAction<T extends Intent> extends Action<T> {
+  _GuardedCallbackAction({
+    required this.isEnabledCallback,
+    required this.onInvokeCallback,
+  });
+
+  final bool Function() isEnabledCallback;
+  final void Function(T intent) onInvokeCallback;
+
+  @override
+  bool isEnabled(T intent) => isEnabledCallback();
+
+  @override
+  Object? invoke(T intent) {
+    onInvokeCallback(intent);
+    return null;
+  }
+}
+
 /// Responsive application shell with DemoBanner / OfflineBanner,
 /// MeuKanto-inspired floating pill dock (mobile) / NavigationRail (desktop),
 /// Iconsax-styled Linear/Bold icons, hide-values toggle, quick actions sheet,
@@ -41,11 +79,16 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final GlobalKey _centerActionOrbKey = GlobalKey();
+  final FocusNode _shellFocusNode = FocusNode(
+    debugLabel: 'app_shell_shortcuts',
+    skipTraversal: true,
+  );
   final ValueNotifier<_PacocaDragState> _pacocaDragNotifier =
       ValueNotifier<_PacocaDragState>((dragging: false, overDismiss: false));
 
   @override
   void dispose() {
+    _shellFocusNode.dispose();
     _pacocaDragNotifier.dispose();
     super.dispose();
   }
@@ -131,7 +174,7 @@ class _AppShellState extends State<AppShell> {
                           ? scheme.primary.withValues(alpha: 0.14)
                           : (isDark
                                 ? scheme.surfaceContainerHighest
-                                : const Color(0xFFF2F2F6)),
+                                : scheme.surfaceContainer),
                       shape: BoxShape.circle,
                     ),
                     child: Center(child: icon),
@@ -178,9 +221,7 @@ class _AppShellState extends State<AppShell> {
     return showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: isDark
-          ? const Color(0xFF111114)
-          : const Color(0xFFF6F6F8),
+      backgroundColor: isDark ? scheme.surfaceContainerLow : scheme.surface,
       builder: (sheetContext) => ListView(
         shrinkWrap: true,
         padding: const EdgeInsets.only(bottom: GranaSpacing.xl),
@@ -345,6 +386,137 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  static const Map<ShortcutActivator, Intent> _shellShortcuts = {
+    SingleActivator(LogicalKeyboardKey.digit1, includeRepeats: false):
+        _SelectTabIntent(0),
+    SingleActivator(LogicalKeyboardKey.numpad1, includeRepeats: false):
+        _SelectTabIntent(0),
+    SingleActivator(LogicalKeyboardKey.digit2, includeRepeats: false):
+        _SelectTabIntent(1),
+    SingleActivator(LogicalKeyboardKey.numpad2, includeRepeats: false):
+        _SelectTabIntent(1),
+    SingleActivator(LogicalKeyboardKey.digit3, includeRepeats: false):
+        _SelectTabIntent(2),
+    SingleActivator(LogicalKeyboardKey.numpad3, includeRepeats: false):
+        _SelectTabIntent(2),
+    SingleActivator(LogicalKeyboardKey.digit4, includeRepeats: false):
+        _SelectTabIntent(3),
+    SingleActivator(LogicalKeyboardKey.numpad4, includeRepeats: false):
+        _SelectTabIntent(3),
+    SingleActivator(LogicalKeyboardKey.digit5, includeRepeats: false):
+        _SelectTabIntent(4),
+    SingleActivator(LogicalKeyboardKey.numpad5, includeRepeats: false):
+        _SelectTabIntent(4),
+    SingleActivator(LogicalKeyboardKey.slash, includeRepeats: false):
+        _FocusExtratoSearchIntent(),
+    SingleActivator(LogicalKeyboardKey.numpadDivide, includeRepeats: false):
+        _FocusExtratoSearchIntent(),
+    CharacterActivator('/', includeRepeats: false):
+        _FocusExtratoSearchIntent(),
+    SingleActivator(LogicalKeyboardKey.keyN, includeRepeats: false):
+        _NewEntryIntent(),
+    SingleActivator(
+      LogicalKeyboardKey.keyN,
+      shift: true,
+      includeRepeats: false,
+    ): _NewEntryIntent(),
+    SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+        _EscapeOverlayIntent(),
+  };
+
+  bool get _isTextInputFocused {
+    final primaryContext = FocusManager.instance.primaryFocus?.context;
+    if (primaryContext == null || !primaryContext.mounted) return false;
+    if (primaryContext.widget is EditableText) return true;
+    return primaryContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool get _isCurrentRouteActive =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  bool _canRunNavigationShortcut(AppState state) =>
+      _isCurrentRouteActive && !state.appLock.isLocked && !_isTextInputFocused;
+
+  static FocusNode? _findEditableFocusNode(Element root) {
+    FocusNode? found;
+    void visit(Element element) {
+      if (found != null) return;
+      final widget = element.widget;
+      if (widget is EditableText) {
+        found = widget.focusNode;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    visit(root);
+    return found;
+  }
+
+  static bool _requestHistorySearchFocus(Element root) {
+    FocusNode? targetNode;
+    void visit(Element element) {
+      final widget = element.widget;
+      if (widget is TextField &&
+          widget.key == const Key('history_search_field')) {
+        final node = widget.focusNode ?? _findEditableFocusNode(element);
+        if (node != null && node.canRequestFocus) {
+          targetNode = node;
+        }
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    visit(root);
+    if (targetNode == null) return false;
+    targetNode!.requestFocus();
+    return true;
+  }
+
+  void _focusHistorySearch(AppState state) {
+    if (state.selectedTab == 1) {
+      final root = context;
+      if (root is Element) {
+        _requestHistorySearchFocus(root);
+      }
+      return;
+    }
+    state.selectTab(1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isCurrentRouteActive || state.appLock.isLocked) return;
+      final root = context;
+      if (root is Element) {
+        _requestHistorySearchFocus(root);
+      }
+    });
+  }
+
+  void _handleEscape() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.maybePop();
+      return;
+    }
+    if (_isTextInputFocused) {
+      _shellFocusNode.requestFocus();
+    }
+  }
+
+  Future<void> _openScreenHelp(BuildContext context, AppState state) =>
+      showTocaScreenHelpSheet(
+        context: context,
+        currentTabIndex: state.selectedTab,
+        highContrast: state.highContrast,
+        textScaleFactor: state.textScaleFactor,
+        reduceAnimations: state.reduceAnimations,
+        onHighContrastChanged: state.setHighContrast,
+        onTextScaleChanged: state.setTextScaleFactor,
+        onReduceAnimationsChanged: state.setReduceAnimations,
+        onSelectTab: state.selectTab,
+        onCompleteOrSkipTour: () => state.setGuideTourCompleted(true),
+      );
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -386,7 +558,7 @@ class _AppShellState extends State<AppShell> {
                 item.kind,
                 size: 22,
                 filled: true,
-                color: Colors.white,
+                color: granaOnAccentColor(context),
                 cutoutColor: tokens.accentPillEnd,
               ),
               label: Text(
@@ -452,6 +624,8 @@ class _AppShellState extends State<AppShell> {
                         alignment: Alignment.centerLeft,
                         child: Text(
                           _titles[selected],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(
                                 fontFamily: granaBrandFontFamily,
@@ -513,6 +687,66 @@ class _AppShellState extends State<AppShell> {
                       TocaIconKind.bell,
                       size: 19,
                       color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: GranaSpacing.xs),
+              TocaEntrance(
+                delayMs: 135,
+                durationMs: 420,
+                slideY: -8,
+                beginScale: 0.82,
+                curve: GranaMotion.springSettle,
+                child: Semantics(
+                  button: true,
+                  label: 'Ajuda da tela ${_navItems[selected].label}',
+                  onTap: () => _openScreenHelp(context, state),
+                  child: ExcludeSemantics(
+                    child: GranaFocusRing(
+                      borderRadius: BorderRadius.circular(GranaRadius.pill),
+                      builder: (context, _, onFocusChange) => Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onFocusChange: onFocusChange,
+                        child: IconButton(
+                          key: const Key('shell_help_button'),
+                          tooltip: 'Ajuda da tela',
+                          onPressed: () => _openScreenHelp(context, state),
+                          constraints: const BoxConstraints.tightFor(
+                            width: GranaSpacing.alvoDeToque,
+                            height: GranaSpacing.alvoDeToque,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tokens.highContrast
+                                  ? scheme.surfaceContainerLow
+                                  : (isDark
+                                        ? Colors.white.withValues(alpha: 0.075)
+                                        : Colors.white),
+                              border: Border.all(
+                                color: tokens.highContrast
+                                    ? scheme.outline
+                                    : (isDark
+                                          ? Colors.white.withValues(alpha: 0.11)
+                                          : Colors.black.withValues(
+                                              alpha: 0.055,
+                                            )),
+                                width: tokens.highContrast ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.help_outline_rounded,
+                              size: 19,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -658,8 +892,8 @@ class _AppShellState extends State<AppShell> {
                           NavigationRail(
                             extended: isWide && !state.dockCompactIcons,
                             backgroundColor: isDark
-                                ? const Color(0xFF0E0E11)
-                                : Colors.white,
+                                ? scheme.surfaceContainerLow
+                                : scheme.surfaceContainerLowest,
                             indicatorColor: tokens.accentPillEnd,
                             indicatorShape: const StadiumBorder(),
                             selectedLabelTextStyle: TextStyle(
@@ -725,12 +959,14 @@ class _AppShellState extends State<AppShell> {
               : null,
         );
 
-        return TocaAmbientBackdrop(
+        final shellContent = TocaAmbientBackdrop(
           child: isCompact
               ? _DraggablePacocaOverlay(
                   selectedTabIndex: selected,
                   showFloatingPacoca:
-                      state.floatingPacocaEnabled && selected != 3,
+                      state.floatingPacocaEnabled &&
+                      selected != 3 &&
+                      selected != 4,
                   pendingCount: state.pendingAssistantSuggestions.length,
                   topParkingClearance: topParkingClearance,
                   bottomParkingClearance: bottomParkingClearance,
@@ -757,6 +993,43 @@ class _AppShellState extends State<AppShell> {
                   child: scaffold,
                 )
               : scaffold,
+        );
+
+        final isLocked = state.appLock.isLocked;
+        return Shortcuts(
+          shortcuts: _shellShortcuts,
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              _SelectTabIntent: _GuardedCallbackAction<_SelectTabIntent>(
+                isEnabledCallback: () => _canRunNavigationShortcut(state),
+                onInvokeCallback: (intent) => state.selectTab(intent.index),
+              ),
+              _FocusExtratoSearchIntent:
+                  _GuardedCallbackAction<_FocusExtratoSearchIntent>(
+                    isEnabledCallback: () => _canRunNavigationShortcut(state),
+                    onInvokeCallback: (_) => _focusHistorySearch(state),
+                  ),
+              _NewEntryIntent: _GuardedCallbackAction<_NewEntryIntent>(
+                isEnabledCallback: () => _canRunNavigationShortcut(state),
+                onInvokeCallback: (_) => showCashEntrySheet(context),
+              ),
+              _EscapeOverlayIntent:
+                  _GuardedCallbackAction<_EscapeOverlayIntent>(
+                    isEnabledCallback: () =>
+                        mounted &&
+                        !state.appLock.isLocked &&
+                        (Navigator.of(context).canPop() || _isTextInputFocused),
+                    onInvokeCallback: (_) => _handleEscape(),
+                  ),
+            },
+            child: Focus(
+              focusNode: _shellFocusNode,
+              autofocus: !isLocked,
+              canRequestFocus: !isLocked,
+              skipTraversal: true,
+              child: shellContent,
+            ),
+          ),
         );
       },
     );
@@ -845,6 +1118,7 @@ class _HeaderPacocaButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
     return TocaPressScale(
@@ -869,18 +1143,26 @@ class _HeaderPacocaButton extends StatelessWidget {
                       shape: BoxShape.circle,
                       gradient: RadialGradient(
                         colors: isDark
-                            ? const [Color(0xFF3A1B0D), Color(0xFF18110E)]
-                            : const [Color(0xFFFFFFFF), Color(0xFFFFEFE5)],
+                            ? [
+                                scheme.primaryContainer,
+                                scheme.surfaceContainerLow,
+                              ]
+                            : [
+                                scheme.surfaceContainerLowest,
+                                scheme.primaryContainer,
+                              ],
                       ),
                       border: Border.all(
                         color: scheme.primary.withValues(
-                          alpha: isDark ? 0.65 : 0.55,
+                          alpha: tokens.highContrast
+                              ? 1.0
+                              : (isDark ? 0.65 : 0.55),
                         ),
-                        width: 1.4,
+                        width: tokens.highContrast ? 1.8 : 1.4,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFFF5A1F).withValues(
+                          color: tokens.accentGlow.withValues(
                             alpha: isDark ? 0.28 : 0.18,
                           ),
                           blurRadius: 12,
@@ -905,10 +1187,12 @@ class _HeaderPacocaButton extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: pendingCount > 0
                             ? scheme.primary
-                            : GranaTokens.of(context).mata,
+                            : tokens.mata,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: isDark ? const Color(0xFF09090B) : Colors.white,
+                          color: isDark
+                              ? scheme.surface
+                              : scheme.surfaceContainerLowest,
                           width: 2,
                         ),
                       ),
@@ -1148,11 +1432,14 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
   }
 
   Offset _resolveDismissCenter(double maxW, double maxH) {
-    final targetBox =
-        widget.dismissTargetKey.currentContext?.findRenderObject()
-            as RenderBox?;
-    final overlayBox =
-        _overlayKey.currentContext?.findRenderObject() as RenderBox?;
+    final targetContext = widget.dismissTargetKey.currentContext;
+    final overlayContext = _overlayKey.currentContext;
+    final targetBox = targetContext != null && targetContext.mounted
+        ? targetContext.findRenderObject() as RenderBox?
+        : null;
+    final overlayBox = overlayContext != null && overlayContext.mounted
+        ? overlayContext.findRenderObject() as RenderBox?
+        : null;
     if (targetBox != null &&
         targetBox.hasSize &&
         overlayBox != null &&
@@ -1170,14 +1457,20 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.showFloatingPacoca) return widget.child;
-
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (!widget.showFloatingPacoca) {
+          return Stack(
+            key: _overlayKey,
+            fit: StackFit.expand,
+            clipBehavior: Clip.none,
+            children: [widget.child],
+          );
+        }
         final maxW = constraints.maxWidth;
         final maxH = constraints.maxHeight;
         final minX = _edgeMargin;
@@ -1396,29 +1689,39 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                                   gradient: RadialGradient(
                                     center: const Alignment(-0.2, -0.25),
                                     colors: isDark
-                                        ? const [
-                                            Color(0xFF47210E),
-                                            Color(0xFF191210),
+                                        ? [
+                                            Color.lerp(
+                                                  scheme.primaryContainer,
+                                                  tokens.accentPillStart,
+                                                  0.12,
+                                                ) ??
+                                                scheme.primaryContainer,
+                                            scheme.surfaceContainerLow,
                                           ]
-                                        : const [
-                                            Color(0xFFFFFFFF),
-                                            Color(0xFFFFEADF),
+                                        : [
+                                            scheme.surfaceContainerLowest,
+                                            scheme.primaryContainer,
                                           ],
                                   ),
                                   border: Border.all(
                                     color: _overDismissZone
                                         ? scheme.error
                                         : scheme.primary.withValues(
-                                            alpha: _dragging ? 0.95 : 0.78,
+                                            alpha: tokens.highContrast
+                                                ? 1.0
+                                                : (_dragging ? 0.95 : 0.78),
                                           ),
-                                    width: _overDismissZone ? 2.2 : 1.8,
+                                    width: _overDismissZone ||
+                                            tokens.highContrast
+                                        ? 2.2
+                                        : 1.8,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
                                       color:
                                           (_overDismissZone
                                                   ? scheme.error
-                                                  : const Color(0xFFFF5A1F))
+                                                  : tokens.accentGlow)
                                               .withValues(
                                                 alpha: _dragging
                                                     ? 0.48
@@ -1458,8 +1761,8 @@ class _DraggablePacocaOverlayState extends State<_DraggablePacocaOverlay>
                                     shape: BoxShape.circle,
                                     border: Border.all(
                                       color: isDark
-                                          ? const Color(0xFF09090B)
-                                          : Colors.white,
+                                          ? scheme.surface
+                                          : scheme.surfaceContainerLowest,
                                       width: 2.2,
                                     ),
                                     boxShadow: [
@@ -1614,12 +1917,16 @@ class _MeuKantoFloatingDockState extends State<_MeuKantoFloatingDock>
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
-    final dockBorder = isDark
-        ? Colors.white.withValues(alpha: 0.14)
-        : Colors.white.withValues(alpha: 0.09);
-    final inactiveColor = isDark
-        ? const Color(0xFF9E9EA8)
-        : const Color(0xFFA0A0AC);
+    final dockBorder = tokens.highContrast
+        ? scheme.outline
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.09));
+    final inactiveColor = tokens.highContrast
+        ? granaHighContrastDarkColorScheme.onSurfaceVariant
+        : (isDark
+              ? scheme.onSurfaceVariant
+              : granaDarkColorScheme.onSurfaceVariant);
 
     final compactIcons = widget.compactIcons;
     final dockHeight = compactIcons ? 58.0 : 68.0;
@@ -1728,33 +2035,43 @@ class _MeuKantoFloatingDockState extends State<_MeuKantoFloatingDock>
                           duration: dismissFadeDur,
                           curve: Curves.easeOutCubic,
                           decoration: BoxDecoration(
-                            gradient: isDark
+                            gradient: tokens.highContrast
                                 ? LinearGradient(
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
                                     colors: [
-                                      const Color(
-                                        0xFF201D1E,
-                                      ).withValues(alpha: 0.88),
-                                      const Color(
-                                        0xFF111114,
-                                      ).withValues(alpha: 0.95),
+                                      granaHighContrastDarkColorScheme
+                                          .surfaceContainerLow,
+                                      granaHighContrastDarkColorScheme.surface,
                                     ],
                                   )
-                                : const LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Color(0xFF1C1C21),
-                                      Color(0xFF121215),
-                                    ],
-                                  ),
+                                : (isDark
+                                      ? LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            scheme.surfaceContainerHigh
+                                                .withValues(alpha: 0.88),
+                                            scheme.surfaceContainerLow
+                                                .withValues(alpha: 0.95),
+                                          ],
+                                        )
+                                      : LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            granaDarkColorScheme
+                                                .surfaceContainerHigh,
+                                            granaDarkColorScheme
+                                                .surfaceContainerLow,
+                                          ],
+                                        )),
                             borderRadius: BorderRadius.circular(
                               GranaRadius.pill,
                             ),
                             border: Border.all(
                               color: activeDockBorder,
-                              width: 1.0,
+                              width: tokens.highContrast ? 1.8 : 1.0,
                             ),
                           ),
                           child: Padding(
@@ -2032,30 +2349,33 @@ class _DockCenterActionOrbState extends State<_DockCenterActionOrb> {
       context,
       const Duration(milliseconds: 380),
     );
-    final ringCutoutColor = widget.isDark
-        ? const Color(0xFF09090B)
-        : const Color(0xFFF6F6F8);
+    final ringCutoutColor = scheme.surface;
 
     final targetScale = dismissHovered
         ? 1.24
         : (dismissMode ? 1.12 : (_pressed ? 0.88 : 1.0));
     final targetTurns = dismissMode ? 0.125 : (_pressed ? 0.0625 : 0.0);
-    final iconColor = dismissMode || isElevated
-        ? Colors.white
-        : const Color(0xFF0B0B0E);
+    final iconColor = dismissHovered || dismissMode || isElevated
+        ? granaOnAccentColor(context)
+        : granaLightColorScheme.onSurface;
 
     final LinearGradient fillGradient;
     final Border orbBorder;
     final List<BoxShadow> orbShadows;
 
     if (dismissHovered) {
+      final dismissBaseError = widget.isDark
+          ? (tokens.highContrast
+                ? granaHighContrastLightColorScheme.error
+                : granaLightColorScheme.error)
+          : scheme.error;
       fillGradient = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          const Color(0xFFFF666B),
-          scheme.error,
-          const Color(0xFFC62828),
+          dismissBaseError,
+          Color.lerp(dismissBaseError, Colors.black, 0.14) ?? dismissBaseError,
+          Color.lerp(dismissBaseError, Colors.black, 0.30) ?? dismissBaseError,
         ],
       );
       orbBorder = Border.all(
@@ -2080,8 +2400,15 @@ class _DockCenterActionOrbState extends State<_DockCenterActionOrb> {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: widget.isDark
-            ? const [Color(0xFF5A161C), Color(0xFF2D0A0E)]
-            : [const Color(0xFFEF5350), scheme.error],
+            ? [
+                scheme.errorContainer,
+                Color.lerp(scheme.errorContainer, Colors.black, 0.45) ??
+                    scheme.errorContainer,
+              ]
+            : [
+                Color.lerp(scheme.error, Colors.white, 0.16) ?? scheme.error,
+                scheme.error,
+              ],
       );
       orbBorder = Border.all(
         color: scheme.error.withValues(alpha: 0.92),
@@ -2123,10 +2450,13 @@ class _DockCenterActionOrbState extends State<_DockCenterActionOrb> {
         ),
       ];
     } else {
-      fillGradient = const LinearGradient(
+      fillGradient = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFFFFFFF), Color(0xFFE6E6EF)],
+        colors: [
+          granaLightColorScheme.surfaceContainerLowest,
+          granaLightColorScheme.surfaceContainerHigh,
+        ],
       );
       orbBorder = Border.all(
         color: Colors.white.withValues(alpha: 0.92),
@@ -2349,10 +2679,8 @@ class _MeuKantoDockItem extends StatelessWidget {
                       ),
                     ),
                   ),
-                  AnimatedSize(
-                    duration: dur,
-                    curve: GranaMotion.silkyOut,
-                    child: compactIcons
+                  () {
+                    final labelChild = compactIcons
                         ? const SizedBox.shrink()
                         : Padding(
                             padding: const EdgeInsets.only(top: 3),
@@ -2377,8 +2705,16 @@ class _MeuKantoDockItem extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                          ),
-                  ),
+                          );
+                    if (dur == Duration.zero) {
+                      return labelChild;
+                    }
+                    return AnimatedSize(
+                      duration: dur,
+                      curve: GranaMotion.silkyOut,
+                      child: labelChild,
+                    );
+                  }(),
                 ],
               ),
             ),

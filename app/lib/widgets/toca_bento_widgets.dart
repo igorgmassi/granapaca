@@ -37,20 +37,24 @@ class TocaHeroBalanceCard extends StatelessWidget {
     final isDark = scheme.brightness == Brightness.dark;
     final isPositive = summaryData.leftoverCents >= 0;
 
+    final negativeDarkBase = tokens.highContrast
+        ? granaHighContrastLightColorScheme.error
+        : granaLightColorScheme.error;
     final gradientColors = isDark
         ? (isPositive
               ? tokens.heroGradientDark
-              : const [
-                  Color(0xFFE8462C),
-                  Color(0xFFA62212),
-                  Color(0xFF3B0E0A),
+              : [
+                  negativeDarkBase,
+                  Color.lerp(negativeDarkBase, Colors.black, 0.28) ??
+                      negativeDarkBase,
+                  scheme.errorContainer,
                 ])
         : (isPositive
               ? tokens.heroGradientLight
-              : const [
-                  Color(0xFFE8462C),
-                  Color(0xFFC42816),
-                  Color(0xFF8F170C),
+              : [
+                  scheme.error,
+                  Color.lerp(scheme.error, Colors.black, 0.16) ?? scheme.error,
+                  Color.lerp(scheme.error, Colors.black, 0.36) ?? scheme.error,
                 ]);
 
     final statusPillText = hideValues
@@ -59,8 +63,25 @@ class TocaHeroBalanceCard extends StatelessWidget {
         ? 'NO AZUL · ${monthLabel.toUpperCase()}'
         : 'ATENÇÃO · ${monthLabel.toUpperCase()}';
 
-    const heroInk = Color(0xFFFFFFFF);
-    final heroMutedInk = heroInk.withValues(alpha: 0.80);
+    final heroInk = granaOnAccentColor(context);
+    final heroMutedInk = heroInk.withValues(
+      alpha: tokens.highContrast ? 0.94 : 0.80,
+    );
+    final statusDotColor = isPositive
+        ? GranaTokens.highContrastDark.mata
+        : GranaTokens.highContrastDark.milho;
+    final incomeAccentColor = Color.lerp(
+          GranaTokens.dark.mata,
+          Colors.white,
+          tokens.highContrast ? 0.56 : 0.48,
+        ) ??
+        GranaTokens.dark.mata;
+    final incomeValueColor = Color.lerp(
+          GranaTokens.dark.mata,
+          Colors.white,
+          tokens.highContrast ? 0.72 : 0.68,
+        ) ??
+        GranaTokens.dark.mata;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -78,14 +99,14 @@ class TocaHeroBalanceCard extends StatelessWidget {
               colors: gradientColors,
             ),
             border: Border.all(
-              color: Colors.white.withValues(alpha: isDark ? 0.22 : 0.28),
-              width: 1.0,
+              color: Colors.white.withValues(
+                alpha: tokens.highContrast ? 0.75 : (isDark ? 0.22 : 0.28),
+              ),
+              width: tokens.highContrast ? 1.8 : 1.0,
             ),
             boxShadow: [
               BoxShadow(
-                color: (isPositive
-                        ? tokens.accentGlow
-                        : const Color(0xFFD93025))
+                color: (isPositive ? tokens.accentGlow : scheme.error)
                     .withValues(alpha: isDark ? 0.30 : 0.28),
                 blurRadius: 34,
                 offset: const Offset(0, 16),
@@ -108,6 +129,7 @@ class TocaHeroBalanceCard extends StatelessWidget {
                     child: CustomPaint(
                       painter: _HeroFlameAuraPainter(
                         positive: isPositive,
+                        rimColor: tokens.ambientRim,
                         ratio: summaryData.receivedCents > 0
                             ? (summaryData.leftoverCents /
                                       summaryData.receivedCents)
@@ -153,15 +175,12 @@ class TocaHeroBalanceCard extends StatelessWidget {
                                       shape: BoxShape.circle,
                                       color: hideValues
                                           ? Colors.white70
-                                          : (isPositive
-                                                ? const Color(0xFF5EF2A8)
-                                                : const Color(0xFFFFD166)),
+                                          : statusDotColor,
                                       boxShadow: [
                                         BoxShadow(
-                                          color: (isPositive
-                                                  ? const Color(0xFF5EF2A8)
-                                                  : const Color(0xFFFFD166))
-                                              .withValues(alpha: 0.75),
+                                          color: statusDotColor.withValues(
+                                            alpha: 0.75,
+                                          ),
                                           blurRadius: 6,
                                         ),
                                       ],
@@ -288,10 +307,10 @@ class TocaHeroBalanceCard extends StatelessWidget {
                             child: _HeroMetricGlassTile(
                               label: 'Receitas',
                               iconKind: TocaIconKind.arrowDown,
-                              iconBg: const Color(
-                                0xFF34D399,
-                              ).withValues(alpha: 0.22),
-                              iconColor: const Color(0xFF86EFAC),
+                              iconBg: GranaTokens.dark.mata.withValues(
+                                alpha: 0.22,
+                              ),
+                              iconColor: incomeAccentColor,
                               child: TocaAnimatedMoneyText(
                                 cents: summaryData.receivedCents,
                                 hideValues: hideValues,
@@ -301,7 +320,7 @@ class TocaHeroBalanceCard extends StatelessWidget {
                                 centsOpacity: 0.76,
                                 animateFromZero: true,
                                 duration: const Duration(milliseconds: 520),
-                                colorOverride: const Color(0xFFA7F3D0),
+                                colorOverride: incomeValueColor,
                                 style: tokens.valorLinha.copyWith(
                                   fontFamily: tokens.brandFontFamily,
                                   fontSize: compact ? 14.5 : 16,
@@ -404,6 +423,8 @@ class TocaHeroBalanceCard extends StatelessWidget {
                                         decoration: BoxDecoration(
                                           color: _heroEssentialityColor(
                                             item.essentiality,
+                                            tokens,
+                                            heroInk,
                                           ),
                                           borderRadius: BorderRadius.circular(
                                             GranaRadius.pill,
@@ -432,6 +453,8 @@ class TocaHeroBalanceCard extends StatelessWidget {
                                     decoration: BoxDecoration(
                                       color: _heroEssentialityColor(
                                         item.essentiality,
+                                        tokens,
+                                        heroInk,
                                       ),
                                       shape: BoxShape.circle,
                                     ),
@@ -471,14 +494,32 @@ class TocaHeroBalanceCard extends StatelessWidget {
     );
   }
 
-  static Color _heroEssentialityColor(Essentiality essentiality) {
+  static Color _heroEssentialityColor(
+    Essentiality essentiality,
+    GranaTokens tokens,
+    Color heroInk,
+  ) {
     switch (essentiality) {
       case Essentiality.essential:
-        return const Color(0xFFFFFFFF);
+        return heroInk;
       case Essentiality.important:
-        return const Color(0xFFFFD199);
+        return Color.lerp(
+              heroInk,
+              tokens.highContrast
+                  ? GranaTokens.highContrastDark.milho
+                  : tokens.ambientRim,
+              0.42,
+            ) ??
+            heroInk;
       case Essentiality.flexible:
-        return const Color(0xFFFF9B63);
+        return Color.lerp(
+              heroInk,
+              tokens.highContrast
+                  ? GranaTokens.dark.accentPillStart
+                  : tokens.accentPillStart,
+              0.56,
+            ) ??
+            heroInk;
     }
   }
 }
@@ -486,9 +527,14 @@ class TocaHeroBalanceCard extends StatelessWidget {
 /// Paints delicate silk wave contours and a glowing luminous balance sparkline
 /// inside the Flame Hero Card (inspired by flagship fintech hero surfaces).
 class _HeroFlameAuraPainter extends CustomPainter {
-  const _HeroFlameAuraPainter({required this.positive, required this.ratio});
+  const _HeroFlameAuraPainter({
+    required this.positive,
+    required this.rimColor,
+    required this.ratio,
+  });
 
   final bool positive;
+  final Color rimColor;
   final double ratio;
 
   @override
@@ -499,8 +545,10 @@ class _HeroFlameAuraPainter extends CustomPainter {
         center: const Alignment(0.82, -0.78),
         radius: 0.95,
         colors: [
-          const Color(0xFFFFD7AE).withValues(alpha: 0.34),
-          const Color(0xFFFF9A52).withValues(alpha: 0.12),
+          (Color.lerp(rimColor, Colors.white, 0.55) ?? rimColor)
+              .withValues(alpha: 0.34),
+          (Color.lerp(rimColor, Colors.white, 0.12) ?? rimColor)
+              .withValues(alpha: 0.12),
           Colors.transparent,
         ],
       ).createShader(Offset.zero & size);
@@ -568,7 +616,9 @@ class _HeroFlameAuraPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _HeroFlameAuraPainter oldDelegate) =>
-      oldDelegate.positive != positive || oldDelegate.ratio != ratio;
+      oldDelegate.positive != positive ||
+      oldDelegate.rimColor != rimColor ||
+      oldDelegate.ratio != ratio;
 }
 
 class _HeroMetricGlassTile extends StatelessWidget {
@@ -588,6 +638,8 @@ class _HeroMetricGlassTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = GranaTokens.of(context);
+    final heroInk = granaOnAccentColor(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: BackdropFilter(
@@ -601,7 +653,10 @@ class _HeroMetricGlassTile extends StatelessWidget {
             color: Colors.black.withValues(alpha: 0.22),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: const Color(0xFFFFFAF5).withValues(alpha: 0.15),
+              color: heroInk.withValues(
+                alpha: tokens.highContrast ? 0.55 : 0.15,
+              ),
+              width: tokens.highContrast ? 1.2 : 1.0,
             ),
           ),
           child: Column(
@@ -626,7 +681,9 @@ class _HeroMetricGlassTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: const Color(0xFFFFFAF5).withValues(alpha: 0.84),
+                      color: heroInk.withValues(
+                        alpha: tokens.highContrast ? 0.96 : 0.84,
+                      ),
                     ),
                   ),
                 ],
@@ -846,11 +903,12 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                   child: _MiniWalletCardFace(
                                     width: 184,
                                     height: 98,
-                                    gradientColors: const [
-                                      Color(0xFF27272E),
-                                      Color(0xFF111115),
+                                    gradientColors: [
+                                      granaDarkColorScheme
+                                          .surfaceContainerHigh,
+                                      granaDarkColorScheme.surfaceContainerLow,
                                     ],
-                                    inkColor: const Color(0xFFFAFAFA),
+                                    inkColor: granaDarkColorScheme.onSurface,
                                     title: primaryBankLabel,
                                     subtitle: 'Conta & débito',
                                     trailing: 'PIX',
@@ -869,12 +927,17 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                   child: _MiniWalletCardFace(
                                     width: 196,
                                     height: 102,
-                                    gradientColors: const [
-                                      Color(0xFFFF7A33),
-                                      Color(0xFFA84014),
-                                      Color(0xFF3E180B),
+                                    gradientColors: [
+                                      tokens.heroGradientDark[0],
+                                      Color.lerp(
+                                            tokens.heroGradientDark[1],
+                                            Colors.black,
+                                            tokens.highContrast ? 0.0 : 0.22,
+                                          ) ??
+                                          tokens.heroGradientDark[1],
+                                      tokens.heroGradientDark[2],
                                     ],
-                                    inkColor: const Color(0xFFFFFFFF),
+                                    inkColor: granaOnAccentColor(context),
                                     title: primaryCardTitle,
                                     subtitle: primaryDigits,
                                     trailing: primaryCard?.dueDay != null
@@ -953,7 +1016,7 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                           fontFamily: tokens.uiFontFamily,
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
-                                          color: const Color(0xFFFFF6EE),
+                                          color: granaOnAccentColor(context),
                                         ),
                                       ),
                                       const SizedBox(width: 3),
@@ -962,7 +1025,9 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                                             ? Icons.south_west_rounded
                                             : Icons.north_east_rounded,
                                         size: 13,
-                                        color: const Color(0xFFFFE5CF),
+                                        color: granaOnAccentColor(
+                                          context,
+                                        ).withValues(alpha: 0.88),
                                       ),
                                     ],
                                   ),
@@ -1088,16 +1153,20 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                   width: double.infinity,
                   padding: const EdgeInsets.all(GranaSpacing.md),
                   decoration: BoxDecoration(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.045)
-                        : const Color(0xFFF3F3F6),
+                    color: tokens.highContrast
+                        ? scheme.surfaceContainer
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.045)
+                              : scheme.surfaceContainer),
                     borderRadius: BorderRadius.circular(18),
-                    border: isDark
-                        ? Border.all(
-                            color: Colors.white.withValues(alpha: 0.06),
-                            width: 0.8,
-                          )
-                        : null,
+                    border: tokens.highContrast
+                        ? Border.all(color: scheme.outline, width: 1.4)
+                        : (isDark
+                              ? Border.all(
+                                  color: Colors.white.withValues(alpha: 0.06),
+                                  width: 0.8,
+                                )
+                              : null),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1137,9 +1206,11 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                 ),
                 const SizedBox(height: GranaSpacing.sm),
                 Material(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.045)
-                      : const Color(0xFFF3F3F6),
+                  color: tokens.highContrast
+                      ? scheme.surfaceContainer
+                      : (isDark
+                            ? Colors.white.withValues(alpha: 0.045)
+                            : scheme.surfaceContainer),
                   borderRadius: BorderRadius.circular(18),
                   child: InkWell(
                     onTap: widget.onOpenCard,
@@ -1153,12 +1224,16 @@ class _TocaLeatherWalletCardState extends State<TocaLeatherWalletCard>
                       padding: const EdgeInsets.all(GranaSpacing.md),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
-                        border: isDark
-                            ? Border.all(
-                                color: Colors.white.withValues(alpha: 0.06),
-                                width: 0.8,
-                              )
-                            : null,
+                        border: tokens.highContrast
+                            ? Border.all(color: scheme.outline, width: 1.4)
+                            : (isDark
+                                  ? Border.all(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.06,
+                                      ),
+                                      width: 0.8,
+                                    )
+                                  : null),
                       ),
                       child: Row(
                         children: [
@@ -1270,6 +1345,7 @@ class _MiniWalletCardFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     return Container(
       width: width,
@@ -1284,7 +1360,7 @@ class _MiniWalletCardFace extends StatelessWidget {
         ),
         border: hasBorder
             ? Border.all(
-                color: borderColor ?? const Color(0xFFD9CDC0),
+                color: borderColor ?? scheme.outlineVariant,
                 width: 1,
               )
             : null,
@@ -1500,45 +1576,78 @@ class BankVisualCardsGrid extends StatelessWidget {
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
 
+    final headerTitle = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'PATRIMÔNIO POR BANCO',
+          style: granaSectionEyebrowStyle(
+            scheme,
+            fontFamily: tokens.uiFontFamily,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Seus bancos',
+          style: textTheme.titleMedium?.copyWith(
+            fontFamily: tokens.brandFontFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'PATRIMÔNIO POR BANCO',
-                  style: granaSectionEyebrowStyle(
-                    scheme,
-                    fontFamily: tokens.uiFontFamily,
+        LayoutBuilder(
+          builder: (context, headerConstraints) {
+            return SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: GranaSpacing.sm,
+                runSpacing: GranaSpacing.xs,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: headerConstraints.maxWidth,
+                    ),
+                    child: headerTitle,
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Seus bancos',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontFamily: tokens.brandFontFamily,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            const Spacer(),
-            if (onAddLocalAccount != null)
-              TextButton.icon(
-                key: const Key('home_add_local_account_button'),
-                onPressed: onAddLocalAccount,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Adicionar conta'),
+                  if (onAddLocalAccount != null)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: headerConstraints.maxWidth,
+                      ),
+                      child: TextButton.icon(
+                        key: const Key('home_add_local_account_button'),
+                        onPressed: onAddLocalAccount,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(
+                            GranaSpacing.alvoDeToque,
+                            GranaSpacing.alvoDeToque,
+                          ),
+                        ),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text(
+                          'Adicionar conta',
+                          softWrap: true,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-          ],
+            );
+          },
         ),
         const SizedBox(height: GranaSpacing.md),
         LayoutBuilder(
           builder: (context, constraints) {
-            final twoColumns = constraints.maxWidth >= 320;
+            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final twoColumns = constraints.maxWidth >= 320 && textScale < 1.4;
             final spacing = GranaSpacing.md;
             final cardWidth = twoColumns
                 ? (constraints.maxWidth - spacing) / 2
@@ -1609,6 +1718,7 @@ class _InteractiveBankVisualCardState
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final base = Color(widget.bank.colorValue);
     final hsl = HSLColor.fromColor(base);
@@ -1710,50 +1820,67 @@ class _InteractiveBankVisualCardState
                             ],
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              const CustomPaint(
-                                size: Size(28, 20),
-                                painter: _EmvChipPainter(),
-                              ),
-                              const Spacer(),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2.5,
+                          LayoutBuilder(
+                            builder: (context, chipRowConstraints) {
+                              return SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    const CustomPaint(
+                                      size: Size(28, 20),
+                                      painter: _EmvChipPainter(),
+                                    ),
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth: chipRowConstraints.maxWidth,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: needsReconnect
+                                              ? scheme.errorContainer
+                                              : (isExpiring
+                                                    ? tokens.milho
+                                                    : Colors.black.withValues(
+                                                        alpha: 0.26,
+                                                      )),
+                                          borderRadius: BorderRadius.circular(
+                                            GranaRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          needsReconnect
+                                              ? 'Reconectar'
+                                              : (isExpiring
+                                                    ? 'Renovar'
+                                                    : compactAccountLabel),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: needsReconnect
+                                                ? scheme.onErrorContainer
+                                                : (isExpiring
+                                                      ? tokens.sobreMilho
+                                                      : Colors.white.withValues(
+                                                          alpha: 0.92,
+                                                        )),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                decoration: BoxDecoration(
-                                  color: needsReconnect
-                                      ? const Color(0xFFFEE2E2)
-                                      : (isExpiring
-                                            ? const Color(0xFFF3C35A)
-                                            : Colors.black.withValues(
-                                                alpha: 0.26,
-                                              )),
-                                  borderRadius: BorderRadius.circular(
-                                    GranaRadius.pill,
-                                  ),
-                                ),
-                                child: Text(
-                                  needsReconnect
-                                      ? 'Reconectar'
-                                      : (isExpiring
-                                            ? 'Renovar'
-                                            : compactAccountLabel),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: needsReconnect
-                                        ? const Color(0xFF7F1D1D)
-                                        : (isExpiring
-                                              ? const Color(0xFF231C16)
-                                              : Colors.white.withValues(
-                                                  alpha: 0.92,
-                                                )),
-                                  ),
-                                ),
-                              ),
-                            ],
+                              );
+                            },
                           ),
                           const SizedBox(height: 14),
                           FittedBox(
@@ -1777,28 +1904,29 @@ class _InteractiveBankVisualCardState
                           ),
                           const SizedBox(height: 3),
                           if (widget.bankSummary.cardBillCents > 0)
-                            Row(
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 2,
+                              runSpacing: 1,
                               children: [
                                 Text(
-                                  'Fatura ',
+                                  'Fatura',
                                   style: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w500,
                                     color: Colors.white.withValues(alpha: 0.74),
                                   ),
                                 ),
-                                Flexible(
-                                  child: MoneyText(
-                                    cents: widget.bankSummary.cardBillCents,
-                                    hideValues: widget.hideValues,
-                                    colorOverride: Colors.white.withValues(
-                                      alpha: 0.90,
-                                    ),
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: GranaTokens.tabularFeatures,
-                                    ),
+                                MoneyText(
+                                  cents: widget.bankSummary.cardBillCents,
+                                  hideValues: widget.hideValues,
+                                  colorOverride: Colors.white.withValues(
+                                    alpha: 0.90,
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: GranaTokens.tabularFeatures,
                                   ),
                                 ),
                               ],
@@ -1927,7 +2055,8 @@ class _AddBankDashedCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          height: 112,
+          constraints: const BoxConstraints(minHeight: 112),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
@@ -1954,6 +2083,7 @@ class _AddBankDashedCard extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 'Adicionar uma conta',
+                textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -2085,15 +2215,18 @@ class _BentoCategoryMiniTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
     final label = spendingCategoryLabel(item.category);
 
     return TocaPressScale(
       pressedScale: 0.955,
       child: Material(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.045)
-            : const Color(0xFFF3F3F6),
+        color: tokens.highContrast
+            ? scheme.surfaceContainer
+            : (isDark
+                  ? Colors.white.withValues(alpha: 0.045)
+                  : scheme.surfaceContainer),
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
           onTap: onTap,
@@ -2102,12 +2235,14 @@ class _BentoCategoryMiniTile extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
-              border: isDark
-                  ? Border.all(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      width: 0.8,
-                    )
-                  : null,
+              border: tokens.highContrast
+                  ? Border.all(color: scheme.outline, width: 1.4)
+                  : (isDark
+                        ? Border.all(
+                            color: Colors.white.withValues(alpha: 0.06),
+                            width: 0.8,
+                          )
+                        : null),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
@@ -2370,12 +2505,16 @@ class BentoAsymmetricHubRow extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'Abrir fila',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.primary,
+                Flexible(
+                  child: Text(
+                    'Abrir fila',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -2488,6 +2627,34 @@ class BentoAsymmetricHubRow extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final stackAllVertically =
+            (constraints.maxWidth < 460 &&
+                (constraints.maxWidth < 340 || textScale >= 1.35)) ||
+            (constraints.maxWidth < 680 && textScale >= 1.5);
+
+        if (stackAllVertically) {
+          final stackedCalendarDueCard = _MiniBinderCalendarCard(
+            nextDueDay: nextDueDay,
+            cardLabel: cardLabel,
+            upcomingBills: upcomingBills,
+            hideValues: hideValues,
+            onTap: onOpenCard,
+            onTapBillBank: onOpenBillBank,
+            expandBody: false,
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              pacocaCard,
+              const SizedBox(height: GranaSpacing.md),
+              reviewCard,
+              const SizedBox(height: GranaSpacing.md),
+              stackedCalendarDueCard,
+            ],
+          );
+        }
+
         if (constraints.maxWidth < 460) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2541,6 +2708,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
     required this.hideValues,
     required this.onTap,
     this.onTapBillBank,
+    this.expandBody = true,
   });
 
   final int? nextDueDay;
@@ -2549,6 +2717,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
   final bool hideValues;
   final VoidCallback? onTap;
   final ValueChanged<String>? onTapBillBank;
+  final bool expandBody;
 
   @override
   Widget build(BuildContext context) {
@@ -2657,8 +2826,14 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        width: 40,
-                        height: 40,
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: scheme.primaryContainer,
                           borderRadius: BorderRadius.circular(12),
@@ -2731,7 +2906,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: isDark
                                   ? Colors.white.withValues(alpha: 0.07)
-                                  : const Color(0xFFF2F2F6),
+                                  : scheme.surfaceContainer,
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
@@ -2788,7 +2963,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: isDark
                             ? Colors.white.withValues(alpha: 0.065)
-                            : const Color(0xFFF2F2F6),
+                            : scheme.surfaceContainer,
                         borderRadius: BorderRadius.circular(GranaRadius.pill),
                       ),
                       child: Text(
@@ -2810,12 +2985,16 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Ver ${upcomingBills.length} faturas',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
+                    Flexible(
+                      child: Text(
+                        'Ver ${upcomingBills.length} faturas',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -2853,8 +3032,14 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      width: 42,
-                      height: 42,
+                      constraints: const BoxConstraints(
+                        minWidth: 42,
+                        minHeight: 42,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: scheme.primaryContainer,
                         borderRadius: BorderRadius.circular(13),
@@ -2955,8 +3140,13 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
-                                color: isDark
-                                    ? const Color(0xFFFF9B63)
+                                color: isDark && !tokens.highContrast
+                                    ? (Color.lerp(
+                                            scheme.primary,
+                                            Colors.white,
+                                            0.28,
+                                          ) ??
+                                          scheme.primary)
                                     : scheme.primary,
                               ),
                             ),
@@ -2974,12 +3164,16 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Ver fatura',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
+                    Flexible(
+                      child: Text(
+                        'Ver fatura',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -3006,6 +3200,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
           glowAlignment: const Alignment(0.85, 0.85),
           onTap: onTap,
           child: Column(
+            mainAxisSize: expandBody ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
@@ -3013,7 +3208,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.04)
-                      : const Color(0xFFF3F3F6),
+                      : scheme.surfaceContainer,
                   border: Border(bottom: BorderSide(color: dividerColor)),
                 ),
                 child: Center(
@@ -3029,7 +3224,7 @@ class _MiniBinderCalendarCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Expanded(child: buildBody()),
+              if (expandBody) Expanded(child: buildBody()) else buildBody(),
             ],
           ),
         ),
@@ -3145,6 +3340,7 @@ class _QuickCircleAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
 
     return TocaPressScale(
@@ -3164,29 +3360,41 @@ class _QuickCircleAction extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: primaryAccent
                       ? null
-                      : (isDark
-                            ? Colors.white.withValues(alpha: 0.065)
-                            : Colors.white),
+                      : (tokens.highContrast
+                            ? scheme.surfaceContainerLow
+                            : (isDark
+                                  ? Colors.white.withValues(alpha: 0.065)
+                                  : scheme.surfaceContainerLowest)),
                   gradient: primaryAccent
-                      ? const LinearGradient(
+                      ? LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
-                          colors: [Color(0xFFFF7C38), Color(0xFFE84E10)],
+                          colors: [
+                            tokens.accentPillStart,
+                            tokens.accentPillEnd,
+                          ],
                         )
                       : null,
                   shape: BoxShape.circle,
                   border: primaryAccent
-                      ? Border.all(color: Colors.white.withValues(alpha: 0.24))
+                      ? Border.all(
+                          color: Colors.white.withValues(
+                            alpha: tokens.highContrast ? 0.72 : 0.24,
+                          ),
+                          width: tokens.highContrast ? 1.5 : 1.0,
+                        )
                       : Border.all(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.11)
-                              : Colors.black.withValues(alpha: 0.05),
-                          width: 0.9,
+                          color: tokens.highContrast
+                              ? scheme.outline
+                              : (isDark
+                                    ? Colors.white.withValues(alpha: 0.11)
+                                    : Colors.black.withValues(alpha: 0.05)),
+                          width: tokens.highContrast ? 1.5 : 0.9,
                         ),
                   boxShadow: primaryAccent
                       ? [
                           BoxShadow(
-                            color: const Color(0xFFFF5A1F).withValues(
+                            color: tokens.accentGlow.withValues(
                               alpha: isDark ? 0.36 : 0.30,
                             ),
                             blurRadius: 18,
@@ -3208,8 +3416,15 @@ class _QuickCircleAction extends StatelessWidget {
                     kind,
                     size: 21,
                     color: primaryAccent
-                        ? Colors.white
-                        : (isDark ? const Color(0xFFFFB285) : scheme.onSurface),
+                        ? granaOnAccentColor(context)
+                        : (isDark
+                              ? (Color.lerp(
+                                      scheme.primary,
+                                      Colors.white,
+                                      tokens.highContrast ? 0.25 : 0.35,
+                                    ) ??
+                                    scheme.primary)
+                              : scheme.onSurface),
                   ),
                 ),
               ),
@@ -3276,6 +3491,7 @@ class _InteractiveHeroPacocaState extends State<_InteractiveHeroPacoca>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = GranaTokens.of(context);
     final entranceDuration = GranaMotion.duration(
       context,
       const Duration(milliseconds: 520),
@@ -3312,7 +3528,7 @@ class _InteractiveHeroPacocaState extends State<_InteractiveHeroPacoca>
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      const Color(0xFFFFE6CC).withValues(alpha: 0.28),
+                      tokens.ambientRim.withValues(alpha: 0.28),
                       Colors.transparent,
                     ],
                   ),

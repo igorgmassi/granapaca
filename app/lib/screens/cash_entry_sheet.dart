@@ -37,7 +37,90 @@ class CashEntrySheet extends StatefulWidget {
   State<CashEntrySheet> createState() => _CashEntrySheetState();
 }
 
+enum _EntryScheduleMode { single, monthlyRecurring, installments }
+
+class _ScheduledEntryItem {
+  const _ScheduledEntryItem({
+    required this.index,
+    required this.date,
+    required this.amountCents,
+    required this.description,
+    required this.tags,
+  });
+
+  final int index;
+  final DateTime date;
+  final int amountCents;
+  final String description;
+  final List<String> tags;
+}
+
+DateTime _addMonthsClamped(DateTime anchor, int monthsToAdd) {
+  final totalMonths = (anchor.year * 12 + (anchor.month - 1)) + monthsToAdd;
+  final year = totalMonths ~/ 12;
+  final month = (totalMonths % 12) + 1;
+  final lastDay = DateTime(year, month + 1, 0).day;
+  final day = anchor.day > lastDay ? lastDay : anchor.day;
+  return DateTime(year, month, day);
+}
+
+List<_ScheduledEntryItem> _buildSchedulePlan({
+  required _EntryScheduleMode mode,
+  required int monthlyCount,
+  required int installmentCount,
+  required DateTime baseDate,
+  required int amountCents,
+  required String description,
+  required List<String> baseTags,
+}) {
+  switch (mode) {
+    case _EntryScheduleMode.single:
+      return [
+        _ScheduledEntryItem(
+          index: 1,
+          date: baseDate,
+          amountCents: amountCents,
+          description: description,
+          tags: baseTags,
+        ),
+      ];
+    case _EntryScheduleMode.monthlyRecurring:
+      final count = monthlyCount.clamp(2, 24);
+      final tags = decodeTags(encodeTags([...baseTags, 'recorrente']));
+      return [
+        for (var i = 0; i < count; i++)
+          _ScheduledEntryItem(
+            index: i + 1,
+            date: _addMonthsClamped(baseDate, i),
+            amountCents: amountCents,
+            description: description,
+            tags: tags,
+          ),
+      ];
+    case _EntryScheduleMode.installments:
+      final count = installmentCount.clamp(2, 48);
+      final basePart = amountCents ~/ count;
+      final remainder = amountCents % count;
+      final firstPart = basePart + remainder;
+      final tags = decodeTags(
+        encodeTags([...baseTags, 'parcelado', '${count}x']),
+      );
+      return [
+        for (var i = 0; i < count; i++)
+          _ScheduledEntryItem(
+            index: i + 1,
+            date: _addMonthsClamped(baseDate, i),
+            amountCents: i == 0 ? firstPart : basePart,
+            description: '$description (${i + 1}/$count)',
+            tags: tags,
+          ),
+      ];
+  }
+}
+
 class _CashEntrySheetState extends State<CashEntrySheet> {
+  static const List<int> _monthlyPresets = [3, 6, 12];
+  static const List<int> _installmentPresets = [2, 3, 6, 10, 12];
   static const List<PaymentMethod> _localPaymentMethods = [
     PaymentMethod.cash,
     PaymentMethod.pix,
@@ -47,10 +130,10 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
   ];
 
   static const List<({String phrase, String display})> _localPhraseExamples = [
-    (phrase: '42,50 mercado débito', display: r'R$ 42,50 · mercado débito'),
-    (phrase: '38 uber crédito 2x', display: r'R$ 38,00 · uber crédito 2x'),
-    (phrase: '1200 aluguel pix', display: r'R$ 1.200,00 · aluguel pix'),
-    (phrase: '150 freela +', display: r'+R$ 150,00 · freela'),
+    (phrase: 'mercado 85 pix', display: 'mercado 85 pix'),
+    (phrase: 'farmacia 42 debito', display: 'farmacia 42 debito'),
+    (phrase: '38 uber crédito 2x', display: '38 uber crédito 2x'),
+    (phrase: '150 freela +', display: '150 freela +'),
   ];
 
   static const List<({String phrase, String display})> _cashPhraseExamples = [
@@ -71,9 +154,14 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
   SpendingCategory _category = SpendingCategory.food;
   Essentiality _essentiality = Essentiality.essential;
   DateTime? _selectedDate;
+  _EntryScheduleMode _scheduleMode = _EntryScheduleMode.single;
+  int _monthlyCount = 6;
+  int _installmentCount = 3;
   String? _errorMessage;
   bool _saving = false;
   bool _initialized = false;
+  bool _guideHasAmount = false;
+  bool _guideHasDesc = false;
   List<String> _autoPhraseTags = const [];
 
   @override
@@ -86,8 +174,18 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
 
   void _refreshPreviewOnManualEdit() {
     if (!mounted) return;
-    if (_naturalPhraseController.text.trim().isNotEmpty) {
-      setState(() {});
+    final parsedCents = parseBrlToCents(_amountController.text);
+    final nextHasAmount = parsedCents != null && parsedCents > 0;
+    final nextHasDesc = _descriptionController.text.trim().isNotEmpty;
+    final guideChanged =
+        nextHasAmount != _guideHasAmount || nextHasDesc != _guideHasDesc;
+    if (_naturalPhraseController.text.trim().isNotEmpty ||
+        _scheduleMode != _EntryScheduleMode.single ||
+        guideChanged) {
+      setState(() {
+        _guideHasAmount = nextHasAmount;
+        _guideHasDesc = nextHasDesc;
+      });
     }
   }
 
@@ -272,6 +370,16 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
       return;
     }
 
+    if (_scheduleMode == _EntryScheduleMode.installments &&
+        cents < _installmentCount) {
+      setState(() {
+        _errorMessage =
+            'Para parcelar em ${_installmentCount}x, informe pelo menos '
+            '${formatBrl(_installmentCount)} (mínimo R\$ 0,01 por parcela).';
+      });
+      return;
+    }
+
     setState(() {
       _errorMessage = null;
       _saving = true;
@@ -279,7 +387,18 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
 
     final tags = decodeTags(_tagsController.text);
     final date = _selectedDate ?? state.originalDataset.today;
+    final plan = _buildSchedulePlan(
+      mode: _scheduleMode,
+      monthlyCount: _monthlyCount,
+      installmentCount: _installmentCount,
+      baseDate: date,
+      amountCents: cents,
+      description: description,
+      baseTags: tags,
+    );
 
+    var savedCount = 0;
+    var pendingSyncCount = 0;
     try {
       if (state.isLocalDeviceMode) {
         final accounts = state.originalDataset.accounts;
@@ -289,63 +408,260 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
             : (accounts.isNotEmpty
                   ? accounts.first.id
                   : AppState.cashAccountId);
-        await state.addManualTransaction(
-          description: description,
-          amountCents: cents,
-          date: date,
-          accountId: targetAccountId,
-          paymentMethod: _paymentMethod,
-          kind: _kind,
-          category: _kind == TxKind.expense ? _category : null,
-          essentiality: _kind == TxKind.expense ? _essentiality : null,
-          tags: tags,
-        );
+        for (final item in plan) {
+          await state.addManualTransaction(
+            description: item.description,
+            amountCents: item.amountCents,
+            date: item.date,
+            accountId: targetAccountId,
+            paymentMethod: _paymentMethod,
+            kind: _kind,
+            category: _kind == TxKind.expense ? _category : null,
+            essentiality: _kind == TxKind.expense ? _essentiality : null,
+            tags: item.tags,
+          );
+          savedCount++;
+        }
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
         final displayAmount = state.hideValues ? r'R$ •••' : formatBrl(cents);
+        final snackText = switch (_scheduleMode) {
+          _EntryScheduleMode.single =>
+            '${_kind == TxKind.income ? 'Receita' : 'Gasto'} de '
+                '$displayAmount (${_paymentMethod.label}) salvo cifrado '
+                'neste aparelho.',
+          _EntryScheduleMode.monthlyRecurring =>
+            '${plan.length} lançamentos mensais de $displayAmount '
+                '(${_paymentMethod.label}) salvos cifrados neste aparelho.',
+          _EntryScheduleMode.installments =>
+            '${_kind == TxKind.income ? 'Receita' : 'Gasto'} de '
+                '$displayAmount parcelado em ${plan.length}x '
+                '(${_paymentMethod.label}) salvo cifrado neste aparelho.',
+        };
         Navigator.of(context).pop();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              '${_kind == TxKind.income ? 'Receita' : 'Gasto'} de '
-              '$displayAmount (${_paymentMethod.label}) salvo cifrado '
-              'neste aparelho.',
-            ),
-          ),
-        );
+        messenger.showSnackBar(SnackBar(content: Text(snackText)));
       } else {
-        final created = await state.addCashTransaction(
-          description: description,
-          amountCents: cents,
-          date: date,
-          category: _category,
-          essentiality: _essentiality,
-          tags: tags,
-        );
+        for (final item in plan) {
+          final created = await state.addCashTransaction(
+            description: item.description,
+            amountCents: item.amountCents,
+            date: item.date,
+            category: _category,
+            essentiality: _essentiality,
+            tags: item.tags,
+          );
+          savedCount++;
+          if (created.pendingSync) pendingSyncCount++;
+        }
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
         final displayAmount = state.hideValues ? r'R$ •••' : formatBrl(cents);
+        final snackText = switch (_scheduleMode) {
+          _EntryScheduleMode.single =>
+            pendingSyncCount > 0
+                ? 'Gasto de $displayAmount salvo na fila offline e '
+                      'será enviado ao servidor quando a conexão voltar.'
+                : 'Gasto em dinheiro de $displayAmount registrado.',
+          _EntryScheduleMode.monthlyRecurring =>
+            pendingSyncCount > 0
+                ? '${plan.length} lançamentos mensais de $displayAmount salvos '
+                      'na fila offline e serão enviados quando a conexão voltar.'
+                : '${plan.length} lançamentos mensais de $displayAmount '
+                      'registrados.',
+          _EntryScheduleMode.installments =>
+            pendingSyncCount > 0
+                ? 'Gasto de $displayAmount em ${plan.length}x salvo na fila '
+                      'offline e será enviado quando a conexão voltar.'
+                : 'Gasto de $displayAmount parcelado em ${plan.length}x '
+                      'registrado.',
+        };
         Navigator.of(context).pop();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              created.pendingSync
-                  ? 'Gasto de $displayAmount salvo na fila offline e '
-                        'será enviado ao servidor quando a conexão voltar.'
-                  : 'Gasto em dinheiro de $displayAmount registrado.',
-            ),
-          ),
-        );
+        messenger.showSnackBar(SnackBar(content: Text(snackText)));
       }
     } on ApiException catch (error) {
       if (mounted) {
-        setState(() => _errorMessage = error.message);
+        setState(() {
+          _errorMessage = savedCount > 0
+              ? '$savedCount de ${plan.length} lançamento(s) salvo(s) antes '
+                    'do erro: ${error.message}'
+              : error.message;
+        });
       }
     } finally {
       if (mounted) {
         setState(() => _saving = false);
       }
     }
+  }
+
+  Widget _buildGuidedEntryBanner({
+    required BuildContext context,
+    required bool isLocalMode,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final isDark = scheme.brightness == Brightness.dark;
+    final parsedCents = parseBrlToCents(_amountController.text);
+    final hasAmount = parsedCents != null && parsedCents > 0;
+    final hasDesc = _descriptionController.text.trim().isNotEmpty;
+    final step2Ready = hasAmount && hasDesc;
+    final step2Label = isLocalMode ? 'Conta/categ.' : 'Categoria';
+    final stepsSemanticLabel = isLocalMode
+        ? 'Fluxo em até 3 toques: passo 1 valor, passo 2 categoria e conta, passo 3 salvar.'
+        : 'Fluxo em até 3 toques: passo 1 valor, passo 2 categoria, passo 3 salvar.';
+
+    Widget buildStepChip({
+      required String number,
+      required String label,
+      required bool done,
+      required bool active,
+    }) {
+      final bg = done
+          ? tokens.mata.withValues(alpha: isDark ? 0.22 : 0.14)
+          : (active
+                ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.12)
+                : (isDark
+                      ? scheme.surfaceContainerHighest
+                      : const Color(0xFFF2F2F6)));
+      final fg = done
+          ? tokens.mata
+          : (active ? scheme.primary : scheme.onSurfaceVariant);
+
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(GranaRadius.pill),
+          border: Border.all(
+            color: done
+                ? tokens.mata.withValues(alpha: 0.45)
+                : (active
+                      ? scheme.primary.withValues(alpha: 0.45)
+                      : scheme.outlineVariant),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              done ? Icons.check_circle_rounded : Icons.circle,
+              size: done ? 13 : 7,
+              color: fg,
+            ),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                '$number. $label',
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('cash_guided_entry_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: isDark ? scheme.surfaceContainerLow : Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: scheme.primary.withValues(alpha: isDark ? 0.34 : 0.24),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const ExcludeSemantics(
+                child: PacocaClayArtwork(
+                  pose: PacocaClayPose.chat,
+                  size: 36,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'GUIA DA PAÇOCA · ATÉ 3 TOQUES',
+                      style: granaSectionEyebrowStyle(
+                        scheme,
+                        color: scheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      isLocalMode
+                          ? 'Toque num exemplo ou digite abaixo: valor, categoria e conta na hora.'
+                          : 'Toque num exemplo ou digite abaixo: valor e categoria na hora.',
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12,
+                        height: 1.3,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            container: true,
+            label: stepsSemanticLabel,
+            child: ExcludeSemantics(
+              child: Wrap(
+                key: const Key('cash_guided_steps_row'),
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  buildStepChip(
+                    number: '1',
+                    label: 'Valor',
+                    done: hasAmount,
+                    active: !hasAmount,
+                  ),
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  buildStepChip(
+                    number: '2',
+                    label: step2Label,
+                    done: step2Ready,
+                    active: hasAmount && !hasDesc,
+                  ),
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  buildStepChip(
+                    number: '3',
+                    label: 'Salvar',
+                    done: false,
+                    active: step2Ready,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildPreviewCard({
@@ -451,33 +767,38 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
               ),
               const SizedBox(width: GranaSpacing.sm),
               if (currentCents != null && currentCents > 0)
-                MoneyText(
-                  cents: effectiveKind == TxKind.income
-                      ? currentCents
-                      : -currentCents,
-                  hideValues: state.hideValues,
-                  showPlusSign: effectiveKind == TxKind.income,
-                  useUnicodeMinus: effectiveKind != TxKind.income,
-                  smallCents: true,
-                  centsScale: 0.74,
-                  centsOpacity: 0.62,
-                  colorOverride: effectiveKind == TxKind.income
-                      ? tokens.mata
-                      : tokens.outflow,
-                  style: tokens.valorLinha.copyWith(
-                    fontFamily: granaBrandFontFamily,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                Flexible(
+                  child: MoneyText(
+                    cents: effectiveKind == TxKind.income
+                        ? currentCents
+                        : -currentCents,
+                    hideValues: state.hideValues,
+                    showPlusSign: effectiveKind == TxKind.income,
+                    useUnicodeMinus: effectiveKind != TxKind.income,
+                    smallCents: true,
+                    centsScale: 0.74,
+                    centsOpacity: 0.62,
+                    colorOverride: effectiveKind == TxKind.income
+                        ? tokens.mata
+                        : tokens.outflow,
+                    style: tokens.valorLinha.copyWith(
+                      fontFamily: granaBrandFontFamily,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 )
               else
-                Text(
-                  'Valor pendente',
-                  style: TextStyle(
-                    fontFamily: granaUiFontFamily,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
+                Flexible(
+                  child: Text(
+                    'Valor pendente',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontFamily: granaUiFontFamily,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
             ],
@@ -495,9 +816,478 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 metaPill(_category.label),
                 EssentialityBadge(essentiality: _essentiality),
               ],
+              if (_scheduleMode == _EntryScheduleMode.monthlyRecurring)
+                metaPill('Mensal · ${_monthlyCount}x'),
+              if (_scheduleMode == _EntryScheduleMode.installments)
+                metaPill('Parcelado · ${_installmentCount}x'),
               for (final tag in currentTags) metaPill('#$tag'),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScheduleSection({
+    required BuildContext context,
+    required AppState state,
+    required DateTime activeDate,
+    required Widget Function({
+      required Key key,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+      Widget? leading,
+    })
+    buildChoicePill,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final parsedCents = parseBrlToCents(_amountController.text);
+    final hasValidAmount = parsedCents != null && parsedCents > 0;
+    final isMonthly = _scheduleMode == _EntryScheduleMode.monthlyRecurring;
+    final isInstallments = _scheduleMode == _EntryScheduleMode.installments;
+    final activeCount = isMonthly ? _monthlyCount : _installmentCount;
+    final minCount = 2;
+    final maxCount = isMonthly ? 24 : 48;
+
+    String displayMoney(int cents) =>
+        state.hideValues ? r'R$ •••' : formatBrl(cents);
+
+    final Widget? configCard;
+    if (_scheduleMode == _EntryScheduleMode.single) {
+      configCard = null;
+    } else {
+      final canDecrease = activeCount > minCount;
+      final canIncrease = activeCount < maxCount;
+      final presets = isMonthly ? _monthlyPresets : _installmentPresets;
+      final basePart = hasValidAmount ? parsedCents ~/ activeCount : 0;
+      final remainder = hasValidAmount ? parsedCents % activeCount : 0;
+      final firstPart = basePart + remainder;
+      final schedulePreviewItems = hasValidAmount
+          ? _buildSchedulePlan(
+              mode: _scheduleMode,
+              monthlyCount: _monthlyCount,
+              installmentCount: _installmentCount,
+              baseDate: activeDate,
+              amountCents: parsedCents,
+              description: _descriptionController.text.trim().isEmpty
+                  ? 'Lançamento'
+                  : _descriptionController.text.trim(),
+              baseTags: const [],
+            )
+          : const <_ScheduledEntryItem>[];
+      final previewIndices = schedulePreviewItems.length <= 4
+          ? [for (var i = 0; i < schedulePreviewItems.length; i++) i]
+          : [0, 1, 2, schedulePreviewItems.length - 1];
+      final hasClampedDay = activeDate.day >= 29;
+      final installmentTooSmall = isInstallments && hasValidAmount && parsedCents < activeCount;
+
+      configCard = Container(
+        key: const Key('cash_schedule_config_card'),
+        margin: const EdgeInsets.only(top: GranaSpacing.sm),
+        padding: const EdgeInsets.all(GranaSpacing.md),
+        decoration: BoxDecoration(
+          color: isDark ? scheme.surfaceContainerLow : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: GranaSpacing.sm,
+              runSpacing: GranaSpacing.xs,
+              children: [
+                Text(
+                  isMonthly ? 'Meses de repetição' : 'Número de parcelas',
+                  style: textTheme.labelLarge?.copyWith(
+                    fontFamily: granaBrandFontFamily,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      key: const Key('cash_schedule_count_dec'),
+                      tooltip: isMonthly
+                          ? 'Diminuir meses'
+                          : 'Diminuir parcelas',
+                      constraints: const BoxConstraints(
+                        minWidth: GranaSpacing.alvoDeToque,
+                        minHeight: GranaSpacing.alvoDeToque,
+                      ),
+                      onPressed: canDecrease
+                          ? () => setState(() {
+                              _errorMessage = null;
+                              if (isMonthly) {
+                                _monthlyCount--;
+                              } else {
+                                _installmentCount--;
+                              }
+                            })
+                          : null,
+                      icon: const Icon(Icons.remove_circle_outline_rounded),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        isMonthly ? '$activeCount meses' : '${activeCount}x',
+                        key: const Key('cash_schedule_count_label'),
+                        style: TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                          fontFeatures: GranaTokens.tabularFeatures,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('cash_schedule_count_inc'),
+                      tooltip: isMonthly
+                          ? 'Aumentar meses'
+                          : 'Aumentar parcelas',
+                      constraints: const BoxConstraints(
+                        minWidth: GranaSpacing.alvoDeToque,
+                        minHeight: GranaSpacing.alvoDeToque,
+                      ),
+                      onPressed: canIncrease
+                          ? () => setState(() {
+                              _errorMessage = null;
+                              if (isMonthly) {
+                                _monthlyCount++;
+                              } else {
+                                _installmentCount++;
+                              }
+                            })
+                          : null,
+                      icon: const Icon(Icons.add_circle_outline_rounded),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.sm),
+            Wrap(
+              spacing: GranaSpacing.sm,
+              runSpacing: GranaSpacing.sm,
+              children: [
+                for (final preset in presets)
+                  buildChoicePill(
+                    key: Key(
+                      isMonthly
+                          ? 'cash_monthly_preset_$preset'
+                          : 'cash_installment_preset_$preset',
+                    ),
+                    label: isMonthly ? '$preset meses' : '${preset}x',
+                    selected: activeCount == preset,
+                    onTap: () => setState(() {
+                      _errorMessage = null;
+                      if (isMonthly) {
+                        _monthlyCount = preset;
+                      } else {
+                        _installmentCount = preset;
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: GranaSpacing.md),
+            Container(
+              key: const Key('cash_schedule_preview'),
+              padding: const EdgeInsets.all(GranaSpacing.md),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? scheme.surfaceContainerHighest.withValues(alpha: 0.5)
+                    : scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(GranaRadius.field),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: isDark ? 0.34 : 0.24),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    isMonthly ? 'PRÉVIA DA RECORRÊNCIA' : 'PRÉVIA DAS PARCELAS',
+                    style: granaSectionEyebrowStyle(
+                      scheme,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  if (!hasValidAmount)
+                    Text(
+                      isMonthly
+                          ? 'Informe um valor acima para visualizar as $activeCount '
+                                'datas mensais e o total acumulado.'
+                          : 'Informe um valor acima para calcular as '
+                                '${activeCount}x e eventuais centavos residuais.',
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    )
+                  else if (installmentTooSmall)
+                    Text(
+                      'Para parcelar em ${activeCount}x, informe pelo menos '
+                      '${formatBrl(activeCount)} (mínimo R\$ 0,01 por parcela).',
+                      style: TextStyle(
+                        fontFamily: granaUiFontFamily,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.error,
+                      ),
+                    )
+                  else ...[
+                    if (isMonthly) ...[
+                      Text(
+                        '$activeCount lançamentos de ${displayMoney(parsedCents)} · '
+                        'total ${displayMoney(parsedCents * activeCount)}',
+                        semanticsLabel:
+                            maskedSemanticsLabel(
+                              '$activeCount lançamentos de '
+                              '${formatBrl(parsedCents)}, total '
+                              '${formatBrl(parsedCents * activeCount)}',
+                              state.hideValues,
+                            ) ??
+                            '$activeCount lançamentos de '
+                                '${formatBrl(parsedCents)}, total '
+                                '${formatBrl(parsedCents * activeCount)}',
+                        style: TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Período: ${formatFullDate(schedulePreviewItems.first.date)} '
+                        'até ${formatFullDate(schedulePreviewItems.last.date)}',
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ] else ...[
+                      Text(
+                        remainder > 0
+                            ? '1ª parcela de ${displayMoney(firstPart)} e '
+                                  '${activeCount - 1} '
+                                  '${activeCount - 1 == 1 ? 'parcela' : 'parcelas'} de '
+                                  '${displayMoney(basePart)}'
+                            : '$activeCount parcelas iguais de '
+                                  '${displayMoney(basePart)}',
+                        semanticsLabel:
+                            maskedSemanticsLabel(
+                              remainder > 0
+                                  ? '1ª parcela de ${formatBrl(firstPart)} e '
+                                        '${activeCount - 1} '
+                                        '${activeCount - 1 == 1 ? 'parcela' : 'parcelas'} de '
+                                        '${formatBrl(basePart)}'
+                                  : '$activeCount parcelas iguais de '
+                                        '${formatBrl(basePart)}',
+                              state.hideValues,
+                            ) ??
+                            (remainder > 0
+                                ? '1ª parcela de ${formatBrl(firstPart)} e '
+                                      '${activeCount - 1} '
+                                      '${activeCount - 1 == 1 ? 'parcela' : 'parcelas'} de '
+                                      '${formatBrl(basePart)}'
+                                : '$activeCount parcelas iguais de '
+                                      '${formatBrl(basePart)}'),
+                        style: TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Total exato: ${displayMoney(parsedCents)} (${activeCount}x)',
+                        semanticsLabel:
+                            maskedSemanticsLabel(
+                              'Total exato: ${formatBrl(parsedCents)} em '
+                              '$activeCount parcelas',
+                              state.hideValues,
+                            ) ??
+                            'Total exato: ${formatBrl(parsedCents)} em '
+                                '$activeCount parcelas',
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (remainder > 0) ...[
+                        const SizedBox(height: GranaSpacing.xs),
+                        Container(
+                          key: const Key('cash_schedule_residual_notice'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.milho.withValues(
+                              alpha: isDark ? 0.16 : 0.24,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                            border: isDark
+                                ? Border.all(
+                                    color: tokens.milho.withValues(alpha: 0.45),
+                                  )
+                                : (tokens.highContrast
+                                      ? Border.all(color: tokens.sobreMilho)
+                                      : null),
+                          ),
+                          child: Text(
+                            'Centavos residuais: ${displayMoney(remainder)} '
+                            'somados na 1ª parcela para fechar o total exato.',
+                            semanticsLabel:
+                                maskedSemanticsLabel(
+                                  'Centavos residuais: ${formatBrl(remainder)} '
+                                  'somados na primeira parcela para fechar o '
+                                  'total exato.',
+                                  state.hideValues,
+                                ) ??
+                                'Centavos residuais: ${formatBrl(remainder)} '
+                                    'somados na primeira parcela para fechar o '
+                                    'total exato.',
+                            style: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? tokens.milho : tokens.sobreMilho,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: GranaSpacing.sm),
+                    for (final (pos, idx) in previewIndices.indexed) ...[
+                      if (schedulePreviewItems.length > 4 &&
+                          pos == previewIndices.length - 1)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            '… mais ${schedulePreviewItems.length - 4} mês(es)',
+                            style: TextStyle(
+                              fontFamily: granaUiFontFamily,
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${schedulePreviewItems[idx].index}/$activeCount · '
+                                '${formatFullDate(schedulePreviewItems[idx].date)}',
+                                style: TextStyle(
+                                  fontFamily: granaUiFontFamily,
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                  fontFeatures: GranaTokens.tabularFeatures,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: GranaSpacing.sm),
+                            Flexible(
+                              child: MoneyText(
+                                cents: schedulePreviewItems[idx].amountCents,
+                                hideValues: state.hideValues,
+                                style: tokens.valorLinha.copyWith(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (hasClampedDay) ...[
+                      const SizedBox(height: GranaSpacing.xs),
+                      Text(
+                        'Meses mais curtos ajustam automaticamente para o último dia do mês.',
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('cash_schedule_section'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Frequência',
+            style: textTheme.labelLarge?.copyWith(
+              fontFamily: granaBrandFontFamily,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: GranaSpacing.sm),
+          Wrap(
+            spacing: GranaSpacing.sm,
+            runSpacing: GranaSpacing.sm,
+            children: [
+              buildChoicePill(
+                key: const Key('cash_schedule_single'),
+                label: 'Único',
+                selected: _scheduleMode == _EntryScheduleMode.single,
+                onTap: () => setState(() {
+                  _errorMessage = null;
+                  _scheduleMode = _EntryScheduleMode.single;
+                }),
+              ),
+              buildChoicePill(
+                key: const Key('cash_schedule_monthly'),
+                label: 'Repetir mensalmente',
+                selected:
+                    _scheduleMode == _EntryScheduleMode.monthlyRecurring,
+                onTap: () => setState(() {
+                  _errorMessage = null;
+                  _scheduleMode = _EntryScheduleMode.monthlyRecurring;
+                }),
+              ),
+              buildChoicePill(
+                key: const Key('cash_schedule_installments'),
+                label: 'Parcelar em Nx',
+                selected: _scheduleMode == _EntryScheduleMode.installments,
+                onTap: () => setState(() {
+                  _errorMessage = null;
+                  _scheduleMode = _EntryScheduleMode.installments;
+                }),
+              ),
+            ],
+          ),
+          ?configCard,
         ],
       ),
     );
@@ -536,37 +1326,58 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
       required VoidCallback onTap,
       Widget? leading,
     }) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: key,
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(GranaRadius.pill),
-          child: AnimatedContainer(
-            duration: GranaMotion.duration(context, GranaMotion.fast),
-            padding: EdgeInsets.fromLTRB(
-              leading != null ? 8 : 14,
-              leading != null ? 6 : 8,
-              14,
-              leading != null ? 6 : 8,
-            ),
-            decoration: granaFlamePillDecoration(context, selected: selected),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (leading != null) ...[leading, const SizedBox(width: 7)],
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: selected
-                        ? granaBrandFontFamily
-                        : granaUiFontFamily,
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    color: selected ? Colors.white : scheme.onSurface,
-                  ),
+      return Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: key,
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(GranaRadius.pill),
+            child: AnimatedContainer(
+              duration: GranaMotion.duration(context, GranaMotion.fast),
+              constraints: const BoxConstraints(
+                minWidth: GranaSpacing.alvoDeToque,
+                minHeight: GranaSpacing.alvoDeToque,
+              ),
+              padding: EdgeInsets.fromLTRB(
+                leading != null ? 10 : 14,
+                10,
+                14,
+                10,
+              ),
+              decoration: granaFlamePillDecoration(context, selected: selected),
+              child: Center(
+                widthFactor: 1.0,
+                heightFactor: 1.0,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (leading != null) ...[
+                      leading,
+                      const SizedBox(width: 7),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: selected
+                              ? granaBrandFontFamily
+                              : granaUiFontFamily,
+                          fontSize: 12.5,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: selected ? Colors.white : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -653,7 +1464,12 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
             bottomHeight: 18,
             color: isDark ? scheme.surface : const Color(0xFFFAF8F5),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(GranaSpacing.lg),
+              padding: const EdgeInsets.fromLTRB(
+                GranaSpacing.lg,
+                GranaSpacing.md,
+                GranaSpacing.lg,
+                GranaSpacing.lg,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -687,10 +1503,15 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: GranaSpacing.md),
+                    const SizedBox(height: GranaSpacing.sm),
                   ],
 
-                  // 1. Optional Offline Natural Phrase Quick Entry + Preview
+                  _buildGuidedEntryBanner(
+                    context: context,
+                    isLocalMode: isLocalMode,
+                  ),
+                  const SizedBox(height: GranaSpacing.lg + 4),
+
                   TextField(
                     key: const Key('cash_natural_phrase_field'),
                     controller: _naturalPhraseController,
@@ -702,7 +1523,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                     decoration: InputDecoration(
                       labelText: 'Frase rápida offline (opcional)',
                       hintText: isLocalMode
-                          ? 'Ex.: 42,50 mercado débito · 150 freela +'
+                          ? 'Ex.: mercado 85 pix · farmacia 42 debito'
                           : 'Ex.: 24,50 padaria · 42,50 feira',
                       prefixIcon: Icon(
                         Icons.bolt_rounded,
@@ -713,6 +1534,10 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                           ? IconButton(
                               key: const Key('cash_natural_phrase_clear'),
                               tooltip: 'Limpar frase rápida',
+                              constraints: const BoxConstraints(
+                                minWidth: GranaSpacing.alvoDeToque,
+                                minHeight: GranaSpacing.alvoDeToque,
+                              ),
                               onPressed: () {
                                 _naturalPhraseController.clear();
                                 _applyNaturalPhrase('', state);
@@ -722,80 +1547,116 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                           : null,
                     ),
                   ),
-                  const SizedBox(height: GranaSpacing.xs + 2),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final (idx, ex) in phraseExamples.indexed)
-                        () {
-                          final maskedLabel = maskCurrencyText(
-                            ex.display,
-                            state.hideValues,
-                          );
-                          final semLabel =
-                              maskedSemanticsLabel(
-                                'Exemplo ${ex.display}',
-                                state.hideValues,
-                              ) ??
-                              'Exemplo ${ex.display}';
-                          return Semantics(
-                            button: true,
-                            label: semLabel,
-                            excludeSemantics: true,
-                            child: Material(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.05)
-                                  : Colors.white,
-                              borderRadius: BorderRadius.circular(
-                                GranaRadius.pill,
-                              ),
-                              child: InkWell(
-                                key: Key('cash_phrase_example_$idx'),
-                                borderRadius: BorderRadius.circular(
-                                  GranaRadius.pill,
-                                ),
-                                onTap: () {
-                                  _setControllerText(
-                                    _naturalPhraseController,
-                                    ex.phrase,
+                  const SizedBox(height: GranaSpacing.sm),
+                  Container(
+                    key: const Key('cash_pacoca_examples_section'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'EXEMPLOS DA PAÇOCA · TOQUE PARA USAR',
+                          style: granaSectionEyebrowStyle(scheme),
+                        ),
+                        const SizedBox(height: 6),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final (idx, ex) in phraseExamples.indexed) ...[
+                                if (idx > 0) const SizedBox(width: 8),
+                                () {
+                                  final maskedLabel = maskCurrencyText(
+                                    ex.display,
+                                    state.hideValues,
                                   );
-                                  _applyNaturalPhrase(ex.phrase, state);
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(
-                                      GranaRadius.pill,
-                                    ),
-                                    border: Border.all(
+                                  final semLabel =
+                                      maskedSemanticsLabel(
+                                        'Exemplo ${ex.display}',
+                                        state.hideValues,
+                                      ) ??
+                                      'Exemplo da Paçoca: ${ex.display}. Toque para preencher.';
+                                  return Semantics(
+                                    button: true,
+                                    label: semLabel,
+                                    excludeSemantics: true,
+                                    child: Material(
                                       color: isDark
-                                          ? Colors.white.withValues(
-                                              alpha: 0.09,
-                                            )
-                                          : Colors.black.withValues(
-                                              alpha: 0.07,
+                                          ? Colors.white.withValues(alpha: 0.05)
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(
+                                        GranaRadius.pill,
+                                      ),
+                                      child: InkWell(
+                                        key: Key('cash_phrase_example_$idx'),
+                                        borderRadius: BorderRadius.circular(
+                                          GranaRadius.pill,
+                                        ),
+                                        onTap: () {
+                                          _setControllerText(
+                                            _naturalPhraseController,
+                                            ex.phrase,
+                                          );
+                                          _applyNaturalPhrase(ex.phrase, state);
+                                        },
+                                        child: Container(
+                                          constraints: const BoxConstraints(
+                                            minWidth: GranaSpacing.alvoDeToque,
+                                            minHeight: GranaSpacing.alvoDeToque,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              GranaRadius.pill,
                                             ),
+                                            border: Border.all(
+                                              color: isDark
+                                                  ? Colors.white.withValues(
+                                                      alpha: 0.12,
+                                                    )
+                                                  : Colors.black.withValues(
+                                                      alpha: 0.09,
+                                                    ),
+                                            ),
+                                          ),
+                                          child: Center(
+                                            widthFactor: 1.0,
+                                            heightFactor: 1.0,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.auto_awesome_rounded,
+                                                  size: 14,
+                                                  color: scheme.primary,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  maskedLabel,
+                                                  style: TextStyle(
+                                                    fontFamily:
+                                                        granaUiFontFamily,
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: scheme.onSurface,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  child: Text(
-                                    maskedLabel,
-                                    style: TextStyle(
-                                      fontFamily: granaUiFontFamily,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        }(),
-                    ],
+                                  );
+                                }(),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   if (hasNaturalPhrase)
                     _buildPreviewCard(
@@ -862,63 +1723,66 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                                           state,
                                         ),
                                         child: Container(
+                                          constraints: const BoxConstraints(
+                                            minWidth: GranaSpacing.alvoDeToque,
+                                            minHeight: GranaSpacing.alvoDeToque,
+                                          ),
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 11,
-                                            vertical: 6,
+                                            horizontal: 12,
+                                            vertical: 10,
                                           ),
                                           decoration: BoxDecoration(
-                                            borderRadius:
-                                                BorderRadius.circular(
-                                                  GranaRadius.pill,
-                                                ),
+                                            borderRadius: BorderRadius.circular(
+                                              GranaRadius.pill,
+                                            ),
                                             border: Border.fromBorderSide(
                                               granaLuxuryBorderSide(scheme),
                                             ),
                                           ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                Icons.history_rounded,
-                                                size: 14,
-                                                color: scheme.primary,
-                                              ),
-                                              const SizedBox(width: 5),
-                                              ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                      maxWidth: 150,
+                                          child: Center(
+                                            widthFactor: 1.0,
+                                            heightFactor: 1.0,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.history_rounded,
+                                                  size: 14,
+                                                  color: scheme.primary,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Flexible(
+                                                  child: Text(
+                                                    item.description,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontFamily:
+                                                          granaBrandFontFamily,
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: scheme.onSurface,
                                                     ),
-                                                child: Text(
-                                                  item.description,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontFamily:
-                                                        granaBrandFontFamily,
-                                                    fontSize: 12,
-                                                    fontWeight:
-                                                        FontWeight.w600,
-                                                    color: scheme.onSurface,
                                                   ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 5),
-                                              Text(
-                                                visibleAmount,
-                                                style: TextStyle(
-                                                  fontFamily:
-                                                      granaUiFontFamily,
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color:
-                                                      scheme.onSurfaceVariant,
-                                                  fontFeatures: GranaTokens
-                                                      .tabularFeatures,
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  visibleAmount,
+                                                  style: TextStyle(
+                                                    fontFamily:
+                                                        granaUiFontFamily,
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                    fontFeatures: GranaTokens
+                                                        .tabularFeatures,
+                                                  ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1019,6 +1883,10 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                         IconButton(
                           key: const Key('entry_add_account_shortcut'),
                           tooltip: 'Nova conta',
+                          constraints: const BoxConstraints(
+                            minWidth: GranaSpacing.alvoDeToque,
+                            minHeight: GranaSpacing.alvoDeToque,
+                          ),
                           onPressed: () async {
                             final added = await showAddLocalAccountSheet(
                               context,
@@ -1090,6 +1958,12 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                       ),
                       subtitle: Text(formatFullDate(activeDate)),
                       trailing: TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(
+                            GranaSpacing.alvoDeToque,
+                            GranaSpacing.alvoDeToque,
+                          ),
+                        ),
                         onPressed: () async {
                           final picked = await showDatePicker(
                             context: context,
@@ -1104,6 +1978,13 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                         child: const Text('Alterar'),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: GranaSpacing.lg),
+                  _buildScheduleSection(
+                    context: context,
+                    state: state,
+                    activeDate: activeDate,
+                    buildChoicePill: buildChoicePill,
                   ),
                   if (!isLocalMode || _kind == TxKind.expense) ...[
                     const SizedBox(height: GranaSpacing.lg),
@@ -1185,11 +2066,24 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                     onPressed: _saving ? null : () => _submit(state),
                     icon: const Icon(Icons.check_rounded),
                     label: Text(
-                      isLocalMode
-                          ? 'Salvar lançamento'
-                          : isOfflineServer
-                          ? 'Salvar na fila offline'
-                          : 'Salvar gasto em dinheiro',
+                      switch (_scheduleMode) {
+                        _EntryScheduleMode.single =>
+                          isLocalMode
+                              ? 'Salvar lançamento'
+                              : isOfflineServer
+                              ? 'Salvar na fila offline'
+                              : 'Salvar gasto em dinheiro',
+                        _EntryScheduleMode.monthlyRecurring =>
+                          isOfflineServer
+                              ? 'Salvar $_monthlyCount na fila offline'
+                              : 'Salvar $_monthlyCount lançamentos mensais',
+                        _EntryScheduleMode.installments =>
+                          isOfflineServer
+                              ? 'Salvar ${_installmentCount}x na fila offline'
+                              : 'Salvar em ${_installmentCount}x',
+                      },
+                      softWrap: true,
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 ],

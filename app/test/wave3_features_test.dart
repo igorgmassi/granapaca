@@ -1566,6 +1566,8 @@ void main() {
           -200,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(jsonBtn);
+        await tester.pumpAndSettle();
         await tester.tap(jsonBtn);
         await tester.pumpAndSettle();
         expect(find.textContaining('"app": "GranaPaCa"'), findsOneWidget);

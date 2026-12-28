@@ -1078,6 +1078,50 @@ class GranaPaCaApiClient {
         .toList(growable: false);
   }
 
+  /// Fetches the server-side categorization profile catalog and current
+  /// household selection (`GET /api/v1/profiles/catalog`).
+  Future<ProfileCatalogResponse> fetchProfileCatalog() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/profiles/catalog',
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível carregar o catálogo de perfis no servidor.',
+    );
+    return ProfileCatalogResponse.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Previews the profile rules generated for a given profile selection
+  /// without saving (`POST /api/v1/profiles/preview`).
+  Future<List<ProfileRuleTemplateDto>> previewProfileRules({
+    required List<String> occupations,
+    required List<String> homeTraits,
+    required List<String> transportModes,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/profiles/preview',
+      body: {
+        'occupations': occupations,
+        'homeTraits': homeTraits,
+        'transportModes': transportModes,
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage:
+          'Não foi possível gerar a prévia de regras para este perfil.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final rawRules = (map['rules'] as List<dynamic>?) ?? const [];
+    return rawRules
+        .whereType<Map<String, dynamic>>()
+        .map(ProfileRuleTemplateDto.fromJson)
+        .toList(growable: false);
+  }
+
   /// Persists the guided profile selection and returns saved profile rules
   /// (`PUT /api/v1/profiles`).
   Future<List<UserRule>> saveProfileSelection({
@@ -1738,6 +1782,91 @@ class GranaPaCaApiClient {
     return PurchaseSimulationReport.fromJson(_decodeJsonMap(response.body));
   }
 
+  /// Fetches all credit card bills (open and closed) for a card account
+  /// (`GET /api/v1/cards/{accountId}/bills`).
+  Future<CardBillsListResponse> fetchCardBills(String accountId) async {
+    final encodedAccountId = _encodePathSegment(accountId);
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/cards/$encodedAccountId/bills',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar as faturas deste cartão.',
+    );
+    return CardBillsListResponse.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Fetches the full detail and purchases of a single credit card bill
+  /// (`GET /api/v1/cards/bills/{billId}`).
+  Future<CardBillDetailResponse> fetchCardBillDetail(String billId) async {
+    final encodedBillId = _encodePathSegment(billId);
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/cards/bills/$encodedBillId',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar os detalhes desta fatura.',
+    );
+    return CardBillDetailResponse.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Lists household tags with transaction counts (`GET /api/v1/tags`).
+  Future<List<TagItemDto>> fetchTags() async {
+    final response = await _sendAuthorized(
+      method: 'GET',
+      path: '/api/v1/tags',
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível carregar as tags no servidor.',
+    );
+    final map = _decodeJsonMap(response.body);
+    final rawItems = (map['items'] as List<dynamic>?) ?? const [];
+    return rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(TagItemDto.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Creates a household tag (`POST /api/v1/tags`).
+  Future<TagItemDto> createTag({
+    required String name,
+    String? color,
+  }) async {
+    final response = await _sendAuthorized(
+      method: 'POST',
+      path: '/api/v1/tags',
+      body: {
+        'name': name.trim(),
+        if (color != null && color.trim().isNotEmpty)
+          'color': color.trim().toUpperCase(),
+      },
+    );
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível criar a tag no servidor.',
+    );
+    return TagItemDto.fromJson(_decodeJsonMap(response.body));
+  }
+
+  /// Deletes a household tag (`DELETE /api/v1/tags/{id}`).
+  Future<void> deleteTag(String tagId) async {
+    final encodedTagId = _encodePathSegment(tagId);
+    final response = await _sendAuthorized(
+      method: 'DELETE',
+      path: '/api/v1/tags/$encodedTagId',
+    );
+    if (response.statusCode == 204 || response.statusCode == 200) {
+      return;
+    }
+    _throwIfError(
+      response,
+      defaultMessage: 'Não foi possível excluir a tag no servidor.',
+    );
+  }
+
   /// Lists rule suggestions derived from `>= 2` repeated manual corrections
   /// (`GET /api/v1/rules/suggestions`).
   Future<List<RuleSuggestionItem>> fetchRuleSuggestions({
@@ -2153,5 +2282,375 @@ class GranaPaCaApiClient {
     } catch (_) {
       throw ApiException(code: 'invalid_json', message: fallbackMessage);
     }
+  }
+}
+
+DateTime _parseApiDateOrFallback(Object? raw, DateTime fallback) {
+  if (raw is String && raw.trim().isNotEmpty) {
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed != null) {
+      return DateTime(parsed.year, parsed.month, parsed.day);
+    }
+  }
+  return fallback;
+}
+
+/// Summary of a credit card bill returned by `GET /api/v1/cards/{accountId}/bills`.
+class CardBillSummaryDto {
+  const CardBillSummaryDto({
+    required this.id,
+    required this.periodMonth,
+    required this.closingOn,
+    required this.dueOn,
+    required this.totalCents,
+    required this.isOpen,
+  });
+
+  final String id;
+  final DateTime periodMonth;
+  final DateTime closingOn;
+  final DateTime dueOn;
+  final int totalCents;
+  final bool isOpen;
+
+  factory CardBillSummaryDto.fromJson(Map<String, dynamic> json) {
+    final fallback = DateTime(2026, 1, 1);
+    final period = _parseApiDateOrFallback(json['periodMonth'], fallback);
+    final closing = _parseApiDateOrFallback(json['closingOn'], period);
+    final due = _parseApiDateOrFallback(json['dueOn'], closing);
+    return CardBillSummaryDto(
+      id: (json['id'] ?? '').toString(),
+      periodMonth: period,
+      closingOn: closing,
+      dueOn: due,
+      totalCents: (json['totalCents'] as num?)?.toInt() ?? 0,
+      isOpen: (json['isOpen'] as bool?) ?? false,
+    );
+  }
+
+  CardBill toCardBill(String accountId) => CardBill(
+    accountId: accountId,
+    year: periodMonth.year,
+    month: periodMonth.month,
+    closingDate: closingOn,
+    dueDate: dueOn,
+    totalCents: totalCents,
+    isOpen: isOpen,
+    purchases: const [],
+  );
+}
+
+/// Response from `GET /api/v1/cards/{accountId}/bills`.
+class CardBillsListResponse {
+  const CardBillsListResponse({
+    required this.accountId,
+    required this.accountName,
+    this.lastFourDigits,
+    required this.institutionName,
+    required this.items,
+  });
+
+  final String accountId;
+  final String accountName;
+  final String? lastFourDigits;
+  final String institutionName;
+  final List<CardBillSummaryDto> items;
+
+  factory CardBillsListResponse.fromJson(Map<String, dynamic> json) {
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+    return CardBillsListResponse(
+      accountId: (json['accountId'] ?? '').toString(),
+      accountName: (json['accountName'] as String?) ?? 'Cartão de crédito',
+      lastFourDigits: json['lastFourDigits'] as String?,
+      institutionName: (json['institutionName'] as String?) ?? '',
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(CardBillSummaryDto.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// Purchase line item returned inside `GET /api/v1/cards/bills/{billId}`.
+class CardBillPurchaseDto {
+  const CardBillPurchaseDto({
+    required this.id,
+    required this.occurredOn,
+    this.purchaseOn,
+    required this.description,
+    required this.originalDescription,
+    required this.amountCents,
+    required this.kind,
+    this.category,
+    this.essentiality,
+    this.brand,
+    this.installmentNumber,
+    this.installmentTotal,
+    required this.status,
+    required this.hasManualAdjustments,
+  });
+
+  final String id;
+  final DateTime occurredOn;
+  final DateTime? purchaseOn;
+  final String description;
+  final String originalDescription;
+  final int amountCents;
+  final TxKind kind;
+  final SpendingCategory? category;
+  final Essentiality? essentiality;
+  final String? brand;
+  final int? installmentNumber;
+  final int? installmentTotal;
+  final String status;
+  final bool hasManualAdjustments;
+
+  factory CardBillPurchaseDto.fromJson(Map<String, dynamic> json) {
+    final occurred = _parseApiDateOrFallback(
+      json['occurredOn'],
+      DateTime(2026, 1, 1),
+    );
+    final purchaseRaw = json['purchaseOn'];
+    final purchase = purchaseRaw is String && purchaseRaw.trim().isNotEmpty
+        ? DateTime.tryParse(purchaseRaw.trim())
+        : null;
+    final desc = (json['description'] as String?) ?? 'Compra no cartão';
+    return CardBillPurchaseDto(
+      id: (json['id'] ?? '').toString(),
+      occurredOn: occurred,
+      purchaseOn: purchase == null
+          ? null
+          : DateTime(purchase.year, purchase.month, purchase.day),
+      description: desc,
+      originalDescription: (json['originalDescription'] as String?) ?? desc,
+      amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
+      kind: parseTxKind((json['kind'] as String?) ?? 'expense'),
+      category: parseSpendingCategory(json['category'] as String?),
+      essentiality: parseEssentiality(json['essentiality'] as String?),
+      brand: json['brand'] as String?,
+      installmentNumber: (json['installmentNumber'] as num?)?.toInt(),
+      installmentTotal: (json['installmentTotal'] as num?)?.toInt(),
+      status: (json['status'] as String?) ?? 'posted',
+      hasManualAdjustments: (json['hasManualAdjustments'] as bool?) ?? false,
+    );
+  }
+}
+
+/// Response from `GET /api/v1/cards/bills/{billId}`.
+class CardBillDetailResponse {
+  const CardBillDetailResponse({
+    required this.id,
+    required this.accountId,
+    required this.accountName,
+    this.lastFourDigits,
+    required this.institutionName,
+    required this.periodMonth,
+    required this.closingOn,
+    required this.dueOn,
+    required this.totalCents,
+    required this.isOpen,
+    required this.purchases,
+  });
+
+  final String id;
+  final String accountId;
+  final String accountName;
+  final String? lastFourDigits;
+  final String institutionName;
+  final DateTime periodMonth;
+  final DateTime closingOn;
+  final DateTime dueOn;
+  final int totalCents;
+  final bool isOpen;
+  final List<CardBillPurchaseDto> purchases;
+
+  factory CardBillDetailResponse.fromJson(Map<String, dynamic> json) {
+    final fallback = DateTime(2026, 1, 1);
+    final period = _parseApiDateOrFallback(json['periodMonth'], fallback);
+    final closing = _parseApiDateOrFallback(json['closingOn'], period);
+    final due = _parseApiDateOrFallback(json['dueOn'], closing);
+    final rawPurchases = (json['purchases'] as List<dynamic>?) ?? const [];
+    return CardBillDetailResponse(
+      id: (json['id'] ?? '').toString(),
+      accountId: (json['accountId'] ?? '').toString(),
+      accountName: (json['accountName'] as String?) ?? 'Cartão de crédito',
+      lastFourDigits: json['lastFourDigits'] as String?,
+      institutionName: (json['institutionName'] as String?) ?? '',
+      periodMonth: period,
+      closingOn: closing,
+      dueOn: due,
+      totalCents: (json['totalCents'] as num?)?.toInt() ?? 0,
+      isOpen: (json['isOpen'] as bool?) ?? false,
+      purchases: rawPurchases
+          .whereType<Map<String, dynamic>>()
+          .map(CardBillPurchaseDto.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// Tag record returned by `GET /api/v1/tags` and `POST /api/v1/tags`.
+class TagItemDto {
+  const TagItemDto({
+    required this.id,
+    required this.name,
+    required this.color,
+    required this.transactionCount,
+    this.createdAt,
+  });
+
+  final String id;
+  final String name;
+  final String color;
+  final int transactionCount;
+  final DateTime? createdAt;
+
+  static final RegExp _hexColorPattern = RegExp(r'^#[0-9A-Fa-f]{6}$');
+
+  static String normalizeColor(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (_hexColorPattern.hasMatch(trimmed)) {
+      return trimmed.toUpperCase();
+    }
+    return '#A0521A';
+  }
+
+  factory TagItemDto.fromJson(Map<String, dynamic> json) {
+    final createdRaw = json['createdAt'];
+    return TagItemDto(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] as String?)?.trim() ?? '',
+      color: normalizeColor(json['color'] as String?),
+      transactionCount: (json['transactionCount'] as num?)?.toInt() ?? 0,
+      createdAt: createdRaw is String ? DateTime.tryParse(createdRaw) : null,
+    );
+  }
+}
+
+/// Rule template returned by `/api/v1/profiles/catalog` and `/profiles/preview`.
+class ProfileRuleTemplateDto {
+  const ProfileRuleTemplateDto({
+    required this.templateId,
+    required this.sourceType,
+    required this.sourceId,
+    required this.name,
+    required this.explanation,
+    required this.matchPattern,
+    this.category,
+    this.essentiality,
+    this.brand,
+    required this.priority,
+  });
+
+  final String templateId;
+  final String sourceType;
+  final String sourceId;
+  final String name;
+  final String explanation;
+  final String matchPattern;
+  final SpendingCategory? category;
+  final Essentiality? essentiality;
+  final String? brand;
+  final int priority;
+
+  factory ProfileRuleTemplateDto.fromJson(Map<String, dynamic> json) =>
+      ProfileRuleTemplateDto(
+        templateId: (json['templateId'] ?? '').toString(),
+        sourceType: (json['sourceType'] as String?) ?? '',
+        sourceId: (json['sourceId'] as String?) ?? '',
+        name: (json['name'] as String?) ?? 'Regra de perfil',
+        explanation: (json['explanation'] as String?) ?? '',
+        matchPattern: (json['matchPattern'] as String?) ?? '',
+        category: parseSpendingCategory(json['category'] as String?),
+        essentiality: parseEssentiality(json['essentiality'] as String?),
+        brand: json['brand'] as String?,
+        priority: (json['priority'] as num?)?.toInt() ?? 200,
+      );
+}
+
+/// Single profile entry returned inside `GET /api/v1/profiles/catalog`.
+class ProfileCatalogEntryDto {
+  const ProfileCatalogEntryDto({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.description,
+    required this.rules,
+  });
+
+  final String id;
+  final String kind;
+  final String label;
+  final String description;
+  final List<ProfileRuleTemplateDto> rules;
+
+  factory ProfileCatalogEntryDto.fromJson(Map<String, dynamic> json) {
+    final rawRules = (json['rules'] as List<dynamic>?) ?? const [];
+    return ProfileCatalogEntryDto(
+      id: (json['id'] ?? '').toString(),
+      kind: (json['kind'] as String?) ?? '',
+      label: (json['label'] as String?) ?? '',
+      description: (json['description'] as String?) ?? '',
+      rules: rawRules
+          .whereType<Map<String, dynamic>>()
+          .map(ProfileRuleTemplateDto.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// Current household profile selection returned by `GET /api/v1/profiles/catalog`.
+class ProfileSelectionDto {
+  const ProfileSelectionDto({
+    this.occupations = const [],
+    this.homeTraits = const [],
+    this.transportModes = const [],
+  });
+
+  final List<String> occupations;
+  final List<String> homeTraits;
+  final List<String> transportModes;
+
+  factory ProfileSelectionDto.fromJson(Map<String, dynamic> json) {
+    List<String> readList(String key) =>
+        ((json[key] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList(growable: false);
+    return ProfileSelectionDto(
+      occupations: readList('occupations'),
+      homeTraits: readList('homeTraits'),
+      transportModes: readList('transportModes'),
+    );
+  }
+}
+
+/// Response from `GET /api/v1/profiles/catalog`.
+class ProfileCatalogResponse {
+  const ProfileCatalogResponse({
+    required this.occupations,
+    required this.homeTraits,
+    required this.transportModes,
+    required this.currentSelection,
+  });
+
+  final List<ProfileCatalogEntryDto> occupations;
+  final List<ProfileCatalogEntryDto> homeTraits;
+  final List<ProfileCatalogEntryDto> transportModes;
+  final ProfileSelectionDto currentSelection;
+
+  factory ProfileCatalogResponse.fromJson(Map<String, dynamic> json) {
+    List<ProfileCatalogEntryDto> readEntries(String key) =>
+        ((json[key] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ProfileCatalogEntryDto.fromJson)
+            .toList(growable: false);
+    return ProfileCatalogResponse(
+      occupations: readEntries('occupations'),
+      homeTraits: readEntries('homeTraits'),
+      transportModes: readEntries('transportModes'),
+      currentSelection: ProfileSelectionDto.fromJson(
+        (json['currentSelection'] as Map<String, dynamic>?) ?? const {},
+      ),
+    );
   }
 }
