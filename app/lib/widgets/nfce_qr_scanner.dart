@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'nfce_qr_scanner_base.dart';
 import 'nfce_qr_scanner_stub.dart'
     if (dart.library.js_interop) 'nfce_qr_scanner_web.dart'
+    if (dart.library.io) 'nfce_qr_scanner_io.dart'
     as impl;
 
 export 'nfce_qr_scanner_base.dart';
