@@ -197,7 +197,7 @@ final TextTheme _granaBaseTextTheme = TextTheme(
 /// Verified "Obsidian & Flame" light ColorScheme (WCAG AA contrast pairs).
 const ColorScheme granaLightColorScheme = ColorScheme(
   brightness: Brightness.light,
-  primary: Color(0xFFE84E10),
+  primary: Color(0xFFA84C19),
   onPrimary: Color(0xFFFFFFFF),
   primaryContainer: Color(0xFFFFE6D8),
   onPrimaryContainer: Color(0xFF4A1500),
@@ -230,7 +230,7 @@ const ColorScheme granaLightColorScheme = ColorScheme(
   inversePrimary: Color(0xFFFF6B2B),
   shadow: Color(0xFF000000),
   scrim: Color(0xFF000000),
-  surfaceTint: Color(0xFFE84E10),
+  surfaceTint: Color(0xFFA84C19),
 );
 
 /// Verified "Obsidian & Flame" dark ColorScheme (WCAG AA contrast pairs).
@@ -266,7 +266,7 @@ const ColorScheme granaDarkColorScheme = ColorScheme(
   outlineVariant: Color(0xFF26262C),
   inverseSurface: Color(0xFFFAFAFA),
   onInverseSurface: Color(0xFF111114),
-  inversePrimary: Color(0xFFE84E10),
+  inversePrimary: Color(0xFFA84C19),
   shadow: Color(0xFF000000),
   scrim: Color(0xFF000000),
   surfaceTint: Color(0xFFFF6B2B),
@@ -373,7 +373,7 @@ class GranaTokens extends ThemeExtension<GranaTokens> {
     this.brandFontFamily = granaBrandFontFamily,
     this.uiFontFamily = granaUiFontFamily,
     this.accentPillStart = const Color(0xFFFF7C38),
-    this.accentPillEnd = const Color(0xFFE84E10),
+    this.accentPillEnd = const Color(0xFFA84C19),
     this.accentGlow = const Color(0xFFFF5A1F),
     this.heroGradientDark = const [
       Color(0xFFFF7830),
