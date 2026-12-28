@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
 
 import 'file_transfer_helper_base.dart';
+
+const String nativeFileTransferChannelName =
+    'io.github.igorgmassi.granapaca/file_transfer';
 
 typedef DirectoryProvider = Directory? Function();
 typedef NativePathPicker = Future<String?> Function(
@@ -13,10 +17,17 @@ class IoFileTransferDriver extends FileTransferDriver {
   IoFileTransferDriver({
     this._outputDirectoryProvider,
     this._pathPicker,
-  });
+    MethodChannel? nativeChannel,
+    bool Function()? isMobilePlatform,
+  }) : _nativeChannel =
+           nativeChannel ?? const MethodChannel(nativeFileTransferChannelName),
+       _isMobilePlatform =
+           isMobilePlatform ?? (() => Platform.isAndroid || Platform.isIOS);
 
   final DirectoryProvider? _outputDirectoryProvider;
   final NativePathPicker? _pathPicker;
+  final MethodChannel _nativeChannel;
+  final bool Function() _isMobilePlatform;
 
   @override
   bool get supportsNativeSave => true;
@@ -24,6 +35,7 @@ class IoFileTransferDriver extends FileTransferDriver {
   @override
   bool get supportsNativePick =>
       _pathPicker != null ||
+      _isMobilePlatform() ||
       Platform.isMacOS ||
       Platform.isLinux ||
       Platform.isWindows;
@@ -47,8 +59,6 @@ class IoFileTransferDriver extends FileTransferDriver {
         candidates.add(Directory('$profile\\Downloads'));
         candidates.add(Directory('$profile\\Documents'));
       }
-    } else if (Platform.isAndroid) {
-      candidates.add(Directory('/storage/emulated/0/Download'));
     }
 
     for (final dir in candidates) {
@@ -92,6 +102,14 @@ class IoFileTransferDriver extends FileTransferDriver {
       );
     }
 
+    if (_outputDirectoryProvider == null && _isMobilePlatform()) {
+      return _saveOnMobile(
+        safeName: safeName,
+        bytes: bytes,
+        mimeType: mimeType,
+      );
+    }
+
     File? createdTarget;
     try {
       final directory = _resolveOutputDirectory();
@@ -119,6 +137,121 @@ class IoFileTransferDriver extends FileTransferDriver {
             'Não foi possível salvar o arquivo neste dispositivo. '
             'Você pode usar o botão "Copiar" como alternativa.',
       );
+    }
+  }
+
+  Future<FileSaveResult> _saveOnMobile({
+    required String safeName,
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
+    try {
+      final response = await _nativeChannel.invokeMapMethod<String, dynamic>(
+        'saveFile',
+        <String, Object>{
+          'fileName': safeName,
+          'bytes': bytes,
+          'mimeType': mimeType,
+        },
+      );
+      if (response == null) {
+        throw const FileTransferException(
+          code: 'save_cancelled',
+          message: 'Salvamento cancelado. Nenhum arquivo foi gravado.',
+        );
+      }
+      final status = (response['status'] as String?)?.trim().toLowerCase();
+      final message = (response['message'] as String?)?.trim();
+      switch (status) {
+        case 'saved':
+          final returnedName = (response['fileName'] as String?)?.trim();
+          final returnedPath = (response['savedPath'] as String?)?.trim();
+          return FileSaveResult(
+            fileName: sanitizeTransferFileName(
+              (returnedName != null && returnedName.isNotEmpty)
+                  ? returnedName
+                  : safeName,
+            ),
+            savedPath: (returnedPath != null && returnedPath.isNotEmpty)
+                ? returnedPath
+                : null,
+          );
+        case 'cancelled':
+          throw const FileTransferException(
+            code: 'save_cancelled',
+            message: 'Salvamento cancelado. Nenhum arquivo foi gravado.',
+          );
+        case 'permission_denied':
+          throw FileTransferException(
+            code: 'permission_denied',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'Permissão negada para salvar o arquivo neste local. '
+                      'Escolha outra pasta ou use o botão "Copiar".',
+          );
+        case 'save_unavailable':
+        case 'picker_unavailable':
+          throw FileTransferException(
+            code: 'save_unavailable',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'O salvamento nativo de arquivo não está disponível neste dispositivo. '
+                      'Use o botão "Copiar" como alternativa.',
+          );
+        default:
+          throw FileTransferException(
+            code: 'save_failed',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'Não foi possível salvar o arquivo neste dispositivo. '
+                      'Você pode usar o botão "Copiar" como alternativa.',
+          );
+      }
+    } on MissingPluginException {
+      throw const FileTransferException(
+        code: 'save_unavailable',
+        message:
+            'O salvamento nativo de arquivo não está disponível neste dispositivo. '
+            'Use o botão "Copiar" como alternativa.',
+      );
+    } on PlatformException catch (error) {
+      throw _mapSavePlatformException(error);
+    }
+  }
+
+  FileTransferException _mapSavePlatformException(PlatformException error) {
+    final code = error.code.trim().toLowerCase();
+    final message = error.message?.trim();
+    switch (code) {
+      case 'cancelled':
+      case 'save_cancelled':
+        return const FileTransferException(
+          code: 'save_cancelled',
+          message: 'Salvamento cancelado. Nenhum arquivo foi gravado.',
+        );
+      case 'permission_denied':
+        return FileTransferException(
+          code: 'permission_denied',
+          message: (message != null && message.isNotEmpty)
+              ? message
+              : 'Permissão negada para salvar o arquivo neste local. '
+                    'Escolha outra pasta ou use o botão "Copiar".',
+        );
+      case 'save_unavailable':
+        return FileTransferException(
+          code: 'save_unavailable',
+          message: (message != null && message.isNotEmpty)
+              ? message
+              : 'O salvamento nativo de arquivo não está disponível neste dispositivo.',
+        );
+      default:
+        return FileTransferException(
+          code: 'save_failed',
+          message: (message != null && message.isNotEmpty)
+              ? message
+              : 'Não foi possível salvar o arquivo neste dispositivo. '
+                    'Você pode usar o botão "Copiar" como alternativa.',
+        );
     }
   }
 
@@ -166,6 +299,11 @@ class IoFileTransferDriver extends FileTransferDriver {
     String? selectedPath;
     if (_pathPicker != null) {
       selectedPath = await _pathPicker(allowedExtensions);
+    } else if (_isMobilePlatform()) {
+      return _pickOnMobile(
+        allowedExtensions: allowedExtensions,
+        maxBytes: maxBytes,
+      );
     } else if (Platform.isMacOS) {
       selectedPath = await _pickOnMacOs();
     } else if (Platform.isLinux) {
@@ -176,7 +314,7 @@ class IoFileTransferDriver extends FileTransferDriver {
       throw const FileTransferException(
         code: 'picker_unavailable',
         message:
-            'A seleção nativa de arquivos ainda não está ativa neste dispositivo móvel. '
+            'A seleção nativa de arquivos não está disponível neste dispositivo. '
             'Cole o conteúdo no campo abaixo ou use o app na web ou desktop.',
       );
     }
@@ -190,6 +328,161 @@ class IoFileTransferDriver extends FileTransferDriver {
       allowedExtensions: allowedExtensions,
       maxBytes: maxBytes,
     );
+  }
+
+  Future<PickedFilePayload?> _pickOnMobile({
+    required List<String> allowedExtensions,
+    required int maxBytes,
+  }) async {
+    final normalizedExtensions = allowedExtensions
+        .map(normalizeExtension)
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    try {
+      final response = await _nativeChannel.invokeMapMethod<String, dynamic>(
+        'pickFile',
+        <String, Object>{
+          'allowedExtensions': normalizedExtensions,
+          'maxBytes': maxBytes,
+        },
+      );
+      if (response == null) {
+        return null;
+      }
+      final status = (response['status'] as String?)?.trim().toLowerCase();
+      final message = (response['message'] as String?)?.trim();
+      switch (status) {
+        case 'cancelled':
+          return null;
+        case 'picked':
+          final rawName = (response['fileName'] as String?)?.trim();
+          final rawBytes = response['bytes'];
+          if (rawBytes != null) {
+            final bytes = rawBytes is Uint8List
+                ? rawBytes
+                : (rawBytes is List<int>
+                      ? Uint8List.fromList(rawBytes)
+                      : throw const FileTransferException(
+                          code: 'read_failed',
+                          message:
+                              'Não foi possível ler os dados do arquivo selecionado.',
+                        ));
+            final fileName = sanitizeTransferFileName(
+              (rawName != null && rawName.isNotEmpty) ? rawName : 'arquivo',
+            );
+            validateFileExtension(fileName, allowedExtensions);
+            validateFileSize(bytes.length, maxBytes);
+            final rawMime = (response['mimeType'] as String?)?.trim();
+            return PickedFilePayload(
+              fileName: fileName,
+              bytes: bytes,
+              mimeType: (rawMime != null && rawMime.isNotEmpty)
+                  ? rawMime
+                  : inferMimeTypeFromFileName(fileName),
+            );
+          }
+          final path = (response['path'] as String?)?.trim();
+          if (path != null && path.isNotEmpty) {
+            return await readValidatedFile(
+              path,
+              allowedExtensions: allowedExtensions,
+              maxBytes: maxBytes,
+            );
+          }
+          throw const FileTransferException(
+            code: 'read_failed',
+            message: 'Não foi possível ler o arquivo selecionado.',
+          );
+        case 'file_too_large':
+          final reportedSize = response['size'];
+          if (reportedSize is int) {
+            validateFileSize(reportedSize, maxBytes);
+          }
+          throw FileTransferException(
+            code: 'file_too_large',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'O arquivo excede o limite de ${formatByteSizePtBr(maxBytes)}.',
+          );
+        case 'file_not_found':
+          throw FileTransferException(
+            code: 'file_not_found',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'O arquivo selecionado não foi encontrado.',
+          );
+        case 'permission_denied':
+          throw FileTransferException(
+            code: 'permission_denied',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'Permissão negada para ler o arquivo selecionado. '
+                      'Escolha um arquivo acessível e tente novamente.',
+          );
+        case 'picker_unavailable':
+          throw FileTransferException(
+            code: 'picker_unavailable',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'Não foi possível abrir o seletor de arquivos do sistema.',
+          );
+        default:
+          throw FileTransferException(
+            code: 'read_failed',
+            message: (message != null && message.isNotEmpty)
+                ? message
+                : 'Não foi possível ler o arquivo selecionado. '
+                      'Confira as permissões e tente novamente.',
+          );
+      }
+    } on MissingPluginException {
+      throw const FileTransferException(
+        code: 'picker_unavailable',
+        message:
+            'O seletor nativo de arquivos não está disponível neste dispositivo. '
+            'Cole o conteúdo no campo abaixo.',
+      );
+    } on PlatformException catch (error) {
+      final code = error.code.trim().toLowerCase();
+      final message = error.message?.trim();
+      if (code == 'cancelled') {
+        return null;
+      }
+      if (code == 'file_too_large') {
+        if (error.details is int) {
+          validateFileSize(error.details as int, maxBytes);
+        }
+        throw FileTransferException(
+          code: 'file_too_large',
+          message: (message != null && message.isNotEmpty)
+              ? message
+              : 'O arquivo excede o limite de ${formatByteSizePtBr(maxBytes)}.',
+        );
+      }
+      if (code == 'permission_denied') {
+        throw FileTransferException(
+          code: 'permission_denied',
+          message: (message != null && message.isNotEmpty)
+              ? message
+              : 'Permissão negada para ler o arquivo selecionado.',
+        );
+      }
+      if (code == 'picker_unavailable') {
+        throw FileTransferException(
+          code: 'picker_unavailable',
+          message: (message != null && message.isNotEmpty)
+              ? message
+              : 'Não foi possível abrir o seletor de arquivos do sistema.',
+        );
+      }
+      throw FileTransferException(
+        code: 'read_failed',
+        message: (message != null && message.isNotEmpty)
+            ? message
+            : 'Não foi possível ler o arquivo selecionado. '
+                  'Confira as permissões e tente novamente.',
+      );
+    }
   }
 
   Future<String?> _pickOnMacOs() async {

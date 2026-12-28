@@ -701,4 +701,409 @@ void main() {
       },
     );
   });
+
+  group('Issue #188 — Mobile scoped storage & document picker channel', () {
+    const channel = MethodChannel(nativeFileTransferChannelName);
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('supportsNativePick is true on mobile and pickFile handles pick, cancel, validation, size limit, and errors', () async {
+      final driver = IoFileTransferDriver(
+        nativeChannel: channel,
+        isMobilePlatform: () => true,
+      );
+      expect(driver.supportsNativePick, isTrue);
+      expect(driver.supportsNativeSave, isTrue);
+
+      Map<Object?, Object?>? lastArgs;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, equals('pickFile'));
+        lastArgs = call.arguments as Map<Object?, Object?>?;
+        return <String, Object?>{
+          'status': 'picked',
+          'fileName': '../backups/meu-cofre.gpaca',
+          'bytes': Uint8List.fromList(utf8.encode('GPACA')),
+          'mimeType': 'application/octet-stream',
+        };
+      });
+
+      final picked = await driver.pickFile(
+        allowedExtensions: const ['.gpaca', '.csv', '.ofx', '.json'],
+        maxBytes: 1024,
+      );
+      expect(picked, isNotNull);
+      expect(picked!.fileName, equals('meu-cofre.gpaca'));
+      expect(picked.decodeUtf8(), equals('GPACA'));
+      expect(
+        lastArgs?['allowedExtensions'],
+        equals(const ['.gpaca', '.csv', '.ofx', '.json']),
+      );
+      expect(lastArgs?['maxBytes'], equals(1024));
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{'status': 'cancelled'};
+      });
+      expect(
+        await driver.pickFile(
+          allowedExtensions: const ['.csv'],
+          maxBytes: 1024,
+        ),
+        isNull,
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return null;
+      });
+      expect(
+        await driver.pickFile(
+          allowedExtensions: const ['.ofx'],
+          maxBytes: 1024,
+        ),
+        isNull,
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{
+          'status': 'picked',
+          'fileName': 'script.exe',
+          'bytes': Uint8List.fromList(utf8.encode('x')),
+        };
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.json'],
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_extension',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{
+          'status': 'file_too_large',
+          'size': 2048,
+        };
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.json'],
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'file_too_large',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{
+          'status': 'picked',
+          'fileName': 'grande.csv',
+          'bytes': Uint8List(200),
+        };
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.csv'],
+          maxBytes: 100,
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'file_too_large',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(
+          code: 'permission_denied',
+          message: 'Acesso ao arquivo negado.',
+        );
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.gpaca'],
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<FileTransferException>()
+              .having((e) => e.code, 'code', 'permission_denied')
+              .having((e) => e.message, 'message', 'Acesso ao arquivo negado.'),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw MissingPluginException();
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.gpaca'],
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'picker_unavailable',
+          ),
+        ),
+      );
+    });
+
+    test('saveBytes delegates to scoped storage channel on mobile and handles cancel/errors', () async {
+      final driver = IoFileTransferDriver(
+        nativeChannel: channel,
+        isMobilePlatform: () => true,
+      );
+
+      Map<Object?, Object?>? lastArgs;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, equals('saveFile'));
+        lastArgs = call.arguments as Map<Object?, Object?>?;
+        return <String, Object?>{
+          'status': 'saved',
+          'fileName': 'extrato-2026.csv',
+        };
+      });
+
+      final saved = await driver.saveBytes(
+        fileName: '../../extrato:2026.csv',
+        bytes: Uint8List.fromList(utf8.encode('data,valor\n2026-12-28,10.00')),
+        mimeType: 'text/csv; charset=utf-8',
+      );
+      expect(saved.fileName, equals('extrato-2026.csv'));
+      expect(saved.savedPath, isNull);
+      expect(lastArgs?['fileName'], equals('extrato_2026.csv'));
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{'status': 'cancelled'};
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'save_cancelled',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{
+          'status': 'permission_denied',
+          'message': 'Sem permissão para gravar.',
+        };
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>()
+              .having((e) => e.code, 'code', 'permission_denied')
+              .having((e) => e.message, 'message', 'Sem permissão para gravar.'),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw MissingPluginException();
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'save_unavailable',
+          ),
+        ),
+      );
+
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List(0),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'empty_file',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{'status': 'file_not_found'};
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.csv'],
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'file_not_found',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{
+          'status': 'picked',
+          'fileName': 'vazio.csv',
+          'bytes': Uint8List(0),
+        };
+      });
+      await expectLater(
+        () => driver.pickFile(
+          allowedExtensions: const ['.csv'],
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'empty_file',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => null);
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'save_cancelled',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        return <String, Object?>{'status': 'save_unavailable'};
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'save_unavailable',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(code: 'save_cancelled');
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'save_cancelled',
+          ),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(
+          code: 'permission_denied',
+          message: 'Pasta protegida.',
+        );
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>()
+              .having((e) => e.code, 'code', 'permission_denied')
+              .having((e) => e.message, 'message', 'Pasta protegida.'),
+        ),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(
+          code: 'save_failed',
+          message: 'Espaço insuficiente.',
+        );
+      });
+      await expectLater(
+        () => driver.saveBytes(
+          fileName: 'extrato.csv',
+          bytes: Uint8List.fromList(utf8.encode('a,b')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>()
+              .having((e) => e.code, 'code', 'save_failed')
+              .having((e) => e.message, 'message', 'Espaço insuficiente.'),
+        ),
+      );
+    });
+  });
 }
