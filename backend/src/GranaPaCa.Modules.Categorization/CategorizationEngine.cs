@@ -91,13 +91,13 @@ internal sealed class CategorizationEngine(NpgsqlDataSource dataSource) : ICateg
             "internet|fibra|banda larga|telefone|celular|telefonia|plano movel",
             "services",
             "essential",
-            "Classificada como Serviços e assinaturas (essencial) pelo dicionário do sistema."),
+            "Classificada como Assinaturas e serviços (essencial) pelo dicionário do sistema."),
         new(
             "Streaming e assinaturas",
             "streaming|assinatura|netflix|spotify|disney|prime video|globoplay|youtube|icloud",
             "services",
             "flexible",
-            "Classificada como Serviços e assinaturas (flexível) pelo dicionário do sistema.")
+            "Classificada como Assinaturas e serviços (flexível) pelo dicionário do sistema.")
     ];
 
     public async Task<CategorizationResult> ClassifyAsync(

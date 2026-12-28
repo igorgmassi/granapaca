@@ -18,7 +18,7 @@ internal static class PlanningFormatting
             ["education"] = "Educação",
             ["leisure"] = "Lazer",
             ["shopping"] = "Compras",
-            ["services"] = "Serviços e assinaturas",
+            ["services"] = "Assinaturas e serviços",
             ["other"] = "Outros",
             ["uncategorized"] = "Sem categoria"
         };
