@@ -25,42 +25,13 @@ void main() {
     expect(matches, isEmpty);
   });
 
-  test(
-    'toca_bento_widgets.dart retains only leather finish and EMV chip artwork hex literals',
-    () {
-      final source = File(
-        'lib/widgets/toca_bento_widgets.dart',
-      ).readAsStringSync();
-      final lines = source.split('\n');
-      final hexPattern = RegExp(r'Color\(0x[0-9A-Fa-f]+\)');
-
-      String? currentScope;
-      var emvDepth = 0;
-      final unexpected = <String>[];
-      for (var i = 0; i < lines.length; i++) {
-        final line = lines[i];
-        if (line.contains('static const _finishes = [')) {
-          currentScope = 'finishes';
-        } else if (currentScope == 'finishes' && line.trim() == '];') {
-          currentScope = null;
-        } else if (line.contains('class _EmvChipPainter')) {
-          currentScope = 'emvChip';
-          emvDepth = '{'.allMatches(line).length - '}'.allMatches(line).length;
-        } else if (currentScope == 'emvChip') {
-          emvDepth += '{'.allMatches(line).length - '}'.allMatches(line).length;
-          if (emvDepth <= 0) {
-            currentScope = null;
-          }
-        }
-
-        if (currentScope == null && hexPattern.hasMatch(line)) {
-          unexpected.add('${i + 1}: ${line.trim()}');
-        }
-      }
-
-      expect(unexpected, isEmpty);
-    },
-  );
+  test('toca_bento_widgets.dart has zero Color(0x...) literals', () {
+    final source = File(
+      'lib/widgets/toca_bento_widgets.dart',
+    ).readAsStringSync();
+    final matches = RegExp(r'Color\(0x[0-9A-Fa-f]+\)').allMatches(source);
+    expect(matches, isEmpty);
+  });
 
   test('dock and hero token pairs keep WCAG contrast across high contrast themes', () {
     expect(

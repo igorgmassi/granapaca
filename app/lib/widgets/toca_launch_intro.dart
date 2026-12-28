@@ -475,9 +475,7 @@ class _TocaLaunchIntroWrapperState extends State<TocaLaunchIntroWrapper>
                   child: Transform.scale(
                     scale: overlayScale,
                     child: Material(
-                      color: isDark
-                          ? const Color(0xFF09090B)
-                          : const Color(0xFFF6F6F8),
+                      color: scheme.surface,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -583,16 +581,12 @@ class _TocaLaunchIntroWrapperState extends State<TocaLaunchIntroWrapper>
                                                   decoration: BoxDecoration(
                                                     shape: BoxShape.circle,
                                                     color: ray.isGold
-                                                        ? const Color(
-                                                            0xFFFBBF24,
-                                                          )
+                                                        ? tokens.milho
                                                         : tokens.accentPillStart,
                                                     boxShadow: [
                                                       BoxShadow(
                                                         color: (ray.isGold
-                                                                ? const Color(
-                                                                    0xFFFBBF24,
-                                                                  )
+                                                                ? tokens.milho
                                                                 : tokens
                                                                       .accentGlow)
                                                             .withValues(
@@ -632,14 +626,12 @@ class _TocaLaunchIntroWrapperState extends State<TocaLaunchIntroWrapper>
                                                               .withValues(
                                                                 alpha: 0.55,
                                                               ),
-                                                          const Color(
-                                                            0xFF18110F,
-                                                          ),
+                                                          scheme
+                                                              .surfaceContainerLow,
                                                         ]
                                                       : [
-                                                          const Color(
-                                                            0xFFFFFFFF,
-                                                          ),
+                                                          scheme
+                                                              .surfaceContainerLowest,
                                                           scheme
                                                               .primaryContainer,
                                                         ],
@@ -862,20 +854,31 @@ class _GoldCoinBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = GranaTokens.of(context);
+    final coinRimBase = tokens.highContrast
+        ? GranaTokens.highContrastLight.essencial
+        : GranaTokens.light.essencial;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: const RadialGradient(
-          center: Alignment(-0.32, -0.34),
+        gradient: RadialGradient(
+          center: const Alignment(-0.32, -0.34),
           radius: 0.85,
-          colors: [Color(0xFFFEF08A), Color(0xFFFBBF24), Color(0xFFD97706)],
+          colors: [
+            Color.lerp(tokens.milho, Colors.white, 0.58)!,
+            tokens.milho,
+            Color.lerp(tokens.milho, coinRimBase, 0.40)!,
+          ],
         ),
-        border: Border.all(color: const Color(0xFFFDE68A), width: 1.6),
+        border: Border.all(
+          color: Color.lerp(tokens.milho, Colors.white, 0.48)!,
+          width: 1.6,
+        ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFFFBBF24).withValues(alpha: 0.45),
+            color: tokens.milho.withValues(alpha: 0.45),
             blurRadius: 14,
             offset: const Offset(0, 4),
           ),
@@ -888,7 +891,7 @@ class _GoldCoinBadge extends StatelessWidget {
             fontFamily: granaBrandFontFamily,
             fontSize: size * 0.34,
             fontWeight: FontWeight.w900,
-            color: const Color(0xFF78350F),
+            color: tokens.sobreMilho,
             height: 1.0,
           ),
         ),
@@ -905,6 +908,11 @@ class _EmeraldNoteBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = GranaTokens.of(context);
+    final baseEmerald = tokens.highContrast
+        ? GranaTokens.highContrastLight.mata
+        : GranaTokens.light.mata;
+    final deepEmerald = Color.lerp(baseEmerald, Colors.black, 0.26)!;
     final height = width * 0.58;
     return Container(
       width: width,
@@ -912,10 +920,10 @@ class _EmeraldNoteBadge extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(8),
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF34D399), Color(0xFF059669)],
+          colors: [baseEmerald, deepEmerald],
         ),
         border: Border.all(
           color: Colors.white.withValues(alpha: 0.40),
@@ -923,7 +931,7 @@ class _EmeraldNoteBadge extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF10B981).withValues(alpha: 0.36),
+            color: tokens.mata.withValues(alpha: 0.36),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
@@ -944,7 +952,7 @@ class _EmeraldNoteBadge extends StatelessWidget {
               fontFamily: granaBrandFontFamily,
               fontSize: height * 0.44,
               fontWeight: FontWeight.w800,
-              color: const Color(0xFFECFDF5),
+              color: granaOnAccentColor(context),
               height: 1.0,
             ),
           ),

@@ -37,6 +37,7 @@ Future<void> showTocaOptionSheet({
   Widget? emptyNotice,
 }) {
   final scheme = Theme.of(context).colorScheme;
+  final tokens = GranaTokens.of(context);
   final isDark = scheme.brightness == Brightness.dark;
 
   return showModalBottomSheet<void>(
@@ -44,9 +45,9 @@ Future<void> showTocaOptionSheet({
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    backgroundColor: isDark
-        ? const Color(0xFF111114)
-        : const Color(0xFFF6F6F8),
+    backgroundColor: tokens.highContrast
+        ? (isDark ? scheme.surface : scheme.surfaceContainer)
+        : scheme.surface,
     builder: (sheetContext) {
       final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.72;
       final textTheme = Theme.of(sheetContext).textTheme;
@@ -159,12 +160,13 @@ class _TocaOptionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final selected = option.selected;
     final defaultDiscBg = selected
         ? scheme.primary.withValues(alpha: isDark ? 0.20 : 0.14)
         : (isDark
               ? Colors.white.withValues(alpha: 0.065)
-              : const Color(0xFFF2F2F6));
+              : scheme.surfaceContainer);
 
     return TocaPressScale(
       pressedScale: 0.975,
@@ -239,26 +241,26 @@ class _TocaOptionTile extends StatelessWidget {
                     height: 24,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: const LinearGradient(
+                      gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [Color(0xFFFF7C38), Color(0xFFE84E10)],
+                        colors: [tokens.accentPillStart, tokens.accentPillEnd],
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(
-                            0xFFFF5A1F,
-                          ).withValues(alpha: isDark ? 0.42 : 0.30),
+                          color: tokens.accentGlow.withValues(
+                            alpha: isDark ? 0.42 : 0.30,
+                          ),
                           blurRadius: 10,
                           offset: const Offset(0, 2),
                         ),
                       ],
                     ),
-                    child: const Center(
+                    child: Center(
                       child: Icon(
                         Icons.check_rounded,
                         size: 15,
-                        color: Colors.white,
+                        color: granaOnAccentColor(context),
                       ),
                     ),
                   )

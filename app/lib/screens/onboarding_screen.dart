@@ -812,11 +812,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 ? 0.16
                                 : (isDark ? 0.14 : 0.08),
                           )
-                        : (tokens.highContrast
-                              ? scheme.surfaceContainerLow
-                              : (isDark
-                                    ? const Color(0xFF17171B)
-                                    : Colors.white)),
+                        : scheme.surfaceContainerLow,
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(
                       color: selected
@@ -1472,11 +1468,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                           ? 0.16
                                           : (isDark ? 0.16 : 0.09),
                                     )
-                                  : (tokens.highContrast
-                                        ? scheme.surfaceContainerLow
-                                        : (isDark
-                                              ? const Color(0xFF17171B)
-                                              : Colors.white)),
+                                  : scheme.surfaceContainerLow,
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
                                 color: isSelected
@@ -1692,7 +1684,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF17171B) : Colors.white,
+              color: scheme.surfaceContainerLow,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isDark
@@ -1758,9 +1750,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 ? scheme.primary.withValues(
                                     alpha: isDark ? 0.13 : 0.07,
                                   )
-                                : (isDark
-                                      ? const Color(0xFF17171B)
-                                      : Colors.white),
+                                : scheme.surfaceContainerLow,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
                               color: isChecked
@@ -1872,7 +1862,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           key: tileKey,
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF17171B) : Colors.white,
+            color: scheme.surfaceContainerLow,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: accent.withValues(alpha: isDark ? 0.35 : 0.25),
@@ -2535,7 +2525,9 @@ class _PacocaSpeechBubble extends StatelessWidget {
     Key? key,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final bubbleColor = isDark ? const Color(0xFF232329) : Colors.white;
+    final bubbleColor = isDark
+        ? scheme.surfaceContainerHigh
+        : scheme.surfaceContainerLowest;
     final borderColor = isDark
         ? Colors.white.withValues(alpha: 0.10)
         : Colors.black.withValues(alpha: 0.08);
@@ -2656,7 +2648,7 @@ class _MinimalValueTile extends StatelessWidget {
       duration: GranaMotion.duration(context, GranaMotion.fast),
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF17171B) : Colors.white,
+        color: scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: highlighted
