@@ -805,6 +805,37 @@ Set<String> latestActiveAdjustmentIdsFor(
   return latestByField.values.toSet();
 }
 
+String? normalizeCnpj(String? raw) {
+  if (raw == null) return null;
+  final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+  return digits.length == 14 ? digits : null;
+}
+
+String? extractCnpjFromText(String text) {
+  final formatted = RegExp(
+    r'(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})',
+  ).firstMatch(text);
+  if (formatted != null) {
+    return formatted.group(1)!.replaceAll(RegExp(r'[^0-9]'), '');
+  }
+  final plain = RegExp(r'(?<!\d)(\d{14})(?!\d)').firstMatch(text);
+  return plain?.group(1);
+}
+
+bool ruleMatchesTransaction(
+  UserRule rule, {
+  required String merchantKey,
+  String? transactionCnpj,
+}) {
+  final ruleCnpj = normalizeCnpj(rule.matchCnpj);
+  if (ruleCnpj != null) {
+    final txCnpj = normalizeCnpj(transactionCnpj);
+    if (txCnpj != null && txCnpj == ruleCnpj) return true;
+  }
+  final ruleKey = merchantKeyFor(rule.merchantKey);
+  return ruleKey.isNotEmpty && merchantKey.contains(ruleKey);
+}
+
 /// Resolves effective transactions by layering:
 /// 1. Manual [TxAdjustment] (highest precedence, never overwritten by rules)
 /// 2. Active user rules ([RuleLayer.user])
@@ -816,6 +847,7 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
   required List<TxAdjustment> adjustments,
   Map<String, Account>? accountsById,
   Map<int, List<TxSplit>>? splitsByTxId,
+  Map<int, String>? cnpjByTxId,
 }) {
   final undone = undoneAdjustmentIds(adjustments);
 
@@ -836,14 +868,18 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
   UserRule? matchRule(
     List<UserRule> list,
     String merchantKey,
+    String? txCnpj,
     bool Function(UserRule) hasField,
   ) {
     // Most recently added rule wins within the same layer.
     for (var i = list.length - 1; i >= 0; i--) {
       final r = list[i];
       if (!hasField(r)) continue;
-      final ruleKey = merchantKeyFor(r.merchantKey);
-      if (ruleKey.isNotEmpty && merchantKey.contains(ruleKey)) {
+      if (ruleMatchesTransaction(
+        r,
+        merchantKey: merchantKey,
+        transactionCnpj: txCnpj,
+      )) {
         return r;
       }
     }
@@ -854,6 +890,9 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
     for (final t in originals)
       () {
         final key = merchantKeyFor(t.description);
+        final txCnpj =
+            normalizeCnpj(cnpjByTxId?[t.id]) ??
+            extractCnpjFromText(t.description);
         final descAdj = latestByTxField[(t.id, AdjustmentField.description)];
         final kindAdj = latestByTxField[(t.id, AdjustmentField.kind)];
         final catAdj = latestByTxField[(t.id, AdjustmentField.category)];
@@ -879,8 +918,8 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
           kind = _parseTxKind(kindAdj.newValue) ?? t.kind;
         } else {
           final kindRule =
-              matchRule(userRules, key, (r) => r.kind != null) ??
-              matchRule(profileRules, key, (r) => r.kind != null);
+              matchRule(userRules, key, txCnpj, (r) => r.kind != null) ??
+              matchRule(profileRules, key, txCnpj, (r) => r.kind != null);
           if (kindRule?.kind != null) {
             kind = kindRule!.kind!;
           }
@@ -905,6 +944,7 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
             final userCat = matchRule(
               userRules,
               key,
+              txCnpj,
               (r) => r.category != null,
             );
             if (userCat != null) {
@@ -916,6 +956,7 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
               final profCat = matchRule(
                 profileRules,
                 key,
+                txCnpj,
                 (r) => r.category != null,
               );
               if (profCat != null) {
@@ -937,6 +978,7 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
             final userEss = matchRule(
               userRules,
               key,
+              txCnpj,
               (r) => r.essentiality != null,
             );
             if (userEss != null) {
@@ -948,6 +990,7 @@ List<EffectiveTransaction> resolveEffectiveTransactions({
               final profEss = matchRule(
                 profileRules,
                 key,
+                txCnpj,
                 (r) => r.essentiality != null,
               );
               if (profEss != null) {

@@ -313,6 +313,7 @@ class UserRule {
   const UserRule({
     required this.id,
     required this.merchantKey,
+    this.matchCnpj,
     required this.name,
     required this.explanation,
     this.category,
@@ -326,6 +327,9 @@ class UserRule {
 
   /// Normalized merchant/description key matched against original description.
   final String merchantKey;
+
+  /// Optional 14-digit normalized CNPJ for exact merchant matching.
+  final String? matchCnpj;
   final String name;
   final String explanation;
   final SpendingCategory? category;
@@ -337,6 +341,8 @@ class UserRule {
   UserRule copyWith({
     String? id,
     String? merchantKey,
+    String? matchCnpj,
+    bool clearMatchCnpj = false,
     String? name,
     String? explanation,
     SpendingCategory? category,
@@ -347,6 +353,7 @@ class UserRule {
   }) => UserRule(
     id: id ?? this.id,
     merchantKey: merchantKey ?? this.merchantKey,
+    matchCnpj: clearMatchCnpj ? null : (matchCnpj ?? this.matchCnpj),
     name: name ?? this.name,
     explanation: explanation ?? this.explanation,
     category: category ?? this.category,

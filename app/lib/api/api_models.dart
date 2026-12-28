@@ -1,4 +1,5 @@
 import '../finance/model.dart';
+import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 
 /// User-facing API error with clear pt-BR message (never raw stack traces or
@@ -1001,6 +1002,8 @@ UserRule userRuleFromJson(Map<String, dynamic> json) {
     'system' => RuleLayer.system,
     _ => RuleLayer.user,
   };
+  final rawMatchCnpj = json['matchCnpj'];
+  final matchCnpj = rawMatchCnpj is String ? normalizeCnpj(rawMatchCnpj) : null;
   return UserRule(
     id: (json['id'] ?? '').toString(),
     merchantKey:
@@ -1009,6 +1012,7 @@ UserRule userRuleFromJson(Map<String, dynamic> json) {
                 json['matchPattern'] ??
                 '')
             .toString(),
+    matchCnpj: matchCnpj,
     name: (json['name'] as String?) ?? 'Regra',
     explanation: (json['explanation'] as String?) ?? '',
     category: parseSpendingCategory(json['category'] as String?),
@@ -1019,17 +1023,21 @@ UserRule userRuleFromJson(Map<String, dynamic> json) {
   );
 }
 
-Map<String, dynamic> userRuleToJson(UserRule rule) => {
-  'id': rule.id,
-  'merchantKey': rule.merchantKey,
-  'name': rule.name,
-  'explanation': rule.explanation,
-  'category': rule.category?.name,
-  'essentiality': rule.essentiality?.name,
-  'kind': rule.kind?.name,
-  'isActive': rule.isActive,
-  'layer': rule.layer.name,
-};
+Map<String, dynamic> userRuleToJson(UserRule rule) {
+  final normalizedCnpj = normalizeCnpj(rule.matchCnpj);
+  return {
+    'id': rule.id,
+    'merchantKey': rule.merchantKey,
+    'matchCnpj': ?normalizedCnpj,
+    'name': rule.name,
+    'explanation': rule.explanation,
+    'category': rule.category?.name,
+    'essentiality': rule.essentiality?.name,
+    'kind': rule.kind?.name,
+    'isActive': rule.isActive,
+    'layer': rule.layer.name,
+  };
+}
 
 AdjustmentField parseAdjustmentField(String? raw) {
   switch (raw?.toLowerCase().trim()) {
