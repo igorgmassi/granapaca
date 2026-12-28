@@ -870,9 +870,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                 child: TocaScrollFadeEdge(
                   topHeight: 14,
                   bottomHeight: 18,
-                  color: isDarkSheet
-                      ? sheetScheme.surface
-                      : const Color(0xFFFAF8F5),
+                  color: sheetScheme.surface,
                   child: ListView.separated(
                     padding: const EdgeInsets.all(GranaSpacing.lg),
                     itemCount: billTxs.length,
@@ -1464,7 +1462,7 @@ class _CardBillsFallbackBanner extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
-    final retryForeground = isDark ? tokens.milho : const Color(0xFF9B2C00);
+    final retryForeground = isDark ? tokens.milho : scheme.onPrimaryContainer;
     return Semantics(
       liveRegion: true,
       child: DecoratedBox(
@@ -1626,7 +1624,11 @@ class _ApiCreditCardSection extends StatelessWidget {
                                 fontWeight: FontWeight.w700,
                                 color: isDark
                                     ? tokens.mata
-                                    : const Color(0xFF0C5E43),
+                                    : Color.lerp(
+                                        tokens.mata,
+                                        scheme.onSurface,
+                                        0.25,
+                                      )!,
                               ),
                             ),
                           ),
@@ -1764,13 +1766,9 @@ class _BillStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-    final bg = isOpen
-        ? (isDark ? const Color(0xFF4A2512) : const Color(0xFFFDE6DC))
-        : (isDark ? const Color(0xFF2D2D36) : const Color(0xFFDFDFE6));
-    final fg = isOpen
-        ? (isDark ? const Color(0xFFFFC1A6) : const Color(0xFF9B2C00))
-        : (isDark ? const Color(0xFFE0E0E8) : const Color(0xFF494952));
+    final scheme = Theme.of(context).colorScheme;
+    final bg = isOpen ? scheme.primaryContainer : scheme.surfaceContainerHighest;
+    final fg = isOpen ? scheme.onPrimaryContainer : scheme.onSurface;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
@@ -1908,8 +1906,8 @@ class _ServerCardBillDetailSheetState
     final canGoNewer = _currentIndex > 0;
 
     final navButtonForeground = isDarkSheet
-        ? const Color(0xFFFFB596)
-        : const Color(0xFF9B2C00);
+        ? sheetScheme.onPrimaryContainer
+        : (tokens.highContrast ? sheetScheme.primary : tokens.essencial);
     return FractionallySizedBox(
       heightFactor: 0.85,
       child: Column(
@@ -2169,9 +2167,9 @@ class _ServerCardBillDetailSheetState
                                           fontFamily: granaUiFontFamily,
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w600,
-                                          color: isDarkSheet
+                                          color: isDarkSheet || tokens.highContrast
                                               ? sheetScheme.primary
-                                              : const Color(0xFFB53808),
+                                              : tokens.essencial,
                                         ),
                                       ),
                                     if (p.category != null)
@@ -2205,7 +2203,11 @@ class _ServerCardBillDetailSheetState
                                             fontWeight: FontWeight.w700,
                                             color: isDarkSheet
                                                 ? tokens.mata
-                                                : const Color(0xFF0C5E43),
+                                                : Color.lerp(
+                                                    tokens.mata,
+                                                    sheetScheme.onSurface,
+                                                    0.25,
+                                                  )!,
                                           ),
                                         ),
                                       ),

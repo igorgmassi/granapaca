@@ -470,7 +470,7 @@ class _SuggestionsFallbackBanner extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
-    final retryForeground = isDark ? tokens.milho : const Color(0xFF9B2C00);
+    final retryForeground = isDark ? tokens.milho : scheme.onPrimaryContainer;
     return Semantics(
       liveRegion: true,
       child: DecoratedBox(
@@ -580,7 +580,7 @@ class _RuleCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isDark
                         ? scheme.surfaceContainerHighest
-                        : const Color(0xFFF2F2F6),
+                        : scheme.surfaceContainer,
                     shape: BoxShape.circle,
                   ),
                   child: Center(
@@ -665,7 +665,7 @@ class _RuleCard extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: isDark
                           ? scheme.surfaceContainerHighest
-                          : const Color(0xFFF2F2F6),
+                          : scheme.surfaceContainer,
                       borderRadius: BorderRadius.circular(GranaRadius.pill),
                     ),
                     child: Text(
@@ -719,11 +719,13 @@ class _RepeatedCorrectionSuggestionsCard extends StatelessWidget {
     final isDark = scheme.brightness == Brightness.dark;
     final isAnyApplying = applyingKeys.isNotEmpty;
     final badgeForeground = fromServer
-        ? (isDark ? tokens.mata : const Color(0xFF0C5E43))
-        : (isDark ? scheme.onSurfaceVariant : const Color(0xFF494952));
-    final categoryForeground = isDark
+        ? (isDark
+              ? tokens.mata
+              : Color.lerp(tokens.mata, scheme.onSurface, 0.25)!)
+        : (isDark ? scheme.onSurfaceVariant : scheme.onSurface);
+    final categoryForeground = isDark || tokens.highContrast
         ? scheme.primary
-        : const Color(0xFFB53808);
+        : tokens.essencial;
 
     return Card(
       key: const Key('repeated_correction_rule_suggestions'),
@@ -902,9 +904,12 @@ class _ProfilesCatalogBannerCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
     final isDark = scheme.brightness == Brightness.dark;
-    final actionFg = isDark ? const Color(0xFFFFB596) : const Color(0xFF9B2C00);
+    final actionFg = isDark
+        ? scheme.onPrimaryContainer
+        : (tokens.highContrast ? scheme.primary : tokens.essencial);
     return Card(
       key: const Key('profiles_catalog_banner_card'),
       shape: RoundedRectangleBorder(
@@ -971,9 +976,12 @@ class _PendingProfileRulesSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
     final isDark = scheme.brightness == Brightness.dark;
-    final actionFg = isDark ? const Color(0xFFFFB596) : const Color(0xFF9B2C00);
+    final actionFg = isDark
+        ? scheme.onPrimaryContainer
+        : (tokens.highContrast ? scheme.primary : tokens.essencial);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1354,13 +1362,8 @@ class _ProfilesCatalogPreviewSheetState
     required Set<String> selectedIds,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    final selectedBg = isDark
-        ? const Color(0xFF4A2512)
-        : const Color(0xFFFDE6DC);
-    final selectedFg = isDark
-        ? const Color(0xFFFFB596)
-        : const Color(0xFF9B2C00);
+    final selectedBg = scheme.primaryContainer;
+    final selectedFg = scheme.onPrimaryContainer;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1410,9 +1413,21 @@ class _ProfilesCatalogPreviewSheetState
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
     final isDark = scheme.brightness == Brightness.dark;
-    final accentFg = isDark ? const Color(0xFFFFB596) : const Color(0xFF9B2C00);
+    final accentFg = isDark
+        ? scheme.onPrimaryContainer
+        : (tokens.highContrast ? scheme.primary : tokens.essencial);
+    final primaryBtnBg = tokens.highContrast || isDark
+        ? scheme.primary
+        : tokens.essencial;
+    final primaryBtnFg = tokens.highContrast || isDark
+        ? scheme.onPrimary
+        : granaOnAccentColor(context);
+    final applyBtnFg = isDark
+        ? scheme.onPrimary
+        : granaOnAccentColor(context);
     final catalog = _catalog;
     final previewRules = _previewRules;
 
@@ -1542,19 +1557,19 @@ class _ProfilesCatalogPreviewSheetState
                         key: const Key('preview_profile_rules_button'),
                         style: FilledButton.styleFrom(
                           minimumSize: const Size(48, 48),
-                          backgroundColor: const Color(0xFFB53808),
-                          foregroundColor: Colors.white,
+                          backgroundColor: primaryBtnBg,
+                          foregroundColor: primaryBtnFg,
                         ),
                         onPressed: _isLoadingPreview || _isApplying
                             ? null
                             : _loadPreview,
                         icon: _isLoadingPreview
-                            ? const SizedBox(
+                            ? SizedBox(
                                 width: 16,
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Colors.white,
+                                  color: scheme.onSurface,
                                 ),
                               )
                             : const Icon(Icons.preview_rounded, size: 18),
@@ -1600,8 +1615,8 @@ class _ProfilesCatalogPreviewSheetState
                               value: _acceptedTemplateIds.contains(
                                 rule.templateId,
                               ),
-                              activeColor: const Color(0xFFB53808),
-                              checkColor: Colors.white,
+                              activeColor: primaryBtnBg,
+                              checkColor: primaryBtnFg,
                               onChanged: _isApplying
                                   ? null
                                   : (checked) => setState(() {
@@ -1649,9 +1664,9 @@ class _ProfilesCatalogPreviewSheetState
                                             fontFamily: granaUiFontFamily,
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w600,
-                                            color: isDark
+                                            color: isDark || tokens.highContrast
                                                 ? scheme.primary
-                                                : const Color(0xFFB53808),
+                                                : tokens.essencial,
                                           ),
                                         ),
                                       if (rule.essentiality != null)
@@ -1662,8 +1677,12 @@ class _ProfilesCatalogPreviewSheetState
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w600,
                                             color: isDark
-                                                ? const Color(0xFF34D399)
-                                                : const Color(0xFF0C5E43),
+                                                ? tokens.mata
+                                                : Color.lerp(
+                                                    tokens.mata,
+                                                    scheme.onSurface,
+                                                    0.25,
+                                                  )!,
                                           ),
                                         ),
                                     ],
@@ -1677,17 +1696,17 @@ class _ProfilesCatalogPreviewSheetState
                           key: const Key('apply_profile_selection_button'),
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(48, 48),
-                            backgroundColor: const Color(0xFF0C5E43),
-                            foregroundColor: Colors.white,
+                            backgroundColor: tokens.mata,
+                            foregroundColor: applyBtnFg,
                           ),
                           onPressed: _isApplying ? null : _applySelectedProfile,
                           icon: _isApplying
-                              ? const SizedBox(
+                              ? SizedBox(
                                   width: 16,
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: Colors.white,
+                                    color: scheme.onSurface,
                                   ),
                                 )
                               : const Icon(Icons.check_rounded, size: 18),
