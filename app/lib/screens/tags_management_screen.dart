@@ -199,10 +199,11 @@ class _TagsManagementScreenState extends State<TagsManagementScreen> {
       context: context,
       builder: (dialogContext) {
         final scheme = Theme.of(dialogContext).colorScheme;
+        final tokens = GranaTokens.of(dialogContext);
         final isDark = scheme.brightness == Brightness.dark;
         final cancelFg = isDark
-            ? const Color(0xFFFFB596)
-            : const Color(0xFF9B2C00);
+            ? scheme.onPrimaryContainer
+            : (tokens.highContrast ? scheme.primary : tokens.essencial);
         final usageLabel = _formatUsageCount(tag.transactionCount).toLowerCase();
         final extraNote = tag.transactionCount > 0
             ? ' Desfazer recria a tag, mas não restaura vínculos antigos automaticamente.'
@@ -254,6 +255,9 @@ class _TagsManagementScreenState extends State<TagsManagementScreen> {
         ..removeWhere((t) => t.id == tag.id);
       setState(() => _serverTags = next);
 
+      final snackScheme = Theme.of(context).colorScheme;
+      final snackTokens = GranaTokens.of(context);
+      final snackIsDark = snackScheme.brightness == Brightness.dark;
       final messenger = ScaffoldMessenger.of(context);
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
@@ -261,7 +265,9 @@ class _TagsManagementScreenState extends State<TagsManagementScreen> {
           content: Text('Tag "${tag.name}" excluída.'),
           action: SnackBarAction(
             label: 'Desfazer',
-            textColor: const Color(0xFFFFB596),
+            textColor: snackIsDark && !snackTokens.highContrast
+                ? snackScheme.onPrimaryContainer
+                : snackScheme.inversePrimary,
             onPressed: () => _undoDeleteTag(
               state,
               tag,
@@ -377,8 +383,14 @@ class _TagsManagementScreenState extends State<TagsManagementScreen> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
-    final retryForeground = isDark ? tokens.milho : const Color(0xFF9B2C00);
+    final retryForeground = isDark ? tokens.milho : scheme.onPrimaryContainer;
     final canMutate = usingServer && !_isMutating && !_isLoading;
+    final fabBg = tokens.highContrast || isDark
+        ? scheme.primary
+        : tokens.essencial;
+    final fabFg = tokens.highContrast || isDark
+        ? scheme.onPrimary
+        : granaOnAccentColor(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -400,8 +412,8 @@ class _TagsManagementScreenState extends State<TagsManagementScreen> {
           ? FloatingActionButton.extended(
               key: const Key('create_tag_fab'),
               elevation: 0,
-              backgroundColor: const Color(0xFFB53808),
-              foregroundColor: Colors.white,
+              backgroundColor: fabBg,
+              foregroundColor: fabFg,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(GranaRadius.pill),
               ),
@@ -526,9 +538,7 @@ class _TagsManagementScreenState extends State<TagsManagementScreen> {
                                   style: TextStyle(
                                     fontFamily: granaUiFontFamily,
                                     fontSize: 12.5,
-                                    color: isDark
-                                        ? scheme.onSurface
-                                        : const Color(0xFF33333B),
+                                    color: scheme.onSurface,
                                   ),
                                 ),
                               ),
@@ -676,10 +686,17 @@ class _CreateTagDialogState extends State<_CreateTagDialog> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = GranaTokens.of(context);
     final isDark = scheme.brightness == Brightness.dark;
     final accentFg = isDark
-        ? const Color(0xFFFFB596)
-        : const Color(0xFF9B2C00);
+        ? scheme.onPrimaryContainer
+        : (tokens.highContrast ? scheme.primary : tokens.essencial);
+    final submitBg = tokens.highContrast || isDark
+        ? scheme.primary
+        : tokens.essencial;
+    final submitFg = tokens.highContrast || isDark
+        ? scheme.onPrimary
+        : granaOnAccentColor(context);
     return AlertDialog(
       title: const Text('Nova tag'),
       content: SingleChildScrollView(
@@ -787,8 +804,8 @@ class _CreateTagDialogState extends State<_CreateTagDialog> {
           key: const Key('submit_create_tag'),
           style: FilledButton.styleFrom(
             minimumSize: const Size(48, 48),
-            backgroundColor: const Color(0xFFB53808),
-            foregroundColor: Colors.white,
+            backgroundColor: submitBg,
+            foregroundColor: submitFg,
           ),
           onPressed: _submit,
           child: const Text('Criar tag'),
