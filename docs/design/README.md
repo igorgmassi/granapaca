@@ -28,11 +28,9 @@ O ponto de partida é o [briefing original](00-briefing.md). Onde o briefing e a
 
 ## Como colaborar
 
-Enquanto o PR #6 está aberto, o design mora na branch `docs/design-system`, e não na `main`.
-
 1. Faça um fork do repositório.
-2. Crie a sua branch a partir da `docs/design-system`, por exemplo `design/telas-b`.
-3. Abra o PR para a `docs/design-system`, e não para a `main`. Uma parte por PR fica mais fácil de revisar.
+2. Crie a sua branch a partir da `main`, por exemplo `design/telas-b`.
+3. Abra o PR para a `main`. Uma parte por PR fica mais fácil de revisar.
 
 **Para não pisar no trabalho da Paçoca:**
 
