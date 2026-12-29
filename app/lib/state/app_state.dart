@@ -210,6 +210,7 @@ class AppState extends ChangeNotifier {
     _appLock.onLockoutSessionCleared = _handleLockoutSessionCleared;
     _appLock.onPinConfigured = _handlePinConfigured;
     _appLock.onPinUnlocked = _handlePinUnlocked;
+    _appLock.onPinUnlockAsync = _handlePinUnlockAsync;
     _appLock.onBiometricUnlocked = _handleBiometricUnlocked;
     _appLock.onLockDisabled = _handleLockDisabled;
     _appLock.onLocked = _handleAppLocked;
@@ -288,7 +289,7 @@ class AppState extends ChangeNotifier {
   final AppLockController _appLock;
   LocalVaultStore? _primaryVault;
   LocalVaultStore? _ownedDefaultVault;
-  Future<void> Function(String pin)? _vaultPinUnlockHandler;
+  Future<bool> Function(String pin)? _vaultPinUnlockHandler;
   Future<void> Function({required bool serverOnly})? _vaultWipeHandler;
 
   /// Active single source of truth for native SQLCipher persistence, or `null`
@@ -316,7 +317,7 @@ class AppState extends ChangeNotifier {
   }
 
   void registerVaultLifecycle({
-    required Future<void> Function(String pin) onPinUnlock,
+    required Future<bool> Function(String pin) onPinUnlock,
     required Future<void> Function({required bool serverOnly}) onWipe,
   }) {
     _vaultPinUnlockHandler = onPinUnlock;
@@ -324,7 +325,7 @@ class AppState extends ChangeNotifier {
   }
 
   void clearVaultLifecycle({
-    required Future<void> Function(String pin) onPinUnlock,
+    required Future<bool> Function(String pin) onPinUnlock,
     required Future<void> Function({required bool serverOnly}) onWipe,
   }) {
     if (identical(_vaultPinUnlockHandler, onPinUnlock)) {
@@ -351,6 +352,7 @@ class AppState extends ChangeNotifier {
   String? _lastPersistenceError;
   bool _hasLocalVault = false;
   bool _serverMemoryClearedOnLock = false;
+  bool _localMemoryClearedOnLock = false;
   bool _disposed = false;
   Future<int>? _ongoingOutboxFlush;
   final Map<int, String> _txIdToUuid = {};

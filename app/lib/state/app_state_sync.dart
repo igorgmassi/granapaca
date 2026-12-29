@@ -417,6 +417,7 @@ extension _AppStateSync on AppState {
     _mode = AppMode.demo;
     _isOffline = false;
     _serverMemoryClearedOnLock = false;
+    _localMemoryClearedOnLock = false;
     _authTokens = null;
     _apiClient.setTokens(null);
     _activeSessions = const [];
@@ -782,7 +783,10 @@ extension _AppStateSync on AppState {
   }
 
   /// RF-21: loads the last synced encrypted snapshot for the configured server.
-  Future<bool> _restoreFromEncryptedCacheImpl({bool markOffline = true}) async {
+  Future<bool> _restoreFromEncryptedCacheImpl({
+    bool markOffline = true,
+    int? expectedUnlockEpoch,
+  }) async {
     final url = _serverUrl;
     if (url == null || url.isEmpty) return false;
     try {
@@ -793,6 +797,12 @@ extension _AppStateSync on AppState {
       final snapshot = vault != null
           ? await vault.loadSnapshot(url)
           : await _encryptedCache.loadSnapshot(expectedServerUrl: url);
+      if (_disposed ||
+          (expectedUnlockEpoch != null
+              ? expectedUnlockEpoch != _appLock.unlockEpoch
+              : _appLock.isLocked)) {
+        return false;
+      }
       if (snapshot == null) return false;
 
       _mode = AppMode.server;

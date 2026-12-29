@@ -87,6 +87,7 @@ extension _AppStateSecurity on AppState {
     _activeSessions = const [];
     _isOffline = false;
     _serverMemoryClearedOnLock = false;
+    _localMemoryClearedOnLock = false;
     _syncCursor = null;
     _lastSyncedAt = null;
     _serverConnections = [];
@@ -160,6 +161,40 @@ extension _AppStateSecurity on AppState {
     _recompute();
   }
 
+  void _clearInMemoryLocalDataForLock() {
+    _serverConnections = [];
+    _syncedCardBills = const [];
+    _rules.clear();
+    _adjustments.clear();
+    _splitsByTxId.clear();
+    _outbox.clear();
+    _budgets.clear();
+    _goals.clear();
+    _spendingAlertRules.clear();
+    _assistantSuggestions.clear();
+    _assistantMessages.clear();
+    _aiProviderConfig = const AiProviderConfig();
+    _aiProviderPresets = const [];
+    _profileAnswers = const ProfileAnswers();
+    _receiptConsentAccepted = false;
+    _clearWaves1To3TransientState();
+    _alerts = const [];
+    _historyFilter = const TxFilter();
+    _spendingBankId = null;
+    _spendingAccountId = null;
+    _lastSyncedAt = null;
+    _syncCursor = null;
+    _lastMutationError = null;
+    _lastPersistenceError = null;
+    _dataset = Dataset(
+      banks: const [],
+      accounts: const [],
+      transactions: const [],
+      today: DateTime.now(),
+    );
+    _recompute();
+  }
+
   void _handleLockoutSessionCleared() {
     _clearServerSessionData();
     if (_serverUrl != null && _serverUrl!.trim().isNotEmpty) {
@@ -197,11 +232,36 @@ extension _AppStateSecurity on AppState {
     if (vault != null) {
       await vault.protectWithPin(pin, iterations: _appLock.hashIterations);
       _encryptedCache.lockInMemory();
-      return;
+    } else {
+      await _encryptedCache.protectWithPin(
+        pin,
+        iterations: _appLock.hashIterations,
+      );
     }
-    await _encryptedCache.protectWithPin(
+    if (_mode == AppMode.localDevice && !_localMemoryClearedOnLock) {
+      await _persistLocalDeviceIfNeeded();
+    }
+  }
+
+  Future<bool> _handlePinUnlockAsync(String pin) async {
+    final shouldRestoreServer =
+        _mode == AppMode.server &&
+        (_serverMemoryClearedOnLock ||
+            (!isAuthenticated &&
+                !_isOffline &&
+                _preferences.readHasActiveServerProfile()));
+    final shouldRestoreLocal =
+        _mode == AppMode.localDevice &&
+        (_localMemoryClearedOnLock || !_hasExplicitDataset);
+    if (shouldRestoreServer || shouldRestoreLocal) {
+      _isRestoringOfflineCache = true;
+    }
+    return _completePinUnlock(
       pin,
-      iterations: _appLock.hashIterations,
+      shouldRestoreServer: shouldRestoreServer,
+      shouldRestoreLocal: shouldRestoreLocal,
+      attemptEpoch: _appLock.unlockEpoch,
+      relockOnFailure: false,
     );
   }
 
@@ -213,7 +273,8 @@ extension _AppStateSecurity on AppState {
                 !_isOffline &&
                 _preferences.readHasActiveServerProfile()));
     final shouldRestoreLocal =
-        _mode == AppMode.localDevice && !_hasExplicitDataset;
+        _mode == AppMode.localDevice &&
+        (_localMemoryClearedOnLock || !_hasExplicitDataset);
     if (shouldRestoreServer || shouldRestoreLocal) {
       _isRestoringOfflineCache = true;
     }
@@ -222,44 +283,125 @@ extension _AppStateSecurity on AppState {
         pin,
         shouldRestoreServer: shouldRestoreServer,
         shouldRestoreLocal: shouldRestoreLocal,
+        attemptEpoch: _appLock.unlockEpoch,
+        relockOnFailure: true,
       ),
     );
   }
 
-  Future<void> _completePinUnlock(
+  Future<bool> _completePinUnlock(
     String pin, {
     required bool shouldRestoreServer,
     required bool shouldRestoreLocal,
+    required int attemptEpoch,
+    required bool relockOnFailure,
   }) async {
+    void failClosed(String notice) {
+      _appLock.forceLockAfterUnlockFailure(
+        notice: notice,
+        expectedEpoch: attemptEpoch,
+      );
+    }
+
     try {
       final vault = _primaryVault;
-      final cacheUnlocked = vault != null
-          ? await vault.unlockWithPin(pin)
-          : await _encryptedCache.unlockWithPin(pin);
-      if (!cacheUnlocked || _appLock.isLocked) return;
-      if (shouldRestoreServer) {
+      final requiresWrappedKey =
+          (_hasLocalVault || _mode == AppMode.localDevice) &&
+          _appLock.isEnabled &&
+          _appLock.hasPin;
+      if (requiresWrappedKey) {
+        final bool hasWrapped;
+        try {
+          hasWrapped = await _hasPinWrappedKey();
+        } catch (_) {
+          failClosed(
+            'Não foi possível ler ou decifrar a chave do cofre local. '
+            'O app permaneceu bloqueado por segurança.',
+          );
+          return false;
+        }
+        if (_disposed || attemptEpoch != _appLock.unlockEpoch) return false;
+        if (!hasWrapped) {
+          failClosed(
+            'A chave protegida do cofre local está ausente ou indisponível. '
+            'O app permaneceu bloqueado por segurança.',
+          );
+          return false;
+        }
+      }
+
+      final bool cacheUnlocked;
+      try {
+        cacheUnlocked = vault != null
+            ? await vault.unlockWithPin(pin)
+            : await _encryptedCache.unlockWithPin(pin);
+      } catch (_) {
+        failClosed(
+          'Não foi possível ler ou decifrar a chave do cofre local. '
+          'O app permaneceu bloqueado por segurança.',
+        );
+        return false;
+      }
+      if (_disposed || attemptEpoch != _appLock.unlockEpoch) return false;
+      if (!cacheUnlocked) {
+        failClosed(
+          'Chave do cofre local inválida ou corrompida. '
+          'O app permaneceu bloqueado por segurança.',
+        );
+        return false;
+      }
+      if (relockOnFailure && _appLock.isLocked) return false;
+      if (shouldRestoreServer && _mode == AppMode.server) {
         final url = _serverUrl;
         if (url != null && url.isNotEmpty) {
           await _migrateLegacyVaultIfNeeded(url, pin: pin);
         }
-        if (_appLock.isLocked) return;
+        if (_disposed || attemptEpoch != _appLock.unlockEpoch) return false;
       } else if (shouldRestoreLocal && _mode == AppMode.localDevice) {
         await _migrateLegacyVaultIfNeeded(
           AppState.localDeviceNamespace,
           pin: pin,
         );
-        if (_appLock.isLocked) return;
+        if (_disposed || attemptEpoch != _appLock.unlockEpoch) return false;
       }
-      await (_vaultPinUnlockHandler?.call(pin) ?? Future<void>.value());
-      if (_appLock.isLocked) return;
-      if (shouldRestoreServer) {
+      if (relockOnFailure && _appLock.isLocked) return false;
+      final bool vaultHandlerOk;
+      try {
+        vaultHandlerOk = await (_vaultPinUnlockHandler?.call(pin) ??
+            Future<bool>.value(true));
+      } catch (_) {
+        failClosed(
+          'Falha ao reabrir o cofre local protegido por PIN. '
+          'O app permaneceu bloqueado por segurança.',
+        );
+        return false;
+      }
+      if (_disposed || attemptEpoch != _appLock.unlockEpoch) return false;
+      if (!vaultHandlerOk) {
+        failClosed(
+          'Falha ao validar a chave do cofre local. '
+          'O app permaneceu bloqueado por segurança.',
+        );
+        return false;
+      }
+      if (relockOnFailure && _appLock.isLocked) return false;
+      if (shouldRestoreServer && _mode == AppMode.server) {
         _serverMemoryClearedOnLock = false;
         if (!isAuthenticated && !_isOffline) {
-          await restoreFromEncryptedCache(markOffline: true);
+          await _restoreFromEncryptedCacheImpl(
+            markOffline: true,
+            expectedUnlockEpoch: attemptEpoch,
+          );
         }
       } else if (shouldRestoreLocal && _mode == AppMode.localDevice) {
-        await restoreLocalDeviceFromCache();
+        final restored = await _restoreLocalDeviceFromCacheImpl(
+          expectedUnlockEpoch: attemptEpoch,
+        );
+        if (restored) {
+          _localMemoryClearedOnLock = false;
+        }
       }
+      return true;
     } finally {
       if (_isRestoringOfflineCache) {
         _isRestoringOfflineCache = false;
@@ -276,7 +418,8 @@ extension _AppStateSecurity on AppState {
                 !_isOffline &&
                 _preferences.readHasActiveServerProfile()));
     final shouldRestoreLocal =
-        _mode == AppMode.localDevice && !_hasExplicitDataset;
+        _mode == AppMode.localDevice &&
+        (_localMemoryClearedOnLock || !_hasExplicitDataset);
     if (shouldRestoreServer || shouldRestoreLocal) {
       _isRestoringOfflineCache = true;
       unawaited(
@@ -292,19 +435,36 @@ extension _AppStateSecurity on AppState {
     required bool shouldRestoreServer,
     required bool shouldRestoreLocal,
   }) async {
+    final attemptEpoch = _appLock.unlockEpoch;
     try {
-      if (await _hasPinWrappedKey() && !_hasUnlockedVaultKeyInMemory()) {
+      final bool hasWrapped;
+      try {
+        hasWrapped = await _hasPinWrappedKey();
+      } catch (_) {
+        _appLock.forceLockAfterUnlockFailure(
+          notice:
+              'Não foi possível verificar a chave do cofre local. '
+              'O app foi mantido bloqueado por segurança.',
+          expectedEpoch: attemptEpoch,
+        );
+        return;
+      }
+      if (_disposed || attemptEpoch != _appLock.unlockEpoch) return;
+      if (hasWrapped && !_hasUnlockedVaultKeyInMemory()) {
         _appLock.lockNow();
         return;
       }
-      if (_appLock.isLocked) return;
-      if (shouldRestoreServer) {
+      if (_disposed || _appLock.isLocked) return;
+      if (shouldRestoreServer && _mode == AppMode.server) {
         _serverMemoryClearedOnLock = false;
         if (!isAuthenticated && !_isOffline) {
           await restoreFromEncryptedCache(markOffline: true);
         }
       } else if (shouldRestoreLocal && _mode == AppMode.localDevice) {
-        await restoreLocalDeviceFromCache();
+        final restored = await restoreLocalDeviceFromCache();
+        if (restored) {
+          _localMemoryClearedOnLock = false;
+        }
       }
     } finally {
       if (_isRestoringOfflineCache) {
@@ -332,6 +492,9 @@ extension _AppStateSecurity on AppState {
     if (_mode == AppMode.server) {
       _serverMemoryClearedOnLock = true;
       _clearInMemoryServerDataForLock();
+    } else if (_mode == AppMode.localDevice) {
+      _localMemoryClearedOnLock = true;
+      _clearInMemoryLocalDataForLock();
     }
   }
 
@@ -415,6 +578,7 @@ extension _AppStateSecurity on AppState {
     _mode = AppMode.localDevice;
     _isOffline = false;
     _serverMemoryClearedOnLock = false;
+    _localMemoryClearedOnLock = false;
     _authTokens = null;
     _apiClient.setTokens(null);
     _serverInfo = null;
@@ -495,7 +659,9 @@ extension _AppStateSecurity on AppState {
 
   /// Restores the encrypted local-device workspace saved under
   /// [localDeviceNamespace] on startup or restart.
-  Future<bool> _restoreLocalDeviceFromCacheImpl() async {
+  Future<bool> _restoreLocalDeviceFromCacheImpl({
+    int? expectedUnlockEpoch,
+  }) async {
     try {
       final vault = _primaryVault;
       if (vault != null) {
@@ -506,10 +672,17 @@ extension _AppStateSecurity on AppState {
           : await _encryptedCache.loadSnapshot(
               expectedServerUrl: AppState.localDeviceNamespace,
             );
+      if (_disposed ||
+          (expectedUnlockEpoch != null
+              ? expectedUnlockEpoch != _appLock.unlockEpoch
+              : _appLock.isLocked)) {
+        return false;
+      }
       if (snapshot == null) return false;
 
       _hasLocalVault = true;
       _mode = AppMode.localDevice;
+      _localMemoryClearedOnLock = false;
       _isOffline = false;
       _simulateNoConnections = false;
       _dataset = snapshot.toDataset();

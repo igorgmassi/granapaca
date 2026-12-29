@@ -68,6 +68,11 @@ class AppLockController extends ChangeNotifier {
   /// unwrap its DEK and restore offline data.
   void Function(String pin)? onPinUnlocked;
 
+  /// Optional async vault-unlock hook awaited BEFORE transitioning
+  /// [isLocked] to `false` in [verifyPinAsync], eliminating any frame where
+  /// protected screens are exposed before the DEK unwrap succeeds.
+  Future<bool> Function(String pin)? onPinUnlockAsync;
+
   /// Invoked after successful OS biometric unlock.
   VoidCallback? onBiometricUnlocked;
 
@@ -96,12 +101,14 @@ class AppLockController extends ChangeNotifier {
   bool _pinConfigCorrupted = false;
   bool _disposed = false;
   int _biometricRequestId = 0;
+  int _unlockEpoch = 0;
   Duration _inactivityTimeout;
   String? _pinHash;
   int _failedAttempts = 0;
   int _lockoutRounds = 0;
   DateTime? _cooldownUntil;
   DateTime? _backgroundedAt;
+  String? _unlockErrorNotice;
 
   bool get isEnabled => _isEnabled;
   bool get isLocked => _isLocked;
@@ -110,6 +117,8 @@ class AppLockController extends ChangeNotifier {
   bool get biometricAvailable => _biometricAvailable;
   bool get requiresPinToUnlock => _pinRequiredForVault;
   bool get pinConfigCorrupted => _pinConfigCorrupted;
+  String? get unlockErrorNotice => _unlockErrorNotice;
+  int get unlockEpoch => _unlockEpoch;
   bool get canUseBiometrics =>
       _biometricEnabled &&
       _biometricAvailable &&
@@ -237,6 +246,7 @@ class AppLockController extends ChangeNotifier {
   /// `preferences.json`), preventing silent bypass into an unlocked app.
   void forceLockForCorruptedConfig() {
     cancelPendingBiometric();
+    _unlockEpoch++;
     _isEnabled = true;
     _isLocked = true;
     _lockedOut = true;
@@ -244,7 +254,32 @@ class AppLockController extends ChangeNotifier {
     _pinRequiredForVault = true;
     _biometricEnabled = false;
     _pinHash = null;
+    _unlockErrorNotice = null;
     notifyListeners();
+  }
+
+  /// Re-locks the app fail-closed when vault key unwrapping fails after the
+  /// PIN hash matched (for example, corrupted, missing, or desynchronized
+  /// `wrapped_dek.enc`).
+  void forceLockAfterUnlockFailure({String? notice, int? expectedEpoch}) {
+    if (_disposed || !_isEnabled || !hasPin) return;
+    if (expectedEpoch != null && expectedEpoch != _unlockEpoch) return;
+    cancelPendingBiometric();
+    _unlockEpoch++;
+    _isLocked = true;
+    _pinRequiredForVault = true;
+    _unlockErrorNotice =
+        notice ??
+        'Não foi possível destravar o cofre local protegido por PIN. '
+            'O app foi mantido bloqueado por segurança.';
+    onLocked?.call();
+    _safeNotifyListeners();
+  }
+
+  void clearUnlockErrorNotice() {
+    if (_unlockErrorNotice == null) return;
+    _unlockErrorNotice = null;
+    _safeNotifyListeners();
   }
 
   /// Validates and configures a 6-digit PIN hashed with a fresh random salt.
@@ -261,6 +296,7 @@ class AppLockController extends ChangeNotifier {
       _biometricAvailable = false;
     }
     if (_disposed) return;
+    _unlockEpoch++;
     _pinHash = _hashPin(pin);
     _isEnabled = true;
     _biometricEnabled = enableBiometric && _biometricAvailable;
@@ -270,6 +306,7 @@ class AppLockController extends ChangeNotifier {
     _lockedOut = false;
     _pinConfigCorrupted = false;
     _pinRequiredForVault = false;
+    _unlockErrorNotice = null;
     _isLocked = false;
     _backgroundedAt = null;
     await _persistConfigAsync();
@@ -282,6 +319,7 @@ class AppLockController extends ChangeNotifier {
     cancelPendingBiometric();
     await onLockDisabled?.call();
     if (_disposed) return;
+    _unlockEpoch++;
     _isEnabled = false;
     _isLocked = false;
     _biometricEnabled = false;
@@ -292,6 +330,7 @@ class AppLockController extends ChangeNotifier {
     _lockedOut = false;
     _pinConfigCorrupted = false;
     _pinRequiredForVault = false;
+    _unlockErrorNotice = null;
     _backgroundedAt = null;
     await _persistConfigAsync();
     _safeNotifyListeners();
@@ -302,6 +341,7 @@ class AppLockController extends ChangeNotifier {
   /// never transiently written to disk.
   Future<void> resetAndDisable() async {
     cancelPendingBiometric();
+    _unlockEpoch++;
     _isEnabled = false;
     _isLocked = false;
     _biometricEnabled = false;
@@ -312,6 +352,7 @@ class AppLockController extends ChangeNotifier {
     _lockedOut = false;
     _pinConfigCorrupted = false;
     _pinRequiredForVault = false;
+    _unlockErrorNotice = null;
     _backgroundedAt = null;
     await _preferencesStore?.writeAppLockConfig(null);
     _safeNotifyListeners();
@@ -351,6 +392,7 @@ class AppLockController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _unlockEpoch++;
     cancelPendingBiometric();
     super.dispose();
   }
@@ -364,6 +406,7 @@ class AppLockController extends ChangeNotifier {
   void lockNow() {
     if (!_isEnabled || (!hasPin && !_pinConfigCorrupted)) return;
     cancelPendingBiometric();
+    _unlockEpoch++;
     _isLocked = true;
     _lockedOut = false;
     onLocked?.call();
@@ -424,12 +467,14 @@ class AppLockController extends ChangeNotifier {
 
     if (_matchesHash(pin, stored)) {
       cancelPendingBiometric();
+      _unlockEpoch++;
       _failedAttempts = 0;
       _lockoutRounds = 0;
       _cooldownUntil = null;
       _isLocked = false;
       _lockedOut = false;
       _pinRequiredForVault = false;
+      _unlockErrorNotice = null;
       // Transparently upgrade legacy unversioned hashes to versioned PBKDF2.
       if (!stored.startsWith('v1:')) {
         _pinHash = _hashPin(pin);
@@ -477,6 +522,66 @@ class AppLockController extends ChangeNotifier {
     _persistConfig();
     notifyListeners();
     return false;
+  }
+
+  /// Verifies [pin] and awaits [onPinUnlockAsync] BEFORE exposing unlocked
+  /// screens, keeping [isLocked] `true` if vault unwrapping fails or throws.
+  Future<bool> verifyPinAsync(String pin) async {
+    final stored = _pinHash;
+    if (_disposed ||
+        _pinConfigCorrupted ||
+        stored == null ||
+        !isValidPinFormat(pin)) {
+      return false;
+    }
+    if (isInCooldown) {
+      notifyListeners();
+      return false;
+    }
+    final asyncUnlock = onPinUnlockAsync;
+    if (asyncUnlock == null) {
+      return verifyPin(pin);
+    }
+    if (_matchesHash(pin, stored)) {
+      cancelPendingBiometric();
+      final attemptEpoch = ++_unlockEpoch;
+      bool unlocked;
+      try {
+        unlocked = await asyncUnlock(pin);
+      } catch (_) {
+        unlocked = false;
+      }
+      if (_disposed || !_isEnabled || !hasPin || attemptEpoch != _unlockEpoch) {
+        return false;
+      }
+      if (!unlocked) {
+        _isLocked = true;
+        _pinRequiredForVault = true;
+        _unlockErrorNotice ??=
+            'Não foi possível destravar o cofre local protegido por PIN. '
+            'O app foi mantido bloqueado por segurança.';
+        onLocked?.call();
+        _safeNotifyListeners();
+        return false;
+      }
+      _failedAttempts = 0;
+      _lockoutRounds = 0;
+      _cooldownUntil = null;
+      _isLocked = false;
+      _lockedOut = false;
+      _pinRequiredForVault = false;
+      _unlockErrorNotice = null;
+      if (!stored.startsWith('v1:')) {
+        _pinHash = _hashPin(pin);
+      }
+      await _persistConfigAsync();
+      if (_disposed || attemptEpoch != _unlockEpoch) {
+        return false;
+      }
+      _safeNotifyListeners();
+      return true;
+    }
+    return verifyPin(pin);
   }
 
   /// Attempts biometric unlock; any non-success outcome (or a locked PIN-wrapped
@@ -547,6 +652,7 @@ class AppLockController extends ChangeNotifier {
       _cooldownUntil = null;
       _isLocked = false;
       _lockedOut = false;
+      _unlockErrorNotice = null;
       await _persistConfigAsync();
       if (_disposed || requestId != _biometricRequestId) {
         return BiometricAuthResult.cancelled;

@@ -233,14 +233,16 @@ class VaultAndSharedController extends ChangeNotifier {
     _wasLocked = nowLocked;
   }
 
-  Future<void> _handlePinUnlocked(String pin) async {
-    if (_disposed) return;
+  Future<bool> _handlePinUnlocked(String pin) async {
+    if (_disposed) return false;
     final unlocked = localVaultStore.hasUnlockedSession
         ? true
         : await localVaultStore.unlockWithPin(pin);
-    if (unlocked && !_disposed && !state.appLock.isLocked) {
+    if (!unlocked) return false;
+    if (!_disposed && !state.appLock.isLocked) {
       await ensureHydrated(force: true);
     }
+    return true;
   }
 
   Future<void> _handleWipeRequested({required bool serverOnly}) async {
