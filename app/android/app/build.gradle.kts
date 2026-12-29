@@ -62,6 +62,10 @@ android {
                 allowDebugSigning -> signingConfigs.getByName("debug")
                 else -> null
             }
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
