@@ -12,6 +12,7 @@ using GranaPaCa.Modules.Keyring;
 using GranaPaCa.Modules.Planning;
 using GranaPaCa.Modules.Receipts;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.HttpOverrides;
 using Npgsql;
 
@@ -58,6 +59,9 @@ public sealed class Program
         });
         builder.Services.AddOptions<ForwardedHeadersOptions>()
             .Configure<IConfiguration>(ConfigureForwardedHeaders);
+        builder.Services.AddCors();
+        builder.Services.AddOptions<CorsOptions>()
+            .Configure<IConfiguration>(ConfigureCors);
         builder.Services.AddOpenApi();
 
         builder.Services.AddKeyringModule(builder.Configuration);
@@ -113,6 +117,12 @@ public sealed class Program
         });
         app.UseExceptionHandler();
         app.UseStatusCodePages();
+
+        var allowedCorsOrigins = ResolveAllowedCorsOrigins(app.Configuration);
+        if (allowedCorsOrigins.Length > 0)
+        {
+            app.UseCors(ConfiguredCorsPolicyName);
+        }
 
         app.Use(async (context, next) =>
         {
@@ -184,6 +194,61 @@ public sealed class Program
         }
 
         return false;
+    }
+
+    internal const string ConfiguredCorsPolicyName = "ConfiguredOrigins";
+
+    internal static void ConfigureCors(CorsOptions options, IConfiguration configuration)
+    {
+        var allowedOrigins = ResolveAllowedCorsOrigins(configuration);
+        if (allowedOrigins.Length == 0)
+        {
+            return;
+        }
+
+        options.AddPolicy(ConfiguredCorsPolicyName, policy =>
+        {
+            policy.WithOrigins(allowedOrigins)
+                .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+                .WithHeaders("Authorization", "Content-Type", "Accept")
+                .WithExposedHeaders("Content-Disposition")
+                .AllowCredentials();
+        });
+    }
+
+    internal static string[] ResolveAllowedCorsOrigins(IConfiguration configuration)
+    {
+        var normalized = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawEntry in ReadConfiguredEntries(configuration, "Cors:AllowedOrigins"))
+        {
+            if (rawEntry.Contains('*', StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Cors:AllowedOrigins does not permit wildcard origins.");
+            }
+
+            if (!Uri.TryCreate(rawEntry, UriKind.Absolute, out var uri) ||
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(uri.Host) ||
+                !string.IsNullOrEmpty(uri.UserInfo) ||
+                !string.IsNullOrEmpty(uri.Query) ||
+                !string.IsNullOrEmpty(uri.Fragment) ||
+                (!string.IsNullOrEmpty(uri.AbsolutePath) && !string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException(
+                    "Cors:AllowedOrigins entries must be valid HTTPS origins without path, query, fragment, or userinfo.");
+            }
+
+            var origin = uri.GetLeftPart(UriPartial.Authority);
+            if (seen.Add(origin))
+            {
+                normalized.Add(origin);
+            }
+        }
+
+        return [.. normalized];
     }
 
     internal static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, IConfiguration configuration)
