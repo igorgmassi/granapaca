@@ -1319,4 +1319,7 @@ class AppScope extends InheritedNotifier<AppState> {
     assert(scope != null, 'AppScope not found in widget tree');
     return scope!.notifier!;
   }
+
+  static AppState? readMaybe(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<AppScope>()?.notifier;
 }

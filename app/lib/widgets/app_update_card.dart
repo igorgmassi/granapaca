@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_build_info.dart';
+import '../security/app_lock.dart';
 import '../services/apk_installer.dart';
 import '../services/app_update_service.dart';
+import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 
 AppUpdateRelease _officialLatestReleasePointer() {
@@ -40,11 +42,13 @@ class AppUpdateCard extends StatefulWidget {
     super.key,
     this.updateService,
     this.apkInstaller,
+    this.appLock,
     this.isWebOverride,
   });
 
   final AppUpdateService? updateService;
   final ApkInstaller? apkInstaller;
+  final AppLockController? appLock;
   final bool? isWebOverride;
 
   @override
@@ -58,6 +62,8 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
   late bool _ownsApkInstaller;
 
   ApkDownloadCancelToken? _cancelToken;
+  ExternalActivityToken? _activeInstallToken;
+  ExternalActivityToken? _activePermissionToken;
   bool _checking = false;
   bool _downloading = false;
   bool _openingLink = false;
@@ -71,6 +77,16 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
   bool get _isWeb => widget.isWebOverride ?? kIsWeb;
 
   bool get _canInstallDirectly => !_isWeb && _apkInstaller.canInstallDirectly;
+
+  AppLockController? _resolveAppLock() =>
+      widget.appLock ?? AppScope.readMaybe(context)?.appLock;
+
+  void _releasePendingExternalTokens() {
+    _activeInstallToken?.release(revokeGrace: true);
+    _activeInstallToken = null;
+    _activePermissionToken?.release(revokeGrace: true);
+    _activePermissionToken = null;
+  }
 
   @override
   void initState() {
@@ -106,6 +122,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
       _installResult = null;
       _cancelToken?.cancel();
       _cancelToken = null;
+      _releasePendingExternalTokens();
       if (_ownsApkInstaller) {
         _apkInstaller.dispose();
       }
@@ -121,6 +138,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
     _linkGeneration++;
     _cancelToken?.cancel();
     _cancelToken = null;
+    _releasePendingExternalTokens();
     if (_ownsUpdateService) {
       _updateService.dispose();
     }
@@ -152,27 +170,44 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
     final token = ApkDownloadCancelToken();
     final generation = ++_downloadGeneration;
     _cancelToken = token;
+    final lockToken = _resolveAppLock()?.acquireExternalActivity(
+      ExternalActivityScope.apkInstaller,
+    );
+    _activeInstallToken?.release(revokeGrace: true);
+    _activeInstallToken = lockToken;
     setState(() {
       _downloading = true;
       _progress = const ApkDownloadProgress(receivedBytes: 0);
       _installResult = null;
     });
 
-    final result = await _apkInstaller.downloadAndInstall(
-      release,
-      cancelToken: token,
-      onProgress: (progress) {
-        if (!mounted || generation != _downloadGeneration || token.isCancelled) {
-          return;
-        }
-        setState(() {
-          _progress = progress;
-        });
-      },
-    );
-
-    if (identical(_cancelToken, token)) {
-      _cancelToken = null;
+    ApkInstallResult? result;
+    try {
+      result = await _apkInstaller.downloadAndInstall(
+        release,
+        cancelToken: token,
+        onProgress: (progress) {
+          if (!mounted ||
+              generation != _downloadGeneration ||
+              token.isCancelled) {
+            return;
+          }
+          setState(() {
+            _progress = progress;
+          });
+        },
+      );
+      if (result.status == ApkInstallStatus.installerLaunched) {
+        lockToken?.retainForExternalLaunch();
+      }
+    } finally {
+      lockToken?.release(revokeGrace: true);
+      if (identical(_activeInstallToken, lockToken)) {
+        _activeInstallToken = null;
+      }
+      if (identical(_cancelToken, token)) {
+        _cancelToken = null;
+      }
     }
     if (!mounted || generation != _downloadGeneration) return;
     setState(() {
@@ -208,7 +243,23 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
 
   Future<void> _openPermissionSettings() async {
     final generation = _downloadGeneration;
-    final opened = await _apkInstaller.openInstallPermissionSettings();
+    final lockToken = _resolveAppLock()?.acquireExternalActivity(
+      ExternalActivityScope.installPermissionSettings,
+    );
+    _activePermissionToken?.release(revokeGrace: true);
+    _activePermissionToken = lockToken;
+    var opened = false;
+    try {
+      opened = await _apkInstaller.openInstallPermissionSettings();
+      if (opened) {
+        lockToken?.retainForExternalLaunch();
+      }
+    } finally {
+      lockToken?.release(revokeGrace: true);
+      if (identical(_activePermissionToken, lockToken)) {
+        _activePermissionToken = null;
+      }
+    }
     if (!mounted || generation != _downloadGeneration) return;
     if (!opened) {
       ScaffoldMessenger.of(context).showSnackBar(
