@@ -31,6 +31,14 @@ class _AppLockScreenState extends State<AppLockScreen> {
   bool get _isLocalOnlyMode =>
       widget.controller.isLocalOnlyMode?.call() ?? false;
 
+  @override
+  void dispose() {
+    if (_biometricBusy) {
+      widget.controller.cancelPendingBiometric();
+    }
+    super.dispose();
+  }
+
   void _appendDigit(String digit) {
     if (widget.controller.isInCooldown) return;
     if (_digits.length >= AppLockController.pinLength) return;
@@ -266,7 +274,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                       showBiometric:
                           widget.controller.canUseBiometrics &&
                           !widget.controller.isInCooldown,
-                      onBiometric: _tryBiometric,
+                      onBiometric: _biometricBusy ? null : _tryBiometric,
                     ),
 
                     if (widget.controller.canUseBiometrics &&
@@ -404,7 +412,7 @@ class _PinKeypad extends StatelessWidget {
   final ValueChanged<String> onDigit;
   final VoidCallback onBackspace;
   final bool showBiometric;
-  final VoidCallback onBiometric;
+  final VoidCallback? onBiometric;
 
   Widget _digitButton(BuildContext context, String digit) {
     final scheme = Theme.of(context).colorScheme;
