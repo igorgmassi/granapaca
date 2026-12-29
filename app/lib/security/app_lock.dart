@@ -6,31 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/preferences_store_base.dart';
 import '../storage/pure_crypto.dart';
+import 'biometric_authenticator.dart';
 
-/// Outcome of an OS biometric unlock prompt.
-enum BiometricAuthResult { authenticated, cancelled, unavailable, failed }
-
-/// Injectable biometric verification contract so native OS authenticators and
-/// deterministic tests share the exact same interface without third-party
-/// native plugins (RF-04).
-abstract class BiometricAuthenticator {
-  Future<bool> isAvailable();
-
-  Future<BiometricAuthResult> authenticate({required String localizedReason});
-}
-
-/// Safe cross-platform default when device biometrics are unavailable.
-class UnavailableBiometricAuthenticator implements BiometricAuthenticator {
-  const UnavailableBiometricAuthenticator();
-
-  @override
-  Future<bool> isAvailable() async => false;
-
-  @override
-  Future<BiometricAuthResult> authenticate({
-    required String localizedReason,
-  }) async => BiometricAuthResult.unavailable;
-}
+export 'biometric_auth_base.dart';
 
 /// Manages local app lock state: 6-digit PIN (stored ONLY as salted
 /// PBKDF2-HMAC-SHA256 hash), optional biometric hook with automatic fallback
@@ -52,7 +30,7 @@ class AppLockController extends ChangeNotifier {
     this._inactivityTimeout = defaultInactivityTimeout,
     this._hashIterations = defaultHashIterations,
   }) : _biometricAuthenticator =
-           biometricAuthenticator ?? const UnavailableBiometricAuthenticator(),
+           biometricAuthenticator ?? createDefaultBiometricAuthenticator(),
        _clock = clock ?? DateTime.now {
     if (_hashIterations < 1) {
       throw ArgumentError.value(
@@ -117,6 +95,7 @@ class AppLockController extends ChangeNotifier {
   bool _pinRequiredForVault = false;
   bool _pinConfigCorrupted = false;
   bool _disposed = false;
+  int _biometricRequestId = 0;
   Duration _inactivityTimeout;
   String? _pinHash;
   int _failedAttempts = 0;
@@ -244,17 +223,20 @@ class AppLockController extends ChangeNotifier {
     } catch (_) {
       _biometricAvailable = false;
     }
+    if (_disposed) return;
     await _refreshPinRequiredForVault();
+    if (_disposed) return;
     if (_isEnabled && (hasPin || _pinConfigCorrupted)) {
       _isLocked = true;
     }
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   /// Forces a fail-closed locked state when a PIN-wrapped vault key exists on
   /// disk but `AppLockConfig` is missing or unreadable (e.g. corrupt
   /// `preferences.json`), preventing silent bypass into an unlocked app.
   void forceLockForCorruptedConfig() {
+    cancelPendingBiometric();
     _isEnabled = true;
     _isLocked = true;
     _lockedOut = true;
@@ -278,6 +260,7 @@ class AppLockController extends ChangeNotifier {
     } catch (_) {
       _biometricAvailable = false;
     }
+    if (_disposed) return;
     _pinHash = _hashPin(pin);
     _isEnabled = true;
     _biometricEnabled = enableBiometric && _biometricAvailable;
@@ -291,12 +274,14 @@ class AppLockController extends ChangeNotifier {
     _backgroundedAt = null;
     await _persistConfigAsync();
     await onPinConfigured?.call(pin);
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   /// Disables app lock and clears stored PIN hash after unwrapping vault key.
   Future<void> disableLock() async {
+    cancelPendingBiometric();
     await onLockDisabled?.call();
+    if (_disposed) return;
     _isEnabled = false;
     _isLocked = false;
     _biometricEnabled = false;
@@ -309,13 +294,14 @@ class AppLockController extends ChangeNotifier {
     _pinRequiredForVault = false;
     _backgroundedAt = null;
     await _persistConfigAsync();
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   /// Clears lock state and persisted config without invoking [onLockDisabled].
   /// Used on explicit logout or full vault wipe so an unwrapped device key is
   /// never transiently written to disk.
   Future<void> resetAndDisable() async {
+    cancelPendingBiometric();
     _isEnabled = false;
     _isLocked = false;
     _biometricEnabled = false;
@@ -328,7 +314,7 @@ class AppLockController extends ChangeNotifier {
     _pinRequiredForVault = false;
     _backgroundedAt = null;
     await _preferencesStore?.writeAppLockConfig(null);
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   void setInactivityTimeout(Duration timeout) {
@@ -344,14 +330,28 @@ class AppLockController extends ChangeNotifier {
     } catch (_) {
       _biometricAvailable = false;
     }
+    if (_disposed) return;
     _biometricEnabled = enabled && _biometricAvailable;
+    if (!_biometricEnabled) {
+      cancelPendingBiometric();
+    }
     await _persistConfigAsync();
-    notifyListeners();
+    _safeNotifyListeners();
+  }
+
+  /// Aborts any active biometric prompt so stale OS callbacks are ignored.
+  void cancelPendingBiometric() {
+    _biometricRequestId++;
+    final auth = _biometricAuthenticator;
+    if (auth is CancellableBiometricAuthenticator) {
+      auth.cancel();
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    cancelPendingBiometric();
     super.dispose();
   }
 
@@ -363,6 +363,7 @@ class AppLockController extends ChangeNotifier {
 
   void lockNow() {
     if (!_isEnabled || (!hasPin && !_pinConfigCorrupted)) return;
+    cancelPendingBiometric();
     _isLocked = true;
     _lockedOut = false;
     onLocked?.call();
@@ -388,6 +389,7 @@ class AppLockController extends ChangeNotifier {
         final since = _backgroundedAt;
         _backgroundedAt = null;
         if (since != null && _clock().difference(since) >= _inactivityTimeout) {
+          cancelPendingBiometric();
           _isLocked = true;
           onLocked?.call();
           unawaited(
@@ -421,6 +423,7 @@ class AppLockController extends ChangeNotifier {
     }
 
     if (_matchesHash(pin, stored)) {
+      cancelPendingBiometric();
       _failedAttempts = 0;
       _lockoutRounds = 0;
       _cooldownUntil = null;
@@ -439,6 +442,7 @@ class AppLockController extends ChangeNotifier {
 
     _failedAttempts++;
     if (_failedAttempts >= maxFailedAttempts) {
+      cancelPendingBiometric();
       final localOnly = isLocalOnlyMode?.call() ?? false;
       if (localOnly) {
         _lockedOut = true;
@@ -479,18 +483,23 @@ class AppLockController extends ChangeNotifier {
   /// vault key on cold start) leaves the screen locked so the user falls back
   /// smoothly to PIN entry.
   Future<BiometricAuthResult> tryBiometricUnlock() async {
+    if (_disposed) return BiometricAuthResult.cancelled;
     if (!_isLocked) return BiometricAuthResult.authenticated;
     if (_pinConfigCorrupted) {
-      notifyListeners();
+      _safeNotifyListeners();
       return BiometricAuthResult.unavailable;
     }
     if (isInCooldown) {
-      notifyListeners();
+      _safeNotifyListeners();
       return BiometricAuthResult.failed;
     }
+    final requestId = ++_biometricRequestId;
     await _refreshPinRequiredForVault();
+    if (_disposed || requestId != _biometricRequestId || !_isLocked) {
+      return BiometricAuthResult.cancelled;
+    }
     if (_pinRequiredForVault) {
-      notifyListeners();
+      _safeNotifyListeners();
       return BiometricAuthResult.unavailable;
     }
     try {
@@ -498,22 +507,52 @@ class AppLockController extends ChangeNotifier {
     } catch (_) {
       _biometricAvailable = false;
     }
+    if (_disposed || requestId != _biometricRequestId || !_isLocked) {
+      return BiometricAuthResult.cancelled;
+    }
     if (!_biometricEnabled || !_biometricAvailable) {
-      notifyListeners();
+      _safeNotifyListeners();
       return BiometricAuthResult.unavailable;
     }
-    final result = await _biometricAuthenticator.authenticate(
-      localizedReason: 'Desbloqueie o GranaPaCá para acessar suas finanças',
-    );
+    final BiometricAuthResult result;
+    try {
+      result = await _biometricAuthenticator.authenticate(
+        localizedReason: 'Desbloqueie o GranaPaCá para acessar suas finanças',
+      );
+    } catch (_) {
+      return BiometricAuthResult.failed;
+    }
+    if (_disposed || requestId != _biometricRequestId || !_isLocked) {
+      return BiometricAuthResult.cancelled;
+    }
     if (result == BiometricAuthResult.authenticated) {
+      if (_pinConfigCorrupted || !_biometricEnabled) {
+        _safeNotifyListeners();
+        return BiometricAuthResult.unavailable;
+      }
+      if (isInCooldown) {
+        _safeNotifyListeners();
+        return BiometricAuthResult.failed;
+      }
+      await _refreshPinRequiredForVault();
+      if (_disposed || requestId != _biometricRequestId || !_isLocked) {
+        return BiometricAuthResult.cancelled;
+      }
+      if (_pinRequiredForVault) {
+        _safeNotifyListeners();
+        return BiometricAuthResult.unavailable;
+      }
       _failedAttempts = 0;
       _lockoutRounds = 0;
       _cooldownUntil = null;
       _isLocked = false;
       _lockedOut = false;
       await _persistConfigAsync();
+      if (_disposed || requestId != _biometricRequestId) {
+        return BiometricAuthResult.cancelled;
+      }
       onBiometricUnlocked?.call();
-      notifyListeners();
+      _safeNotifyListeners();
     }
     return result;
   }

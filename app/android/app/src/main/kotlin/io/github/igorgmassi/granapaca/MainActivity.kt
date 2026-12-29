@@ -9,6 +9,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var nfceQrScannerHandler: NfceQrScannerHandler? = null
     private var fileTransferHandler: NativeFileTransferHandler? = null
+    private var biometricAuthHandler: NativeBiometricAuthHandler? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,9 +21,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         nfceQrScannerHandler?.onDestroy()
         fileTransferHandler?.onDestroy()
+        biometricAuthHandler?.onDestroy()
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         nfceQrScannerHandler = NfceQrScannerHandler(this, messenger)
         fileTransferHandler = NativeFileTransferHandler(this, messenger)
+        biometricAuthHandler = NativeBiometricAuthHandler(this, messenger)
     }
 
     @Suppress("DEPRECATION")
@@ -54,6 +57,8 @@ class MainActivity : FlutterActivity() {
         nfceQrScannerHandler = null
         fileTransferHandler?.onDestroy()
         fileTransferHandler = null
+        biometricAuthHandler?.onDestroy()
+        biometricAuthHandler = null
         super.onDestroy()
     }
 }

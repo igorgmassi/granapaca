@@ -5,6 +5,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var nfceQrScannerPlugin: NfceQrScannerPlugin?
   private var fileTransferPlugin: NativeFileTransferPlugin?
+  private var biometricAuthPlugin: NativeBiometricAuthPlugin?
 
   override func application(
     _ application: UIApplication,
@@ -20,6 +21,9 @@ import UIKit
     }
     if let fileRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeFileTransferPlugin") {
       fileTransferPlugin = NativeFileTransferPlugin(messenger: fileRegistrar.messenger())
+    }
+    if let bioRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeBiometricAuthPlugin") {
+      biometricAuthPlugin = NativeBiometricAuthPlugin(messenger: bioRegistrar.messenger())
     }
   }
 }

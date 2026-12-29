@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>O GranaPaCá usa a câmera apenas para ler o QR Code das suas notas fiscais (NFC-e). Nenhuma imagem é salva ou enviada.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>O GranaPaCá usa o Face ID ou Touch ID apenas para desbloquear o acesso ao app neste aparelho. O fallback por PIN continua sempre disponível.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
