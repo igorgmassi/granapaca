@@ -28,21 +28,26 @@ android {
         versionName = flutter.versionName
     }
 
-    signingConfigs {
-        val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-        val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-        val keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-        val keyPasswordEnv = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-        val hasReleaseKeystore =
-            keystorePath != null &&
-                keystorePassword != null &&
-                keyAliasEnv != null &&
-                keyPasswordEnv != null &&
-                file(keystorePath).isFile
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPasswordEnv = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val missingKeystoreVars = buildList {
+        if (keystorePath == null) add("ANDROID_KEYSTORE_PATH")
+        if (keystorePassword == null) add("ANDROID_KEYSTORE_PASSWORD")
+        if (keyAliasEnv == null) add("ANDROID_KEY_ALIAS")
+        if (keyPasswordEnv == null) add("ANDROID_KEY_PASSWORD")
+    }
+    val keystoreFile = keystorePath?.let { file(it) }
+    val hasReleaseKeystore = missingKeystoreVars.isEmpty() && keystoreFile?.isFile == true
+    val allowDebugSigning =
+        (project.findProperty("allowDebugSigning") as? String)
+            ?.equals("true", ignoreCase = true) == true
 
+    signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
-                storeFile = file(keystorePath!!)
+                storeFile = keystoreFile
                 storePassword = keystorePassword
                 keyAlias = keyAliasEnv
                 keyPassword = keyPasswordEnv
@@ -52,8 +57,36 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                allowDebugSigning -> signingConfigs.getByName("debug")
+                else -> null
+            }
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        val runsReleasePackaging = allTasks.any { task ->
+            task.project == project &&
+                task.name.contains("Release", ignoreCase = false) &&
+                (task.name.startsWith("assemble") ||
+                    task.name.startsWith("bundle") ||
+                    task.name.startsWith("package") ||
+                    task.name.startsWith("sign") ||
+                    task.name.startsWith("validateSigning"))
+        }
+        if (runsReleasePackaging && !hasReleaseKeystore && !allowDebugSigning) {
+            val reason = if (missingKeystoreVars.isNotEmpty()) {
+                "Missing required environment variable(s): ${missingKeystoreVars.joinToString(", ")}."
+            } else {
+                "ANDROID_KEYSTORE_PATH does not point to an existing file."
+            }
+            throw GradleException(
+                "Android release signing is required. $reason " +
+                    "Configure ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+                    "ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD, or pass " +
+                    "-PallowDebugSigning=true explicitly for non-production verification builds.",
+            )
         }
     }
 }

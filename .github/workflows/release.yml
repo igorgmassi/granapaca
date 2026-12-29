@@ -190,15 +190,30 @@ jobs:
 
       - run: flutter pub get --enforce-lockfile
 
-      - name: Configure optional Android release keystore
+      - name: Configure Android release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            keystore_file="${RUNNER_TEMP}/granapaca-release.jks"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_file"
-            echo "ANDROID_KEYSTORE_PATH=${keystore_file}" >> "$GITHUB_ENV"
+          missing=""
+          if [ -z "$(printf '%s' "${ANDROID_KEYSTORE_BASE64:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEYSTORE_BASE64"; fi
+          if [ -z "$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEYSTORE_PASSWORD"; fi
+          if [ -z "$(printf '%s' "${ANDROID_KEY_ALIAS:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEY_ALIAS"; fi
+          if [ -z "$(printf '%s' "${ANDROID_KEY_PASSWORD:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEY_PASSWORD"; fi
+          if [ -n "$missing" ]; then
+            echo "ERROR: Android release signing secrets are required. Missing:${missing}."
+            exit 1
           fi
+          keystore_file="${RUNNER_TEMP}/granapaca-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_file"
+          chmod 600 "$keystore_file"
+          if [ ! -s "$keystore_file" ]; then
+            echo "ERROR: Decoded Android release keystore file is empty."
+            exit 1
+          fi
+          echo "ANDROID_KEYSTORE_PATH=${keystore_file}" >> "$GITHUB_ENV"
 
       - name: Build release APK
         env:
