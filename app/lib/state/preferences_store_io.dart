@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../storage/cache_storage_io.dart';
 import 'preferences_store_base.dart';
 
 /// File-backed preferences store for desktop and mobile platforms.
@@ -128,15 +129,6 @@ class FilePreferencesStore implements PreferencesStore {
     }
   }
 
-  Future<void> _chmodIfPosix(String mode, String path) async {
-    if (Platform.isWindows) return;
-    try {
-      await Process.run('chmod', [mode, path]);
-    } catch (_) {
-      // Best-effort POSIX permission hardening.
-    }
-  }
-
   Future<void> _save() {
     final payload = jsonEncode({
       'hideValues': _hideValues,
@@ -166,15 +158,20 @@ class FilePreferencesStore implements PreferencesStore {
 
   Future<void> _writeAtomically(String payload) async {
     try {
-      await file.parent.create(recursive: true);
-      await _chmodIfPosix('700', file.parent.path);
+      await ensurePrivateDirectoryPosix(file.parent, throwOnError: true);
       final tmp = File('${file.path}.tmp');
-      await tmp.create(recursive: true);
-      await _chmodIfPosix('600', tmp.path);
+      await createPrivateTempFilePosix(tmp, throwOnError: true);
       await tmp.writeAsString(payload, flush: true);
-      await _chmodIfPosix('600', tmp.path);
       await tmp.rename(file.path);
-      await _chmodIfPosix('600', file.path);
+      if (!Platform.isWindows && !Platform.isIOS) {
+        final chmodResult = await Process.run('chmod', ['600', file.path]);
+        if (chmodResult.exitCode != 0) {
+          throw FileSystemException(
+            'Unable to enforce mode 0600 on preferences file.',
+            file.path,
+          );
+        }
+      }
       _loadFailed = false;
     } catch (_) {
       // Ignore write failures on restricted sandboxes.

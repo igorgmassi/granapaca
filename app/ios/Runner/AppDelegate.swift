@@ -7,6 +7,7 @@ import UIKit
   private var fileTransferPlugin: NativeFileTransferPlugin?
   private var biometricAuthPlugin: NativeBiometricAuthPlugin?
   private var localNotificationsPlugin: NativeLocalNotificationsPlugin?
+  private var secureKeystorePlugin: NativeKeystorePlugin?
 
   override func application(
     _ application: UIApplication,
@@ -28,6 +29,9 @@ import UIKit
     }
     if let notifRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeLocalNotificationsPlugin") {
       localNotificationsPlugin = NativeLocalNotificationsPlugin(messenger: notifRegistrar.messenger())
+    }
+    if let keystoreRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeKeystorePlugin") {
+      secureKeystorePlugin = NativeKeystorePlugin(messenger: keystoreRegistrar.messenger())
     }
   }
 }

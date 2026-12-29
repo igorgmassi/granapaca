@@ -13,6 +13,7 @@ class MainActivity : FlutterActivity() {
     private var localNotificationsHandler: NativeLocalNotificationsHandler? = null
     private var sensitiveClipboardHandler: SensitiveClipboardHandler? = null
     private var apkInstallerHandler: ApkInstallerHandler? = null
+    private var secureKeystoreHandler: NativeKeystoreHandler? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +29,7 @@ class MainActivity : FlutterActivity() {
         localNotificationsHandler?.onDestroy()
         sensitiveClipboardHandler?.onDestroy()
         apkInstallerHandler?.onDestroy()
+        secureKeystoreHandler?.onDestroy()
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         nfceQrScannerHandler = NfceQrScannerHandler(this, messenger)
         fileTransferHandler = NativeFileTransferHandler(this, messenger)
@@ -35,6 +37,7 @@ class MainActivity : FlutterActivity() {
         localNotificationsHandler = NativeLocalNotificationsHandler(this, messenger)
         sensitiveClipboardHandler = SensitiveClipboardHandler(this, messenger)
         apkInstallerHandler = ApkInstallerHandler(this, messenger)
+        secureKeystoreHandler = NativeKeystoreHandler(this, messenger)
     }
 
     @Suppress("DEPRECATION")
@@ -77,6 +80,8 @@ class MainActivity : FlutterActivity() {
         sensitiveClipboardHandler = null
         apkInstallerHandler?.onDestroy()
         apkInstallerHandler = null
+        secureKeystoreHandler?.onDestroy()
+        secureKeystoreHandler = null
         super.onDestroy()
     }
 }
