@@ -466,7 +466,7 @@ internal sealed class ReceiptsService(
             var tx = await FindTransactionAsync(householdId, request.TransactionId.Value, issuedOn: null, cancellationToken);
             if (tx is null)
             {
-                return (StatusCodes.Status400BadRequest, "transaction_not_found", "Transação não encontrada para este domicílio.", null);
+                return (StatusCodes.Status404NotFound, "transaction_not_found", "Transação não encontrada para este domicílio.", null);
             }
         }
 
@@ -864,7 +864,7 @@ internal sealed class ReceiptsService(
         return estimatedBytes > MaxFileSizeBytes;
     }
 
-    public async Task<(int StatusCode, string? Error, ApplyReceiptSplitsResponse? Data)> ApplySplitsAsync(
+    public async Task<(int StatusCode, string? ErrorCode, string? Error, ApplyReceiptSplitsResponse? Data)> ApplySplitsAsync(
         Guid householdId,
         Guid receiptId,
         ApplyReceiptSplitsRequest? request,
@@ -893,13 +893,13 @@ internal sealed class ReceiptsService(
 
         if (receipt is null)
         {
-            return (404, "Comprovante não encontrado.", null);
+            return (StatusCodes.Status404NotFound, "receipt_not_found", "Comprovante não encontrado.", null);
         }
 
         var transactionId = request?.TransactionId ?? receipt.TransactionId;
         if (!transactionId.HasValue || transactionId.Value == Guid.Empty)
         {
-            return (400, "Informe o identificador da transação para aplicar a divisão.", null);
+            return (StatusCodes.Status400BadRequest, "invalid_receipt_splits", "Informe o identificador da transação para aplicar a divisão.", null);
         }
 
         var items = (await connection.QueryAsync<ReceiptItemRow>(new CommandDefinition(
@@ -922,30 +922,30 @@ internal sealed class ReceiptsService(
 
         if (items.Count == 0)
         {
-            return (400, "Este comprovante não possui itens detalhados para dividir a transação.", null);
+            return (StatusCodes.Status400BadRequest, "invalid_receipt_splits", "Este comprovante não possui itens detalhados para dividir a transação.", null);
         }
 
         // Look up the target transaction to align exact cents and sign (RN-24 / ADR-013).
         var tx = await FindTransactionAsync(householdId, transactionId.Value, receipt.IssuedOn, cancellationToken);
         if (tx is null)
         {
-            return (404, "Transação não encontrada.", null);
+            return (StatusCodes.Status404NotFound, "transaction_not_found", "Transação não encontrada.", null);
         }
 
         if (tx.AmountCents == long.MinValue)
         {
-            return (400, "O valor da transação excede o limite numérico suportado.", null);
+            return (StatusCodes.Status400BadRequest, "invalid_receipt_splits", "O valor da transação excede o limite numérico suportado.", null);
         }
 
         var targetMagnitude = Math.Abs(tx.AmountCents);
         if (targetMagnitude <= 0)
         {
-            return (400, "O valor da transação precisa ser diferente de zero para aplicar a divisão.", null);
+            return (StatusCodes.Status400BadRequest, "invalid_receipt_splits", "O valor da transação precisa ser diferente de zero para aplicar a divisão.", null);
         }
 
         if (!TryAllocateExactCents(items, targetMagnitude, out var allocatedMagnitudes, out var allocationError))
         {
-            return (400, allocationError ?? "Os valores dos itens excedem o limite numérico suportado para divisão.", null);
+            return (StatusCodes.Status400BadRequest, "invalid_receipt_splits", allocationError ?? "Os valores dos itens excedem o limite numérico suportado para divisão.", null);
         }
 
         var sign = Math.Sign(tx.AmountCents);
@@ -959,7 +959,7 @@ internal sealed class ReceiptsService(
 
         if (!ok)
         {
-            return (400, splitError ?? "Não foi possível aplicar a divisão na transação.", null);
+            return (StatusCodes.Status400BadRequest, "invalid_receipt_splits", splitError ?? "Não foi possível aplicar a divisão na transação.", null);
         }
 
         var appliedSplits = signedSplits;
@@ -980,7 +980,7 @@ internal sealed class ReceiptsService(
             .Select(s => new AppliedReceiptSplitDto(s.Description, s.AmountCents, s.Category, s.Essentiality))
             .ToList();
 
-        return (200, null, new ApplyReceiptSplitsResponse(
+        return (StatusCodes.Status200OK, null, null, new ApplyReceiptSplitsResponse(
             receiptId,
             transactionId.Value,
             appliedDtos.Count,

@@ -320,10 +320,26 @@ public sealed class Wave7NegativeDoETests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, nfceResp.StatusCode);
         var nfceReceiptIdA = (await nfceResp.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await clientA.PostAsJsonAsync($"/api/v1/receipts/{nfceReceiptIdA}/apply-splits", new
+        var missingReceiptResp = await clientA.PostAsJsonAsync($"/api/v1/receipts/{Guid.CreateVersion7()}/apply-splits", new
+        {
+            transactionId = cashTxA
+        }, Ct);
+        Assert.Equal(HttpStatusCode.NotFound, missingReceiptResp.StatusCode);
+        await AssertProblemCodeAndTitleAsync(missingReceiptResp, "receipt_not_found", "Comprovante não encontrado");
+
+        var missingTxResp = await clientA.PostAsJsonAsync($"/api/v1/receipts/{nfceReceiptIdA}/apply-splits", new
         {
             transactionId = Guid.CreateVersion7()
-        }, Ct)).StatusCode);
+        }, Ct);
+        Assert.Equal(HttpStatusCode.NotFound, missingTxResp.StatusCode);
+        await AssertProblemCodeAndTitleAsync(missingTxResp, "transaction_not_found", "Transação não encontrada");
+
+        var otherHouseholdTxResp = await clientA.PostAsJsonAsync($"/api/v1/receipts/{nfceReceiptIdA}/apply-splits", new
+        {
+            transactionId = cashTxB
+        }, Ct);
+        Assert.Equal(HttpStatusCode.NotFound, otherHouseholdTxResp.StatusCode);
+        await AssertProblemCodeAndTitleAsync(otherHouseholdTxResp, "transaction_not_found", "Transação não encontrada");
 
         Assert.Equal(HttpStatusCode.BadRequest, (await clientB.PostAsJsonAsync("/api/v1/receipts", new
         {
@@ -332,18 +348,22 @@ public sealed class Wave7NegativeDoETests : IAsyncLifetime
             contentType = "application/pdf",
             contentBase64 = pdfBase64
         }, Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await clientB.PostAsJsonAsync("/api/v1/receipts/nfce/parse", new
+        var parseMissingTxResp = await clientB.PostAsJsonAsync("/api/v1/receipts/nfce/parse", new
         {
             xml = SampleNfceXml,
             transactionId = cashTxA,
             save = false
-        }, Ct)).StatusCode);
+        }, Ct);
+        Assert.Equal(HttpStatusCode.NotFound, parseMissingTxResp.StatusCode);
+        await AssertProblemCodeAndTitleAsync(parseMissingTxResp, "transaction_not_found", "Transação não encontrada");
         Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync($"/api/v1/receipts/{nfceReceiptIdA}/download", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/v1/receipts/{nfceReceiptIdA}", Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PostAsJsonAsync($"/api/v1/receipts/{nfceReceiptIdA}/apply-splits", new
+        var otherHouseholdReceiptResp = await clientB.PostAsJsonAsync($"/api/v1/receipts/{nfceReceiptIdA}/apply-splits", new
         {
             transactionId = cashTxB
-        }, Ct)).StatusCode);
+        }, Ct);
+        Assert.Equal(HttpStatusCode.NotFound, otherHouseholdReceiptResp.StatusCode);
+        await AssertProblemCodeAndTitleAsync(otherHouseholdReceiptResp, "receipt_not_found", "Comprovante não encontrado");
 
         var receiptsB = await clientB.GetFromJsonAsync<JsonElement>("/api/v1/receipts", Ct);
         Assert.Equal(0, receiptsB.GetProperty("items").GetArrayLength());
@@ -567,6 +587,17 @@ public sealed class Wave7NegativeDoETests : IAsyncLifetime
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         Assert.Equal(expectedCode, body.GetProperty("code").GetString());
+    }
+
+    private static async Task AssertProblemCodeAndTitleAsync(
+        HttpResponseMessage response,
+        string expectedCode,
+        string expectedTitle)
+    {
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(expectedCode, body.GetProperty("code").GetString());
+        Assert.Equal(expectedTitle, body.GetProperty("title").GetString());
     }
 
     private async Task<(HttpClient Client, Guid HouseholdId)> CreatePrimaryHouseholdClientAsync()
