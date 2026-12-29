@@ -562,6 +562,10 @@ public sealed class Ord0002BackendCoreTests
         Assert.Contains(";\"1200,00\"\r\n", csvText, StringComparison.Ordinal);
 
         var html = BankingIrpfAndCorrectionsService.BuildIrpfHtml(dossier, "10/12/2026 às 16:00");
+        Assert.Contains(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
+            html,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("<script>alert(1)</script>", html, StringComparison.Ordinal);
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html, StringComparison.Ordinal);
     }
@@ -742,8 +746,23 @@ public sealed class Ord0002BackendCoreIntegrationTests(ApiFactory api) : IClassF
         var csvResp = await client.GetAsync("/api/v1/export/irpf.csv?year=2026", ct);
         Assert.Equal(HttpStatusCode.OK, csvResp.StatusCode);
 
+        var unauthHtmlResp = await api.CreateClient().GetAsync("/api/v1/export/irpf.html?year=2026", ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthHtmlResp.StatusCode);
+
+        var badYearResp = await client.GetAsync("/api/v1/export/irpf.html?year=1800", ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badYearResp.StatusCode);
+
         var htmlResp = await client.GetAsync("/api/v1/export/irpf.html?year=2026", ct);
         Assert.Equal(HttpStatusCode.OK, htmlResp.StatusCode);
+        Assert.True(htmlResp.Headers.TryGetValues("Content-Security-Policy", out var irpfCspValues));
+        Assert.Equal(
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            string.Join(", ", irpfCspValues));
+        var irpfHtmlBody = await htmlResp.Content.ReadAsStringAsync(ct);
+        Assert.Contains(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
+            irpfHtmlBody,
+            StringComparison.Ordinal);
     }
 
     private async Task<HttpClient> CreateAuthenticatedClientAsync(CancellationToken ct)
