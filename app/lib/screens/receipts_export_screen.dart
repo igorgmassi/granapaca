@@ -8,6 +8,7 @@ import '../finance/irpf_nfce_engine.dart';
 import '../finance/model.dart';
 import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
+import '../security/app_lock.dart';
 import '../security/sensitive_clipboard.dart';
 import '../state/app_state.dart';
 import '../storage/encrypted_cache.dart';
@@ -38,6 +39,9 @@ class ReceiptsExportScreen extends StatefulWidget {
 }
 
 class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
+  ExternalActivityToken? _activeNfceScanToken;
+  static bool _isFileSaveCancelled(Object error) =>
+      error is FileTransferException && error.code == 'save_cancelled';
   static const String _sampleNfceXml = '''
 <NFe>
   <infNFe Id="NFe32260300000000000000650010000001231000000123">
@@ -147,9 +151,12 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       _serverReceiptsError = null;
     });
     try {
-      final picked = await fileTransferDriver.pickFile(
-        allowedExtensions: const ['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.xml'],
-        maxBytes: maxReceiptFileBytes,
+      final picked = await state.appLock.runWithExternalActivity(
+        ExternalActivityScope.filePicker,
+        () => fileTransferDriver.pickFile(
+          allowedExtensions: const ['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.xml'],
+          maxBytes: maxReceiptFileBytes,
+        ),
       );
       if (picked == null || !mounted) return;
       validateFileExtension(
@@ -215,10 +222,14 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
         fallbackContentType: receipt.contentType,
       );
       if (!mounted) return;
-      final saved = await fileTransferDriver.saveBytes(
-        fileName: file.fileName,
-        bytes: file.bytes,
-        mimeType: file.contentType,
+      final saved = await state.appLock.runWithExternalActivity(
+        ExternalActivityScope.fileSave,
+        () => fileTransferDriver.saveBytes(
+          fileName: file.fileName,
+          bytes: file.bytes,
+          mimeType: file.contentType,
+        ),
+        preserveReturnGraceOnError: _isFileSaveCancelled,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -498,6 +509,8 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     if (_scanningNfceQr) {
       nfceQrScanner.cancelActiveScan();
     }
+    _activeNfceScanToken?.release(revokeGrace: true);
+    _activeNfceScanToken = null;
     _nfceController.dispose();
     super.dispose();
   }
@@ -508,6 +521,11 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
       _scanningNfceQr = true;
       _nfceScannerNotice = null;
     });
+    final scanToken = state.appLock.acquireExternalActivity(
+      ExternalActivityScope.nfceCamera,
+    );
+    _activeNfceScanToken = scanToken;
+    var revokeGrace = false;
     try {
       final result = await nfceQrScanner.scan(context);
       if (!mounted || _submittingServer) return;
@@ -547,7 +565,14 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                 result.message ?? nfceQrScanner.unsupportedReason;
           });
       }
+    } catch (_) {
+      revokeGrace = true;
+      rethrow;
     } finally {
+      scanToken.release(revokeGrace: revokeGrace);
+      if (identical(_activeNfceScanToken, scanToken)) {
+        _activeNfceScanToken = null;
+      }
       if (mounted) setState(() => _scanningNfceQr = false);
     }
   }
@@ -807,11 +832,22 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
     final fileName = _exportFileName ?? 'granapaca-export.txt';
     final mimeType = _exportMimeType ?? inferMimeTypeFromFileName(fileName);
     try {
-      final result = await saveTextFile(
-        fileName: fileName,
-        content: content,
-        mimeType: mimeType,
-      );
+      final appLock = AppScope.readMaybe(context)?.appLock;
+      final result = appLock != null
+          ? await appLock.runWithExternalActivity(
+              ExternalActivityScope.fileSave,
+              () => saveTextFile(
+                fileName: fileName,
+                content: content,
+                mimeType: mimeType,
+              ),
+              preserveReturnGraceOnError: _isFileSaveCancelled,
+            )
+          : await saveTextFile(
+              fileName: fileName,
+              content: content,
+              mimeType: mimeType,
+            );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(describeFileSaveSuccess(result))),
@@ -1763,9 +1799,12 @@ class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
   Future<void> _pickBackupFile() async {
     setState(() => _error = null);
     try {
-      final picked = await fileTransferDriver.pickFile(
-        allowedExtensions: const ['.json'],
-        maxBytes: maxStatementFileBytes,
+      final picked = await widget.state.appLock.runWithExternalActivity(
+        ExternalActivityScope.filePicker,
+        () => fileTransferDriver.pickFile(
+          allowedExtensions: const ['.json'],
+          maxBytes: maxStatementFileBytes,
+        ),
       );
       if (picked == null || !mounted) return;
       validateFileExtension(picked.fileName, const ['.json']);
@@ -1934,9 +1973,12 @@ class _StatementImportDialogState extends State<_StatementImportDialog> {
   Future<void> _pickStatementFile(String fallbackAccountId) async {
     setState(() => _error = null);
     try {
-      final picked = await fileTransferDriver.pickFile(
-        allowedExtensions: const ['.ofx', '.csv', '.txt'],
-        maxBytes: maxStatementFileBytes,
+      final picked = await widget.state.appLock.runWithExternalActivity(
+        ExternalActivityScope.filePicker,
+        () => fileTransferDriver.pickFile(
+          allowedExtensions: const ['.ofx', '.csv', '.txt'],
+          maxBytes: maxStatementFileBytes,
+        ),
       );
       if (picked == null || !mounted) return;
       validateFileExtension(picked.fileName, const ['.ofx', '.csv', '.txt']);

@@ -5,6 +5,7 @@ import '../finance/planning_queries.dart' show parseBrlToCents;
 import '../finance/queries.dart' show formatFullDate, formatMonthYear;
 import '../finance/shared_expenses.dart';
 import '../finance/taxonomy.dart';
+import '../security/app_lock.dart';
 import '../security/sensitive_clipboard.dart';
 import '../services/apk_installer.dart';
 import '../services/app_update_service.dart';
@@ -2530,11 +2531,24 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
       _savedNotice = null;
     });
     try {
-      final result = await saveTextFile(
-        fileName: 'granapaca-backup-$dateTag.gpaca',
-        content: armored,
-        mimeType: 'application/octet-stream',
-      );
+      final appLock = AppScope.readMaybe(context)?.appLock;
+      final result = appLock != null
+          ? await appLock.runWithExternalActivity(
+              ExternalActivityScope.fileSave,
+              () => saveTextFile(
+                fileName: 'granapaca-backup-$dateTag.gpaca',
+                content: armored,
+                mimeType: 'application/octet-stream',
+              ),
+              preserveReturnGraceOnError: (error) =>
+                  error is FileTransferException &&
+                  error.code == 'save_cancelled',
+            )
+          : await saveTextFile(
+              fileName: 'granapaca-backup-$dateTag.gpaca',
+              content: armored,
+              mimeType: 'application/octet-stream',
+            );
       if (!mounted) return;
       final message = describeFileSaveSuccess(result);
       setState(() => _savedNotice = message);
@@ -2679,10 +2693,19 @@ class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
   Future<void> _pickGpacaFile() async {
     setState(() => _error = null);
     try {
-      final picked = await fileTransferDriver.pickFile(
-        allowedExtensions: const ['.gpaca'],
-        maxBytes: maxGpacaBackupBytes,
-      );
+      final appLock = AppScope.readMaybe(context)?.appLock;
+      final picked = appLock != null
+          ? await appLock.runWithExternalActivity(
+              ExternalActivityScope.filePicker,
+              () => fileTransferDriver.pickFile(
+                allowedExtensions: const ['.gpaca'],
+                maxBytes: maxGpacaBackupBytes,
+              ),
+            )
+          : await fileTransferDriver.pickFile(
+              allowedExtensions: const ['.gpaca'],
+              maxBytes: maxGpacaBackupBytes,
+            );
       if (picked == null || !mounted) return;
       validateFileExtension(picked.fileName, const ['.gpaca']);
       validateFileSize(picked.bytes.length, maxGpacaBackupBytes);

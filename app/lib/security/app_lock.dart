@@ -10,6 +10,56 @@ import 'biometric_authenticator.dart';
 
 export 'biometric_auth_base.dart';
 
+enum ExternalActivityScope {
+  nfceCamera,
+  filePicker,
+  fileSave,
+  apkInstaller,
+  installPermissionSettings,
+}
+
+class ExternalActivityToken {
+  ExternalActivityToken._({
+    required this.scope,
+    required this.expiresAt,
+    required this._onRelease,
+    required this._onRetainForLaunch,
+    bool initiallyReleased = false,
+  }) : _released = initiallyReleased;
+
+  final ExternalActivityScope scope;
+  final DateTime expiresAt;
+  final void Function({required bool revokeGrace}) _onRelease;
+  final void Function() _onRetainForLaunch;
+  bool _released;
+
+  bool get isReleased => _released;
+
+  void release({bool revokeGrace = false}) {
+    if (_released) return;
+    _released = true;
+    _onRelease(revokeGrace: revokeGrace);
+  }
+
+  void retainForExternalLaunch() {
+    if (_released) return;
+    _released = true;
+    _onRetainForLaunch();
+  }
+}
+
+class _ExternalActivityEntry {
+  const _ExternalActivityEntry({
+    required this.id,
+    required this.scope,
+    required this.expiresAt,
+  });
+
+  final int id;
+  final ExternalActivityScope scope;
+  final DateTime expiresAt;
+}
+
 /// Manages local app lock state: 6-digit PIN (stored ONLY as salted
 /// PBKDF2-HMAC-SHA256 hash), optional biometric hook with automatic fallback
 /// to PIN, inactivity timeout (default 2 minutes per RNF-10), and 5-attempt
@@ -48,6 +98,10 @@ class AppLockController extends ChangeNotifier {
   static const int maxFailedAttempts = 5;
   static const Duration defaultInactivityTimeout = Duration(minutes: 2);
   static const Duration maxCooldownDuration = Duration(seconds: 480);
+  static const Duration defaultMaxExternalActivityDuration = Duration(minutes: 5);
+  static const Duration maxExternalActivityDurationCeiling = Duration(minutes: 10);
+  static const Duration defaultReturnGraceDuration = Duration(seconds: 5);
+  static const Duration defaultLaunchPendingWindow = Duration(seconds: 10);
   static const int defaultHashIterations = PureCrypto.defaultPbkdf2Iterations;
   static const int _legacyHashIterations = 5000;
 
@@ -108,6 +162,14 @@ class AppLockController extends ChangeNotifier {
   int _lockoutRounds = 0;
   DateTime? _cooldownUntil;
   DateTime? _backgroundedAt;
+  bool _backgroundedDuringExternalActivity = false;
+  bool _backgroundedForRetainedLaunch = false;
+  DateTime? _backgroundedExternalExpiresAt;
+  DateTime? _returnGraceExpiresAt;
+  DateTime? _launchGraceStartExpiresAt;
+  DateTime? _launchGraceFlowExpiresAt;
+  int _nextExternalActivityId = 0;
+  final Map<int, _ExternalActivityEntry> _activeExternalActivities = {};
   String? _unlockErrorNotice;
 
   bool get isEnabled => _isEnabled;
@@ -140,6 +202,203 @@ class AppLockController extends ChangeNotifier {
   bool get isInCooldown => remainingCooldown > Duration.zero;
   int get remainingAttempts =>
       (maxFailedAttempts - _failedAttempts).clamp(0, maxFailedAttempts);
+
+  int get activeExternalActivityCount {
+    final now = _clock();
+    return _activeExternalActivities.values
+        .where((entry) => now.isBefore(entry.expiresAt))
+        .length;
+  }
+
+  bool get isAutoLockSuspended {
+    final now = _clock();
+    if (_activeExternalActivities.values.any(
+      (entry) => now.isBefore(entry.expiresAt),
+    )) {
+      return true;
+    }
+    final launchStart = _launchGraceStartExpiresAt;
+    if (launchStart != null && now.isBefore(launchStart)) {
+      return true;
+    }
+    final returnGrace = _returnGraceExpiresAt;
+    if (returnGrace != null && now.isBefore(returnGrace)) {
+      return true;
+    }
+    return false;
+  }
+
+  ExternalActivityToken acquireExternalActivity(
+    ExternalActivityScope scope, {
+    Duration maxDuration = defaultMaxExternalActivityDuration,
+  }) {
+    final now = _clock();
+    _pruneExpiredExternalActivities(now);
+    if (_disposed ||
+        !_isEnabled ||
+        _isLocked ||
+        (!hasPin && !_pinConfigCorrupted) ||
+        maxDuration <= Duration.zero) {
+      return ExternalActivityToken._(
+        scope: scope,
+        expiresAt: now,
+        onRelease: ({required bool revokeGrace}) {},
+        onRetainForLaunch: () {},
+        initiallyReleased: true,
+      );
+    }
+    final effectiveDuration = maxDuration > maxExternalActivityDurationCeiling
+        ? maxExternalActivityDurationCeiling
+        : maxDuration;
+    final id = ++_nextExternalActivityId;
+    final expiresAt = now.add(effectiveDuration);
+    _activeExternalActivities[id] = _ExternalActivityEntry(
+      id: id,
+      scope: scope,
+      expiresAt: expiresAt,
+    );
+    return ExternalActivityToken._(
+      scope: scope,
+      expiresAt: expiresAt,
+      onRelease: ({required bool revokeGrace}) =>
+          _releaseExternalActivity(id, revokeGrace: revokeGrace),
+      onRetainForLaunch: () => _retainExternalActivityForLaunch(id),
+    );
+  }
+
+  Future<T> runWithExternalActivity<T>(
+    ExternalActivityScope scope,
+    Future<T> Function() action, {
+    Duration maxDuration = defaultMaxExternalActivityDuration,
+    bool Function(Object error)? preserveReturnGraceOnError,
+  }) async {
+    final token = acquireExternalActivity(scope, maxDuration: maxDuration);
+    var revokeGrace = false;
+    try {
+      return await action();
+    } catch (error) {
+      revokeGrace = !(preserveReturnGraceOnError?.call(error) ?? false);
+      rethrow;
+    } finally {
+      token.release(revokeGrace: revokeGrace);
+    }
+  }
+
+  void _pruneExpiredExternalActivities(DateTime now) {
+    _activeExternalActivities.removeWhere(
+      (_, entry) => !now.isBefore(entry.expiresAt),
+    );
+    final launchStart = _launchGraceStartExpiresAt;
+    if (launchStart != null && !now.isBefore(launchStart)) {
+      _launchGraceStartExpiresAt = null;
+      _launchGraceFlowExpiresAt = null;
+    }
+    final returnGrace = _returnGraceExpiresAt;
+    if (returnGrace != null && !now.isBefore(returnGrace)) {
+      _returnGraceExpiresAt = null;
+    }
+  }
+
+  DateTime? _maxActiveExpiry() {
+    DateTime? latest;
+    for (final entry in _activeExternalActivities.values) {
+      if (latest == null || entry.expiresAt.isAfter(latest)) {
+        latest = entry.expiresAt;
+      }
+    }
+    return latest;
+  }
+
+  void _clearExternalActivities() {
+    _activeExternalActivities.clear();
+    _backgroundedDuringExternalActivity = false;
+    _backgroundedForRetainedLaunch = false;
+    _backgroundedExternalExpiresAt = null;
+    _returnGraceExpiresAt = null;
+    _launchGraceStartExpiresAt = null;
+    _launchGraceFlowExpiresAt = null;
+  }
+
+  void _releaseExternalActivity(int id, {required bool revokeGrace}) {
+    final entry = _activeExternalActivities.remove(id);
+    if (entry == null) return;
+    final now = _clock();
+    _pruneExpiredExternalActivities(now);
+    final hasRemainingActive = _activeExternalActivities.isNotEmpty;
+    if (revokeGrace) {
+      if (!hasRemainingActive && !_backgroundedForRetainedLaunch) {
+        _returnGraceExpiresAt = null;
+        _backgroundedDuringExternalActivity = false;
+        _backgroundedExternalExpiresAt = null;
+      }
+      return;
+    }
+    if (hasRemainingActive) {
+      if (_backgroundedAt != null && _backgroundedDuringExternalActivity) {
+        final remainingMax = _maxActiveExpiry();
+        if (!_backgroundedForRetainedLaunch) {
+          _backgroundedExternalExpiresAt = remainingMax;
+        } else if (remainingMax != null &&
+            (_backgroundedExternalExpiresAt == null ||
+                remainingMax.isAfter(_backgroundedExternalExpiresAt!))) {
+          _backgroundedExternalExpiresAt = remainingMax;
+        }
+      }
+      return;
+    }
+    if (_backgroundedAt != null &&
+        _backgroundedDuringExternalActivity &&
+        !_backgroundedForRetainedLaunch &&
+        now.isBefore(entry.expiresAt)) {
+      final returnWindowEnd = now.add(defaultReturnGraceDuration);
+      _returnGraceExpiresAt = returnWindowEnd.isAfter(entry.expiresAt)
+          ? entry.expiresAt
+          : returnWindowEnd;
+      _backgroundedExternalExpiresAt = entry.expiresAt;
+    }
+  }
+
+  void _retainExternalActivityForLaunch(int id) {
+    final entry = _activeExternalActivities.remove(id);
+    if (entry == null) return;
+    final now = _clock();
+    _pruneExpiredExternalActivities(now);
+    if (_disposed ||
+        !_isEnabled ||
+        _isLocked ||
+        (!hasPin && !_pinConfigCorrupted) ||
+        !now.isBefore(entry.expiresAt)) {
+      if (_activeExternalActivities.isEmpty && !_backgroundedForRetainedLaunch) {
+        _returnGraceExpiresAt = null;
+        _backgroundedDuringExternalActivity = false;
+        _backgroundedExternalExpiresAt = null;
+      }
+      return;
+    }
+    if (_backgroundedAt != null && _backgroundedDuringExternalActivity) {
+      _backgroundedForRetainedLaunch = true;
+      final remainingMax = _maxActiveExpiry();
+      _backgroundedExternalExpiresAt =
+          (remainingMax != null && remainingMax.isAfter(entry.expiresAt))
+          ? remainingMax
+          : entry.expiresAt;
+      _launchGraceStartExpiresAt = null;
+      _launchGraceFlowExpiresAt = null;
+      return;
+    }
+    final startLimit = now.add(defaultLaunchPendingWindow);
+    final cappedStartLimit = startLimit.isAfter(entry.expiresAt)
+        ? entry.expiresAt
+        : startLimit;
+    if (_launchGraceStartExpiresAt == null ||
+        cappedStartLimit.isAfter(_launchGraceStartExpiresAt!)) {
+      _launchGraceStartExpiresAt = cappedStartLimit;
+    }
+    if (_launchGraceFlowExpiresAt == null ||
+        entry.expiresAt.isAfter(_launchGraceFlowExpiresAt!)) {
+      _launchGraceFlowExpiresAt = entry.expiresAt;
+    }
+  }
 
   /// Exposed for security audits/tests verifying that only a salted hash is
   /// ever held in memory or persisted — never the plaintext PIN.
@@ -246,6 +505,7 @@ class AppLockController extends ChangeNotifier {
   /// `preferences.json`), preventing silent bypass into an unlocked app.
   void forceLockForCorruptedConfig() {
     cancelPendingBiometric();
+    _clearExternalActivities();
     _unlockEpoch++;
     _isEnabled = true;
     _isLocked = true;
@@ -265,6 +525,7 @@ class AppLockController extends ChangeNotifier {
     if (_disposed || !_isEnabled || !hasPin) return;
     if (expectedEpoch != null && expectedEpoch != _unlockEpoch) return;
     cancelPendingBiometric();
+    _clearExternalActivities();
     _unlockEpoch++;
     _isLocked = true;
     _pinRequiredForVault = true;
@@ -309,6 +570,7 @@ class AppLockController extends ChangeNotifier {
     _unlockErrorNotice = null;
     _isLocked = false;
     _backgroundedAt = null;
+    _clearExternalActivities();
     await _persistConfigAsync();
     await onPinConfigured?.call(pin);
     _safeNotifyListeners();
@@ -317,6 +579,7 @@ class AppLockController extends ChangeNotifier {
   /// Disables app lock and clears stored PIN hash after unwrapping vault key.
   Future<void> disableLock() async {
     cancelPendingBiometric();
+    _clearExternalActivities();
     await onLockDisabled?.call();
     if (_disposed) return;
     _unlockEpoch++;
@@ -332,6 +595,7 @@ class AppLockController extends ChangeNotifier {
     _pinRequiredForVault = false;
     _unlockErrorNotice = null;
     _backgroundedAt = null;
+    _clearExternalActivities();
     await _persistConfigAsync();
     _safeNotifyListeners();
   }
@@ -341,6 +605,7 @@ class AppLockController extends ChangeNotifier {
   /// never transiently written to disk.
   Future<void> resetAndDisable() async {
     cancelPendingBiometric();
+    _clearExternalActivities();
     _unlockEpoch++;
     _isEnabled = false;
     _isLocked = false;
@@ -393,6 +658,7 @@ class AppLockController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _unlockEpoch++;
+    _clearExternalActivities();
     cancelPendingBiometric();
     super.dispose();
   }
@@ -406,6 +672,8 @@ class AppLockController extends ChangeNotifier {
   void lockNow() {
     if (!_isEnabled || (!hasPin && !_pinConfigCorrupted)) return;
     cancelPendingBiometric();
+    _clearExternalActivities();
+    _backgroundedAt = null;
     _unlockEpoch++;
     _isLocked = true;
     _lockedOut = false;
@@ -427,12 +695,73 @@ class AppLockController extends ChangeNotifier {
     switch (state) {
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
-        _backgroundedAt ??= _clock();
+        final now = _clock();
+        _pruneExpiredExternalActivities(now);
+        if (_backgroundedAt == null) {
+          _backgroundedAt = now;
+          final activeMaxExpiry = _maxActiveExpiry();
+          final launchStart = _launchGraceStartExpiresAt;
+          final launchFlowExpiry = _launchGraceFlowExpiresAt;
+          if (activeMaxExpiry != null) {
+            _backgroundedDuringExternalActivity = true;
+            _backgroundedForRetainedLaunch = false;
+            _backgroundedExternalExpiresAt =
+                (launchFlowExpiry != null &&
+                    launchStart != null &&
+                    now.isBefore(launchStart) &&
+                    launchFlowExpiry.isAfter(activeMaxExpiry))
+                ? launchFlowExpiry
+                : activeMaxExpiry;
+            if (launchStart != null && now.isBefore(launchStart)) {
+              _backgroundedForRetainedLaunch = true;
+              _launchGraceStartExpiresAt = null;
+              _launchGraceFlowExpiresAt = null;
+            }
+          } else if (launchStart != null &&
+              launchFlowExpiry != null &&
+              now.isBefore(launchStart)) {
+            _backgroundedDuringExternalActivity = true;
+            _backgroundedForRetainedLaunch = true;
+            _backgroundedExternalExpiresAt = launchFlowExpiry;
+            _launchGraceStartExpiresAt = null;
+            _launchGraceFlowExpiresAt = null;
+          } else {
+            _backgroundedDuringExternalActivity = false;
+            _backgroundedForRetainedLaunch = false;
+            _backgroundedExternalExpiresAt = null;
+            _returnGraceExpiresAt = null;
+          }
+        }
       case AppLifecycleState.resumed:
+        final now = _clock();
+        _pruneExpiredExternalActivities(now);
         final since = _backgroundedAt;
+        final wasExternal = _backgroundedDuringExternalActivity;
+        final retainedLaunch = _backgroundedForRetainedLaunch;
+        final externalExpiresAt = _backgroundedExternalExpiresAt;
+        final returnGrace = _returnGraceExpiresAt;
+        final hasValidActiveToken = _activeExternalActivities.isNotEmpty;
+        final hasValidReturnGrace =
+            returnGrace != null && now.isBefore(returnGrace);
         _backgroundedAt = null;
-        if (since != null && _clock().difference(since) >= _inactivityTimeout) {
+        _backgroundedDuringExternalActivity = false;
+        _backgroundedForRetainedLaunch = false;
+        _backgroundedExternalExpiresAt = null;
+        _returnGraceExpiresAt = null;
+        _launchGraceStartExpiresAt = null;
+        _launchGraceFlowExpiresAt = null;
+        if (since == null) return;
+        final elapsed = now.difference(since);
+        final withinExternalWindow =
+            wasExternal &&
+            externalExpiresAt != null &&
+            now.isBefore(externalExpiresAt) &&
+            !elapsed.isNegative &&
+            elapsed < maxExternalActivityDurationCeiling &&
+            (hasValidActiveToken || hasValidReturnGrace || retainedLaunch);
+        if (!withinExternalWindow && elapsed >= _inactivityTimeout) {
           cancelPendingBiometric();
+          _clearExternalActivities();
           _isLocked = true;
           onLocked?.call();
           unawaited(
@@ -467,6 +796,7 @@ class AppLockController extends ChangeNotifier {
 
     if (_matchesHash(pin, stored)) {
       cancelPendingBiometric();
+      _clearExternalActivities();
       _unlockEpoch++;
       _failedAttempts = 0;
       _lockoutRounds = 0;
@@ -488,6 +818,7 @@ class AppLockController extends ChangeNotifier {
     _failedAttempts++;
     if (_failedAttempts >= maxFailedAttempts) {
       cancelPendingBiometric();
+      _clearExternalActivities();
       final localOnly = isLocalOnlyMode?.call() ?? false;
       if (localOnly) {
         _lockedOut = true;
@@ -571,6 +902,7 @@ class AppLockController extends ChangeNotifier {
       _lockedOut = false;
       _pinRequiredForVault = false;
       _unlockErrorNotice = null;
+      _clearExternalActivities();
       if (!stored.startsWith('v1:')) {
         _pinHash = _hashPin(pin);
       }
@@ -653,6 +985,7 @@ class AppLockController extends ChangeNotifier {
       _isLocked = false;
       _lockedOut = false;
       _unlockErrorNotice = null;
+      _clearExternalActivities();
       await _persistConfigAsync();
       if (_disposed || requestId != _biometricRequestId) {
         return BiometricAuthResult.cancelled;
