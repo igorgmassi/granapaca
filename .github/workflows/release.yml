@@ -324,7 +324,26 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          flutter build apk --release --build-name="${BUILD_NAME}" --build-number="${BUILD_NUMBER}"
+          COMMIT_SHA="$(printf '%s' "${GITHUB_SHA}" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid VERSION format for --dart-define=APP_VERSION: ${VERSION}"
+            exit 1
+          fi
+          if [[ ! "${BUILD_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid BUILD_NUMBER format for --dart-define=APP_BUILD_NUMBER: ${BUILD_NUMBER}"
+            exit 1
+          fi
+          if [[ ! "${COMMIT_SHA}" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::Invalid COMMIT_SHA format for --dart-define=APP_COMMIT_SHA: ${COMMIT_SHA}"
+            exit 1
+          fi
+
+          flutter build apk --release \
+            --build-name="${BUILD_NAME}" \
+            --build-number="${BUILD_NUMBER}" \
+            --dart-define=APP_VERSION="${VERSION}" \
+            --dart-define=APP_BUILD_NUMBER="${BUILD_NUMBER}" \
+            --dart-define=APP_COMMIT_SHA="${COMMIT_SHA}"
 
           apk_built="build/app/outputs/flutter-apk/app-release.apk"
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -348,7 +367,7 @@ jobs:
           (cd "$assets_dir" && sha256sum "${APK_NAME}" > "${SHA_NAME}")
 
           commit_subject="$(git log -1 --pretty=%s | tr -d '\r')"
-          COMMIT_SUBJECT="$commit_subject" ASSETS_DIR="$assets_dir" python3 - <<'PY'
+          COMMIT_SHA="$COMMIT_SHA" COMMIT_SUBJECT="$commit_subject" ASSETS_DIR="$assets_dir" python3 - <<'PY'
           import datetime
           import json
           import os
@@ -358,7 +377,7 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           version = os.environ["VERSION"]
           build_number = int(os.environ["BUILD_NUMBER"])
-          commit_sha = os.environ["GITHUB_SHA"]
+          commit_sha = os.environ["COMMIT_SHA"]
           apk_name = os.environ["APK_NAME"]
           sha_name = os.environ["SHA_NAME"]
           release_tag = os.environ["RELEASE_TAG"]
