@@ -988,11 +988,7 @@ class _TocaPacocaTourDialogState extends State<_TocaPacocaTourDialog> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color:
-                        tokens.highContrast ||
-                            scheme.brightness == Brightness.dark
-                        ? scheme.primary
-                        : const Color(0xFFB33805),
+                    color: scheme.primary,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1256,7 +1252,9 @@ class TocaFirstStepsChecklistCard extends StatelessWidget {
                                     : (allDone
                                           ? (scheme.brightness == Brightness.dark
                                                 ? tokens.mata
-                                                : const Color(0xFF0B5D3E))
+                                                : GranaTokens
+                                                      .highContrastLight
+                                                      .mata)
                                           : scheme.onPrimaryContainer),
                               ),
                             ),

@@ -713,7 +713,9 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
     required bool isDark,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final bubbleColor = isDark ? const Color(0xFF232329) : Colors.white;
+    final bubbleColor = isDark
+        ? scheme.surfaceContainerHigh
+        : scheme.surfaceContainerLowest;
     final borderColor = isDark
         ? Colors.white.withValues(alpha: 0.10)
         : Colors.black.withValues(alpha: 0.08);
@@ -997,7 +999,7 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
     BoxDecoration modeCardDeco(bool focused) => BoxDecoration(
       color: focused
           ? scheme.primary.withValues(alpha: isDark ? 0.14 : 0.08)
-          : (isDark ? const Color(0xFF17171B) : Colors.white),
+          : scheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(18),
       border: Border.all(
         color: focused
