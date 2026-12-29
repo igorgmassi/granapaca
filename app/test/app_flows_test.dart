@@ -234,6 +234,7 @@ void main() {
           find.byKey(const Key('history_search_field')),
           'pao',
         );
+        await tester.pump(const Duration(milliseconds: 220));
         await tester.pumpAndSettle();
         expect(find.text('Padaria Pão de Ontem'), findsWidgets);
         expect(find.text('2 transações'), findsOneWidget);
@@ -243,6 +244,7 @@ void main() {
           find.byKey(const Key('history_search_field')),
           'termo inexistente xyz',
         );
+        await tester.pump(const Duration(milliseconds: 220));
         await tester.pumpAndSettle();
         expect(find.text('Nenhuma transação encontrada'), findsOneWidget);
 
@@ -353,6 +355,7 @@ void main() {
           find.byKey(const Key('history_search_field')),
           'padaria',
         );
+        await tester.pump(const Duration(milliseconds: 220));
         await tester.pumpAndSettle();
         expect(find.text('Padaria Pão de Ontem'), findsNWidgets(2));
 
@@ -426,6 +429,7 @@ void main() {
           find.byKey(const Key('history_search_field')),
           'cafe',
         );
+        await tester.pump(const Duration(milliseconds: 220));
         await tester.pumpAndSettle();
         expect(find.text('Café da Esquina'), findsOneWidget);
 
@@ -467,6 +471,7 @@ void main() {
           find.byKey(const Key('history_search_field')),
           'padaria',
         );
+        await tester.pump(const Duration(milliseconds: 220));
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Padaria Pão de Ontem').first);
@@ -557,6 +562,7 @@ void main() {
           find.byKey(const Key('history_search_field')),
           'posto estrada',
         );
+        await tester.pump(const Duration(milliseconds: 220));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Posto Estrada Real').first);
         await tester.pumpAndSettle();
