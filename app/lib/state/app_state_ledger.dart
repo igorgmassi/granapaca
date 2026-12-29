@@ -472,6 +472,8 @@ extension _AppStateLedger on AppState {
     // atomically without leaving RAM diverged from the encrypted vault on disk.
     final prevMode = _mode;
     final prevOffline = _isOffline;
+    final prevServerMemoryClearedOnLock = _serverMemoryClearedOnLock;
+    final prevLocalMemoryClearedOnLock = _localMemoryClearedOnLock;
     final prevAuthTokens = _authTokens;
     final prevApiTokens = _apiClient.tokens;
     final prevActiveSessions = List<ActiveSession>.from(_activeSessions);
@@ -513,6 +515,7 @@ extension _AppStateLedger on AppState {
     _mode = AppMode.localDevice;
     _isOffline = false;
     _serverMemoryClearedOnLock = false;
+    _localMemoryClearedOnLock = false;
     _authTokens = null;
     _apiClient.setTokens(null);
     _activeSessions = const [];
@@ -586,6 +589,8 @@ extension _AppStateLedger on AppState {
     } catch (_) {
       _mode = prevMode;
       _isOffline = prevOffline;
+      _serverMemoryClearedOnLock = prevServerMemoryClearedOnLock;
+      _localMemoryClearedOnLock = prevLocalMemoryClearedOnLock;
       _authTokens = prevAuthTokens;
       _apiClient.setTokens(prevApiTokens);
       _activeSessions = prevActiveSessions;

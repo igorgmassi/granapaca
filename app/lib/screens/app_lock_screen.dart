@@ -26,6 +26,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
   String _digits = '';
   String? _errorMessage;
   bool _biometricBusy = false;
+  bool _unlockBusy = false;
   int _errorSignal = 0;
 
   bool get _isLocalOnlyMode =>
@@ -40,8 +41,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   void _appendDigit(String digit) {
-    if (widget.controller.isInCooldown) return;
+    if (_unlockBusy || widget.controller.isInCooldown) return;
     if (_digits.length >= AppLockController.pinLength) return;
+    widget.controller.clearUnlockErrorNotice();
     setState(() {
       _digits += digit;
       _errorMessage = null;
@@ -52,21 +54,41 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   void _backspace() {
-    if (_digits.isEmpty) return;
+    if (_unlockBusy || _digits.isEmpty) return;
+    widget.controller.clearUnlockErrorNotice();
     setState(() {
       _digits = _digits.substring(0, _digits.length - 1);
       _errorMessage = null;
     });
   }
 
-  void _submitPin(String pin) {
-    final ok = widget.controller.verifyPin(pin);
+  Future<void> _submitPin(String pin) async {
+    setState(() => _unlockBusy = true);
+    final bool ok;
+    try {
+      ok = await widget.controller.verifyPinAsync(pin);
+    } finally {
+      if (mounted) {
+        setState(() => _unlockBusy = false);
+      }
+    }
+    if (!mounted) return;
     if (ok) {
       setState(() {
         _digits = '';
         _errorMessage = null;
       });
       widget.onUnlocked?.call();
+      return;
+    }
+
+    final unlockNotice = widget.controller.unlockErrorNotice;
+    if (unlockNotice != null) {
+      setState(() {
+        _digits = '';
+        _errorSignal++;
+        _errorMessage = unlockNotice;
+      });
       return;
     }
 
@@ -121,7 +143,8 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   Future<void> _tryBiometric() async {
-    if (_biometricBusy) return;
+    if (_biometricBusy || _unlockBusy) return;
+    widget.controller.clearUnlockErrorNotice();
     setState(() {
       _biometricBusy = true;
       _errorMessage = null;
@@ -162,14 +185,16 @@ class _AppLockScreenState extends State<AppLockScreen> {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final pinProgress = _digits.length / AppLockController.pinLength;
-    final mood = _errorMessage != null
-        ? PacocaMood.calmError
-        : PacocaMood.securityShield;
     final compact = MediaQuery.sizeOf(context).height < 680;
 
     return ListenableBuilder(
       listenable: widget.controller,
-      builder: (context, _) => Scaffold(
+      builder: (context, _) {
+        final visibleError = _errorMessage ?? widget.controller.unlockErrorNotice;
+        final activeMood = visibleError != null
+            ? PacocaMood.calmError
+            : PacocaMood.securityShield;
+        return Scaffold(
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -183,7 +208,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                   children: [
                     AnimatedPacocaMascot(
                       key: const Key('app_lock_pacoca_mascot'),
-                      mood: mood,
+                      mood: activeMood,
                       securityProgress: pinProgress,
                       errorSignal: _errorSignal,
                       size: compact ? 74 : 112,
@@ -245,7 +270,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     ),
                     const SizedBox(height: GranaSpacing.lg),
 
-                    if (_errorMessage != null) ...[
+                    if (visibleError != null) ...[
                       Container(
                         key: const Key('app_lock_error'),
                         width: double.infinity,
@@ -255,7 +280,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                           borderRadius: BorderRadius.circular(GranaRadius.chip),
                         ),
                         child: Text(
-                          _errorMessage!,
+                          visibleError,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: scheme.onErrorContainer,
@@ -320,7 +345,8 @@ class _AppLockScreenState extends State<AppLockScreen> {
             ),
           ),
         ),
-      ),
+      );
+      },
     );
   }
 }
