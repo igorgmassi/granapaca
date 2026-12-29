@@ -75,3 +75,48 @@ regexes = [
   '''(?i)^(example|placeholder|changeme|postgres|password|test|local)''',
   '''^\$\{''',
 ]
+
+[[rules]]
+id = "android-keystore-base64"
+description = "Base64-encoded Android release keystore"
+regex = '''(?i)\bANDROID_KEYSTORE_BASE64\b["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{40,})["']?'''
+secretGroup = 1
+keywords = ["android_keystore_base64"]
+
+[[rules.allowlists]]
+description = "Allow documentation placeholders"
+regexes = [
+  '''(?i)^(example([_-]|$)|placeholder([_-]|$)|changeme$|your[_-]|seu[_-]|sua[_-]|test([_-]|$))''',
+]
+
+[[rules]]
+id = "android-keystore-password"
+description = "Android release keystore password"
+regex = '''(?i)\bANDROID_KEYSTORE_PASSWORD\b["']?\s*[:=]\s*["']?([^\s"']{6,})["']?'''
+secretGroup = 1
+keywords = ["android_keystore_password"]
+
+[[rules.allowlists]]
+description = "Allow documentation placeholders and workflow secret references"
+regexes = [
+  '''(?i)^(example([_-]|$)|placeholder([_-]|$)|changeme$|your[_-]|seu[_-]|sua[_-]|test([_-]|$))''',
+  '''^\$\{''',
+  '''^\$[A-Za-z_][A-Za-z0-9_]*$''',
+  '''^<[^>]+>$''',
+]
+
+[[rules]]
+id = "android-key-password"
+description = "Android release key password"
+regex = '''(?i)\bANDROID_KEY_PASSWORD\b["']?\s*[:=]\s*["']?([^\s"']{6,})["']?'''
+secretGroup = 1
+keywords = ["android_key_password"]
+
+[[rules.allowlists]]
+description = "Allow documentation placeholders and workflow secret references"
+regexes = [
+  '''(?i)^(example([_-]|$)|placeholder([_-]|$)|changeme$|your[_-]|seu[_-]|sua[_-]|test([_-]|$))''',
+  '''^\$\{''',
+  '''^\$[A-Za-z_][A-Za-z0-9_]*$''',
+  '''^<[^>]+>$''',
+]
