@@ -126,4 +126,19 @@ public sealed class ServicesCategoryLabelTests
             tuple.NumbersCited,
             item => string.Equals(item.Label, $"{ExpectedLabel} (2026-03)", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("me avise quando assinaturas e servicos passar de R$ 200")]
+    [InlineData("me avise quando Assinaturas e serviços passar de R$ 200")]
+    [InlineData("me avise quando servicos e assinaturas passar de R$ 200")]
+    [InlineData("me avise quando Serviços e assinaturas passar de R$ 200")]
+    public void Spending_alert_parser_accepts_standardized_and_legacy_services_aliases(string expression)
+    {
+        var ok = SpendingAlertExpressionParser.TryParse(expression, out var parsed);
+        Assert.True(ok);
+        Assert.NotNull(parsed);
+        Assert.Equal("services", parsed.Category);
+        Assert.Null(parsed.MerchantKeyword);
+        Assert.Equal(20_000L, parsed.LimitCents);
+    }
 }
