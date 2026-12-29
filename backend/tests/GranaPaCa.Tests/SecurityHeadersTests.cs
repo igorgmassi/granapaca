@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace GranaPaCa.Tests;
 
@@ -57,6 +58,7 @@ public sealed class SecurityHeadersUnitTests
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Services.AddHealthChecks();
         await using var app = builder.Build();
 
         app.Use(async (context, next) =>
@@ -76,7 +78,8 @@ public sealed class SecurityHeadersUnitTests
                 await context.Response.WriteAsync("error");
             }));
 
-        app.MapGet("/health", () => Results.Ok("ok"));
+        app.MapGet("/plain", () => Results.Ok("ok"));
+        app.MapHealthChecks("/health").AllowAnonymous();
         app.MapGet("/api/v1/server-info", () => Results.Ok(new { app = "GranaPaCa" }));
         app.MapGet("/api/v1/custom-nostore", (HttpContext ctx) =>
         {
@@ -97,10 +100,15 @@ public sealed class SecurityHeadersUnitTests
         AssertSecurityHeaders(customResponse, expectNoStore: false);
         Assert.Equal("no-store, no-cache, max-age=0", customResponse.Headers.CacheControl?.ToString());
 
+        using var plainResponse = await client.GetAsync("/plain", Ct);
+        Assert.Equal(HttpStatusCode.OK, plainResponse.StatusCode);
+        AssertSecurityHeaders(plainResponse, expectNoStore: false);
+        Assert.Null(plainResponse.Headers.CacheControl);
+
         using var healthResponse = await client.GetAsync("/health", Ct);
         Assert.Equal(HttpStatusCode.OK, healthResponse.StatusCode);
         AssertSecurityHeaders(healthResponse, expectNoStore: false);
-        Assert.Null(healthResponse.Headers.CacheControl);
+        Assert.Equal("no-store, no-cache", healthResponse.Headers.CacheControl?.ToString());
 
         using var notFoundResponse = await client.GetAsync("/api/v1/missing", Ct);
         Assert.Equal(HttpStatusCode.NotFound, notFoundResponse.StatusCode);
@@ -150,7 +158,7 @@ public sealed class SecurityHeadersIntegrationTests : IAsyncLifetime
         using var healthResp = await client.GetAsync("/health", Ct);
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
         SecurityHeadersUnitTests.AssertSecurityHeaders(healthResp, expectNoStore: false);
-        Assert.Null(healthResp.Headers.CacheControl);
+        Assert.Equal("no-store, no-cache", healthResp.Headers.CacheControl?.ToString());
 
         using var unauthResp = await client.GetAsync("/api/v1/auth/sessions", Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, unauthResp.StatusCode);
