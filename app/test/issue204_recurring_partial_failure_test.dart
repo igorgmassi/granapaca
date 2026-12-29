@@ -209,6 +209,7 @@ class _FailOnceLocalState extends AppState {
     SpendingCategory? category,
     Essentiality? essentiality,
     List<String> tags = const [],
+    String? seriesId,
   }) async {
     _calls++;
     receivedDescriptions.add(description);
@@ -226,6 +227,7 @@ class _FailOnceLocalState extends AppState {
       category: category,
       essentiality: essentiality,
       tags: tags,
+      seriesId: seriesId,
     );
   }
 }

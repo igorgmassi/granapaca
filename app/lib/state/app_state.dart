@@ -3696,6 +3696,7 @@ class AppState extends ChangeNotifier {
     SpendingCategory? category,
     Essentiality? essentiality,
     List<String> tags = const [],
+    String? seriesId,
   }) async {
     var resolvedAccountId = accountId;
     if (!_dataset.accounts.any((a) => a.id == resolvedAccountId)) {
@@ -3731,6 +3732,9 @@ class AppState extends ChangeNotifier {
       isCashEntry:
           paymentMethod == PaymentMethod.cash &&
           resolvedAccountId == cashAccountId,
+      seriesId: (seriesId != null && seriesId.trim().isNotEmpty)
+          ? seriesId.trim()
+          : null,
     );
 
     _dataset = Dataset(
@@ -3884,6 +3888,7 @@ class AppState extends ChangeNotifier {
               resolvedAccountId == cashAccountId),
       pendingSync: existing.pendingSync,
       externalFitId: existing.externalFitId,
+      seriesId: existing.seriesId,
     );
 
     if (existing.amountCents != updated.amountCents ||
@@ -3969,6 +3974,124 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _persistLocalDeviceIfNeeded();
     return snapshot;
+  }
+
+  List<EffectiveTransaction> manualSeriesTransactions(
+    int txId, {
+    bool fromCurrentOnward = false,
+  }) {
+    if (!isManualTransaction(txId)) return const [];
+    final anchor = _dataset.transactions
+        .where((t) => t.id == txId)
+        .firstOrNull;
+    final seriesId = anchor?.seriesId?.trim();
+    if (anchor == null || seriesId == null || seriesId.isEmpty) {
+      return const [];
+    }
+    final matches = _dataset.transactions
+        .where((t) {
+          if (t.seriesId?.trim() != seriesId) return false;
+          if (!(t.isCashEntry || (isLocalDeviceMode && t.externalFitId == null))) {
+            return false;
+          }
+          if (!fromCurrentOnward) return true;
+          return t.date.isAfter(anchor.date) ||
+              (t.date.isAtSameMomentAs(anchor.date) && t.id >= anchor.id);
+        })
+        .toList(growable: false)
+      ..sort((a, b) {
+        final byDate = a.date.compareTo(b.date);
+        return byDate != 0 ? byDate : a.id.compareTo(b.id);
+      });
+    final effectiveByTxId = {
+      for (final e in _effectiveTransactions) e.id: e,
+    };
+    return [
+      for (final tx in matches)
+        ?effectiveByTxId[tx.id],
+    ];
+  }
+
+  Future<List<ManualTransactionSnapshot>> deleteManualTransactionSeriesFrom(
+    int txId,
+  ) async {
+    final targets = manualSeriesTransactions(txId, fromCurrentOnward: true);
+    if (targets.isEmpty) return const [];
+    final snapshots = <ManualTransactionSnapshot>[];
+    final targetIds = <int>{};
+    final affectedMonths = <DateTime>{};
+    for (final item in targets) {
+      final snap = _captureManualTransactionSnapshot(item.id);
+      if (snap == null) continue;
+      snapshots.add(snap);
+      targetIds.add(item.id);
+      affectedMonths.add(DateTime(item.date.year, item.date.month));
+    }
+    if (snapshots.isEmpty) return const [];
+
+    _removeTransactionArtifacts(targetIds);
+    _dataset = Dataset(
+      banks: _dataset.banks,
+      accounts: _dataset.accounts,
+      transactions: _dataset.transactions
+          .where((t) => !targetIds.contains(t.id))
+          .toList(growable: false),
+      today: _dataset.today,
+    );
+    _recompute();
+    for (final month in affectedMonths) {
+      _evaluateSpendingAlertsForMonth(month);
+    }
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return snapshots;
+  }
+
+  Future<bool> restoreManualTransactionSnapshots(
+    List<ManualTransactionSnapshot> snapshots,
+  ) async {
+    if (isServerMode || snapshots.isEmpty) return false;
+    final valid = snapshots
+        .where(
+          (snap) =>
+              _dataset.accounts.any((a) => a.id == snap.transaction.accountId),
+        )
+        .toList(growable: false)
+      ..sort((a, b) => a.index.compareTo(b.index));
+    if (valid.isEmpty) return false;
+
+    final nextTransactions = List<Transaction>.from(_dataset.transactions);
+    final affectedMonths = <DateTime>{};
+    for (final snapshot in valid) {
+      final existingIdx = nextTransactions.indexWhere(
+        (t) => t.id == snapshot.transaction.id,
+      );
+      if (existingIdx >= 0) {
+        nextTransactions[existingIdx] = snapshot.transaction;
+      } else {
+        final insertAt = snapshot.index.clamp(0, nextTransactions.length);
+        nextTransactions.insert(insertAt, snapshot.transaction);
+      }
+      _restoreTransactionArtifactsWithoutLinks(snapshot);
+      affectedMonths.add(
+        DateTime(snapshot.transaction.date.year, snapshot.transaction.date.month),
+      );
+    }
+
+    _dataset = Dataset(
+      banks: _dataset.banks,
+      accounts: _dataset.accounts,
+      transactions: nextTransactions,
+      today: _dataset.today,
+    );
+    _restoreTransferLinksIfPresent(valid);
+    _recompute();
+    for (final month in affectedMonths) {
+      _evaluateSpendingAlertsForMonth(month);
+    }
+    notifyListeners();
+    await _persistLocalDeviceIfNeeded();
+    return true;
   }
 
   Future<bool> restoreManualTransactionSnapshot(

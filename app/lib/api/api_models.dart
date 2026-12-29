@@ -944,6 +944,7 @@ Transaction transactionFromJson(Map<String, dynamic> json) {
       (json['isAtypical'] as bool?) ??
       (json['effectiveIsAtypical'] as bool?) ??
       false;
+  final rawSeriesId = (json['seriesId'] as String?)?.trim();
   return Transaction(
     id: stableTransactionId(json['id']),
     accountId: (json['accountId'] ?? '').toString(),
@@ -971,6 +972,9 @@ Transaction transactionFromJson(Map<String, dynamic> json) {
         (parsePaymentMethod(rawPaymentMethod) == PaymentMethod.cash),
     pendingSync: (json['pendingSync'] as bool?) ?? false,
     externalFitId: json['externalFitId'] as String?,
+    seriesId: (rawSeriesId != null && rawSeriesId.isNotEmpty)
+        ? rawSeriesId
+        : null,
   );
 }
 
@@ -993,6 +997,7 @@ Map<String, dynamic> transactionToJson(Transaction tx) => {
   if (tx.isCashEntry) 'isCashEntry': true,
   if (tx.pendingSync) 'pendingSync': true,
   'externalFitId': ?tx.externalFitId,
+  'seriesId': ?tx.seriesId,
 };
 
 UserRule userRuleFromJson(Map<String, dynamic> json) {

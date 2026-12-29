@@ -1452,6 +1452,7 @@ BackupPayload parseBackupJson(String raw) {
             isCashEntry: tx.isCashEntry,
             pendingSync: tx.pendingSync,
             externalFitId: tx.externalFitId,
+            seriesId: tx.seriesId,
           ),
         );
       } else {
