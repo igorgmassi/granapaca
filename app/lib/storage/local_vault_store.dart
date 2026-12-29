@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../api/api_models.dart';
+import '../finance/finance_json.dart';
 import '../finance/model.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';

@@ -2,8 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../finance/model.dart';
 import '../finance/taxonomy.dart';
-import '../state/preferences_store.dart'
-    show normalizeTextScaleFactor, supportedTextScaleFactors;
+import '../core/text_scale.dart';
 import '../widgets/toca_icons.dart';
 
 /// Spacing constants for the GranaPaCá design system ("Toca Editorial").

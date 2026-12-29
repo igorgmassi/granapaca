@@ -4,7 +4,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import '../api/api_models.dart';
+import 'finance_json.dart';
 import '../demo/demo_data.dart';
 import 'cards_transfers_engine.dart';
 import 'irpf_nfce_engine.dart';
