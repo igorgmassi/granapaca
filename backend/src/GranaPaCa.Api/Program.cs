@@ -81,28 +81,34 @@ public sealed class Program
 
         var app = builder.Build();
 
-        // Each module embeds its own SQL scripts; the pending ones run here, before the API accepts requests.
-        var migration = DeployChanges.To
-            .PostgresqlDatabase(new PostgresqlConnectionManager(app.Services.GetRequiredService<NpgsqlDataSource>()))
-            .WithScriptsEmbeddedInAssemblies([
-                typeof(Program).Assembly,
-                typeof(KeyringModule).Assembly,
-                typeof(IdentityModule).Assembly,
-                typeof(AlertsModule).Assembly,
-                typeof(CategorizationModule).Assembly,
-                typeof(BankingModule).Assembly,
-                typeof(PlanningModule).Assembly,
-                typeof(ReceiptsModule).Assembly,
-                typeof(AssistantModule).Assembly,
-            ])
-            .WithTransactionPerScript()
-            .LogTo(app.Logger)
-            .Build()
-            .PerformUpgrade();
-        if (!migration.Successful)
-        {
-            throw new InvalidOperationException("Database migration failed, so the API will not start.", migration.Error);
-        }
+        var allowedCorsOrigins = ValidateAndRunMigrations(
+            app.Services,
+            app.Configuration,
+            () =>
+            {
+                // Each module embeds its own SQL scripts; the pending ones run here, before the API accepts requests.
+                var migration = DeployChanges.To
+                    .PostgresqlDatabase(new PostgresqlConnectionManager(app.Services.GetRequiredService<NpgsqlDataSource>()))
+                    .WithScriptsEmbeddedInAssemblies([
+                        typeof(Program).Assembly,
+                        typeof(KeyringModule).Assembly,
+                        typeof(IdentityModule).Assembly,
+                        typeof(AlertsModule).Assembly,
+                        typeof(CategorizationModule).Assembly,
+                        typeof(BankingModule).Assembly,
+                        typeof(PlanningModule).Assembly,
+                        typeof(ReceiptsModule).Assembly,
+                        typeof(AssistantModule).Assembly,
+                    ])
+                    .WithTransactionPerScript()
+                    .LogTo(app.Logger)
+                    .Build()
+                    .PerformUpgrade();
+                if (!migration.Successful)
+                {
+                    throw new InvalidOperationException("Database migration failed, so the API will not start.", migration.Error);
+                }
+            });
 
         app.UseForwardedHeaders();
         app.Use(async (context, next) =>
@@ -118,7 +124,6 @@ public sealed class Program
         app.UseExceptionHandler();
         app.UseStatusCodePages();
 
-        var allowedCorsOrigins = ResolveAllowedCorsOrigins(app.Configuration);
         if (allowedCorsOrigins.Length > 0)
         {
             app.UseCors(ConfiguredCorsPolicyName);
@@ -251,33 +256,99 @@ public sealed class Program
         return [.. normalized];
     }
 
+    internal static string[] ValidateAndRunMigrations(
+        IServiceProvider services,
+        IConfiguration configuration,
+        Action performUpgrade)
+    {
+        ArgumentNullException.ThrowIfNull(performUpgrade);
+
+        var allowedCorsOrigins = ValidateCriticalStartupConfiguration(services, configuration);
+        performUpgrade();
+        return allowedCorsOrigins;
+    }
+
+    internal static string[] ValidateCriticalStartupConfiguration(
+        IServiceProvider services,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        var effectiveConfiguration = services.GetService<IConfiguration>() ?? configuration;
+        KeyringModule.ValidateMasterKeyConfiguration(services);
+        var allowedCorsOrigins = ResolveAllowedCorsOrigins(effectiveConfiguration);
+        _ = ResolveForwardedHeadersSettings(effectiveConfiguration);
+        return allowedCorsOrigins;
+    }
+
     internal static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, IConfiguration configuration)
     {
+        var settings = ResolveForwardedHeadersSettings(configuration);
+
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
         options.ForwardLimit = 1;
 
-        foreach (var rawProxy in ReadConfiguredEntries(configuration, "Proxy:KnownProxies", "ForwardedHeaders:KnownProxies"))
+        foreach (var ip in settings.KnownProxies)
         {
-            if (IPAddress.TryParse(rawProxy, out var ip))
-            {
-                options.KnownProxies.Add(ip);
-            }
+            options.KnownProxies.Add(ip);
         }
 
-        foreach (var rawNetwork in ReadConfiguredEntries(configuration, "Proxy:KnownNetworks", "ForwardedHeaders:KnownNetworks"))
+        foreach (var network in settings.KnownNetworks)
         {
-            if (System.Net.IPNetwork.TryParse(rawNetwork, out var network))
-            {
-                options.KnownIPNetworks.Add(network);
-            }
+            options.KnownIPNetworks.Add(network);
         }
 
-        if (configuration.GetValue<bool>("Proxy:TrustDockerNetworks"))
+        if (settings.TrustDockerNetworks)
         {
             options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("172.16.0.0/12"));
             options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("10.0.0.0/8"));
             options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("192.168.0.0/16"));
         }
+    }
+
+    private static (IPAddress[] KnownProxies, System.Net.IPNetwork[] KnownNetworks, bool TrustDockerNetworks) ResolveForwardedHeadersSettings(IConfiguration configuration)
+    {
+        var knownProxies = new List<IPAddress>();
+        foreach (var key in new[] { "Proxy:KnownProxies", "ForwardedHeaders:KnownProxies" })
+        {
+            foreach (var rawProxy in ReadConfiguredEntries(configuration, key))
+            {
+                if (!IPAddress.TryParse(rawProxy, out var ip))
+                {
+                    throw new InvalidOperationException(
+                        $"{key} entries must be valid IP addresses.");
+                }
+
+                knownProxies.Add(ip);
+            }
+        }
+
+        var knownNetworks = new List<System.Net.IPNetwork>();
+        foreach (var key in new[] { "Proxy:KnownNetworks", "ForwardedHeaders:KnownNetworks" })
+        {
+            foreach (var rawNetwork in ReadConfiguredEntries(configuration, key))
+            {
+                if (!System.Net.IPNetwork.TryParse(rawNetwork, out var network))
+                {
+                    throw new InvalidOperationException(
+                        $"{key} entries must be valid CIDR networks.");
+                }
+
+                knownNetworks.Add(network);
+            }
+        }
+
+        var trustDockerNetworks = false;
+        var rawTrustDocker = configuration["Proxy:TrustDockerNetworks"];
+        if (!string.IsNullOrWhiteSpace(rawTrustDocker) &&
+            !bool.TryParse(rawTrustDocker.Trim(), out trustDockerNetworks))
+        {
+            throw new InvalidOperationException(
+                "Proxy:TrustDockerNetworks must be a valid boolean value.");
+        }
+
+        return ([.. knownProxies], [.. knownNetworks], trustDockerNetworks);
     }
 
     private static IEnumerable<string> ReadConfiguredEntries(IConfiguration configuration, params string[] keys)

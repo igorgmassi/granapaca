@@ -96,7 +96,7 @@ internal static class PostgresConnectionResolver
             if (!File.Exists(passwordFile))
             {
                 throw new InvalidOperationException(
-                    $"POSTGRES_PASSWORD_FILE does not exist at '{passwordFile}'.");
+                    "POSTGRES_PASSWORD_FILE does not exist.");
             }
 
             return File.ReadAllText(passwordFile).Trim();

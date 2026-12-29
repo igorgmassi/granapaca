@@ -43,7 +43,7 @@ internal sealed class MasterKeyRing : IDisposable
                 {
                     CryptographicOperations.ZeroMemory(prevBytes);
                     throw new InvalidOperationException(
-                        $"Duplicate master key identifier '{prevId}' configured in keyring.");
+                        "Duplicate master key identifier configured in keyring.");
                 }
             }
         }
@@ -106,7 +106,7 @@ internal sealed class MasterKeyRing : IDisposable
             if (!File.Exists(filePath))
             {
                 throw new InvalidOperationException(
-                    $"Master key file '{filePath}' was not found (RN-39).");
+                    "Configured master key file (GRANAPACA_MASTER_KEY_FILE / Keyring:MasterKeyFile) was not found (RN-39).");
             }
 
             string content;
@@ -117,13 +117,13 @@ internal sealed class MasterKeyRing : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 throw new InvalidOperationException(
-                    $"Could not read master key file '{filePath}' (RN-39).", ex);
+                    "Could not read configured master key file (GRANAPACA_MASTER_KEY_FILE / Keyring:MasterKeyFile) (RN-39).");
             }
 
             if (string.IsNullOrWhiteSpace(content))
             {
                 throw new InvalidOperationException(
-                    $"Master key file '{filePath}' is empty (RN-39).");
+                    "Configured master key file (GRANAPACA_MASTER_KEY_FILE / Keyring:MasterKeyFile) is empty (RN-39).");
             }
 
             return content;
@@ -199,29 +199,29 @@ internal sealed class MasterKeyRing : IDisposable
             encodedMaterial = trimmed;
         }
 
-        var keyBytes = DecodeKeyMaterial(encodedMaterial, keyId);
+        var keyBytes = DecodeKeyMaterial(encodedMaterial, sourceDescription);
         if (keyBytes.Length != KeyLengthBytes)
         {
             CryptographicOperations.ZeroMemory(keyBytes);
             throw new InvalidOperationException(
-                $"Master key '{keyId}' must be exactly {KeyLengthBytes} bytes (256 bits).");
+                $"The {sourceDescription} must be exactly {KeyLengthBytes} bytes (256 bits).");
         }
 
         if (IsAllZero(keyBytes))
         {
             throw new InvalidOperationException(
-                $"Master key '{keyId}' must not be all zeros.");
+                $"The {sourceDescription} must not be all zeros.");
         }
 
         return (keyId, keyBytes);
     }
 
-    private static byte[] DecodeKeyMaterial(string encoded, string keyId)
+    private static byte[] DecodeKeyMaterial(string encoded, string sourceDescription)
     {
         if (string.IsNullOrWhiteSpace(encoded))
         {
             throw new InvalidOperationException(
-                $"Master key '{keyId}' has no key material.");
+                $"The {sourceDescription} has no key material.");
         }
 
         if (encoded.Length == KeyLengthBytes * 2 && IsHexString(encoded))
@@ -233,11 +233,10 @@ internal sealed class MasterKeyRing : IDisposable
         {
             return Convert.FromBase64String(encoded);
         }
-        catch (FormatException ex)
+        catch (FormatException)
         {
             throw new InvalidOperationException(
-                $"Master key '{keyId}' must be a 64-character hex string or a base64 string decoding to 32 bytes.",
-                ex);
+                $"The {sourceDescription} must be a 64-character hex string or a base64 string decoding to 32 bytes.");
         }
     }
 

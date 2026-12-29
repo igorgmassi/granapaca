@@ -23,4 +23,10 @@ public static class KeyringModule
 
         return services;
     }
+
+    public static void ValidateMasterKeyConfiguration(IServiceProvider services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        _ = services.GetRequiredService<MasterKeyRing>().PrimaryKeyId;
+    }
 }
