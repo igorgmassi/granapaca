@@ -2,7 +2,7 @@ name: backend
 
 on:
   push:
-    branches: [main]
+    branches: [dev, release, main]
   # No path filter: build-test is a required check, and GitHub blocks a PR whose required check never ran.
   pull_request:
   workflow_dispatch:

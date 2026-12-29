@@ -2,6 +2,9 @@ name: release
 
 on:
   push:
+    branches:
+      - main
+      - release
     tags:
       - 'v*.*.*'
   workflow_dispatch:
@@ -24,7 +27,6 @@ env:
   IMAGE_NAME: granapaca-api
 
 jobs:
-  # Dry-run builds stay isolated with read-only permissions (no packages:write or id-token:write).
   dry-run:
     name: dry-run
     if: github.event_name == 'workflow_dispatch' && !inputs.push
@@ -55,7 +57,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Publishing and Cosign OIDC signing are restricted to release tags or main, without GHA cache reuse.
   release-api:
     name: release-api
     if: (github.event_name == 'push' || inputs.push == true) && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
@@ -78,14 +79,12 @@ jobs:
           REPO_OWNER: ${{ github.repository_owner }}
           IMAGE_BASENAME: ${{ env.IMAGE_NAME }}
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/v*.*.*|refs/heads/main)
-              ;;
-            *)
-              echo "ERROR: publishing images is restricted to refs/tags/v*.*.* or refs/heads/main (got '${GITHUB_REF}')."
-              exit 1
-              ;;
-          esac
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF" == "refs/heads/main" ]]; then
+            :
+          else
+            echo "ERROR: publishing images is restricted to refs/tags/vX.Y.Z or refs/heads/main (got '${GITHUB_REF}')."
+            exit 1
+          fi
 
           image_ref="$(printf '%s/%s/%s' "$REGISTRY_HOST" "$REPO_OWNER" "$IMAGE_BASENAME" | tr '[:upper:]' '[:lower:]')"
           echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
@@ -135,7 +134,6 @@ jobs:
       - name: Install Cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
-      # Keyless Sigstore signing by immutable digest via GitHub OIDC (ADR-028).
       - name: Sign container image digest with Cosign
         env:
           IMAGE_REF: ${{ steps.ref.outputs.image_ref }}
@@ -161,7 +159,10 @@ jobs:
 
   release-android:
     name: release-android
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release')
+    concurrency:
+      group: release-android-${{ github.ref == 'refs/heads/release' && 'homolog' || 'latest' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -175,6 +176,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 1
           persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -190,62 +192,305 @@ jobs:
 
       - run: flutter pub get --enforce-lockfile
 
-      - name: Configure Android release keystore
+      - name: Resolve Android release metadata
+        id: meta
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          with open("app/pubspec.yaml", encoding="utf-8") as fh:
+              pubspec = fh.read()
+
+          match = re.search(r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?\s*$", pubspec, re.MULTILINE)
+          if not match:
+              print("::error::Could not parse semantic version from app/pubspec.yaml.", file=sys.stderr)
+              sys.exit(1)
+
+          base_version = match.group(1)
+          pubspec_build = int(match.group(2) or "1")
+          run_number = int(os.environ.get("GITHUB_RUN_NUMBER") or "1")
+          build_number = max(pubspec_build, run_number)
+
+          ref = os.environ["GITHUB_REF"]
+          ref_name = os.environ["GITHUB_REF_NAME"]
+
+          if ref.startswith("refs/tags/v"):
+              build_name = ref_name[1:]
+              if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", build_name):
+                  print(f"::error::Invalid release tag format: {ref_name}", file=sys.stderr)
+                  sys.exit(1)
+              version = build_name
+              channel = "stable"
+              release_tag = "latest"
+              version_tag = ref_name
+              artifact_name = "granapaca-android-release-apk"
+              retention_days = "30"
+          elif ref == "refs/heads/main":
+              build_name = base_version
+              version = base_version
+              channel = "stable"
+              release_tag = "latest"
+              version_tag = ""
+              artifact_name = "granapaca-android-release-apk"
+              retention_days = "30"
+          elif ref == "refs/heads/release":
+              version = f"{base_version}-rc.{build_number}"
+              build_name = version
+              channel = "homolog"
+              release_tag = "homolog"
+              version_tag = ""
+              artifact_name = "granapaca-android-homolog-apk"
+              retention_days = "14"
+          else:
+              print(f"::error::Unsupported release ref: {ref}", file=sys.stderr)
+              sys.exit(1)
+
+          apk_name = f"granapaca-v{version}.apk"
+          sha_name = f"{apk_name}.sha256"
+
+          output_path = os.environ["GITHUB_OUTPUT"]
+          with open(output_path, "a", encoding="utf-8") as out:
+              out.write(f"build_name={build_name}\n")
+              out.write(f"build_number={build_number}\n")
+              out.write(f"version={version}\n")
+              out.write(f"channel={channel}\n")
+              out.write(f"release_tag={release_tag}\n")
+              out.write(f"version_tag={version_tag}\n")
+              out.write(f"apk_name={apk_name}\n")
+              out.write(f"sha_name={sha_name}\n")
+              out.write(f"artifact_name={artifact_name}\n")
+              out.write(f"retention_days={retention_days}\n")
+          PY
+
+      - name: Configure required Android release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          missing=""
-          if [ -z "$(printf '%s' "${ANDROID_KEYSTORE_BASE64:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEYSTORE_BASE64"; fi
-          if [ -z "$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEYSTORE_PASSWORD"; fi
-          if [ -z "$(printf '%s' "${ANDROID_KEY_ALIAS:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEY_ALIAS"; fi
-          if [ -z "$(printf '%s' "${ANDROID_KEY_PASSWORD:-}" | tr -d '[:space:]')" ]; then missing="${missing} ANDROID_KEY_PASSWORD"; fi
-          if [ -n "$missing" ]; then
-            echo "ERROR: Android release signing secrets are required. Missing:${missing}."
+          set -euo pipefail
+          missing=()
+          has_non_whitespace() {
+            [[ "$1" == *[![:space:]]* ]]
+          }
+          has_non_whitespace "${ANDROID_KEYSTORE_BASE64:-}" || missing+=("ANDROID_KEYSTORE_BASE64")
+          has_non_whitespace "${ANDROID_KEYSTORE_PASSWORD:-}" || missing+=("ANDROID_KEYSTORE_PASSWORD")
+          has_non_whitespace "${ANDROID_KEY_ALIAS:-}" || missing+=("ANDROID_KEY_ALIAS")
+          has_non_whitespace "${ANDROID_KEY_PASSWORD:-}" || missing+=("ANDROID_KEY_PASSWORD")
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing or blank required Android signing secret(s): ${missing[*]}. Debug fallback signing is disabled."
             exit 1
           fi
+
           keystore_file="${RUNNER_TEMP}/granapaca-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_file"
-          chmod 600 "$keystore_file"
-          if [ ! -s "$keystore_file" ]; then
-            echo "ERROR: Decoded Android release keystore file is empty."
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore_file"; then
+            rm -f "$keystore_file"
+            echo "::error::Failed to decode ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
+
+          if [ ! -s "$keystore_file" ]; then
+            rm -f "$keystore_file"
+            echo "::error::Decoded Android release keystore file is empty."
+            exit 1
+          fi
+
+          chmod 600 "$keystore_file"
           echo "ANDROID_KEYSTORE_PATH=${keystore_file}" >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Build signed release APK and manifests
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BUILD_NAME: ${{ steps.meta.outputs.build_name }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          SHA_NAME: ${{ steps.meta.outputs.sha_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          flutter build apk --release --build-name="$version"
-          mkdir -p "${RUNNER_TEMP}/release-assets"
-          apk_name="granapaca-${GITHUB_REF_NAME}.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "${RUNNER_TEMP}/release-assets/${apk_name}"
-          (cd "${RUNNER_TEMP}/release-assets" && sha256sum "${apk_name}" > "${apk_name}.sha256")
+          set -euo pipefail
+          flutter build apk --release --build-name="${BUILD_NAME}" --build-number="${BUILD_NUMBER}"
 
-      - name: Upload release APK artifact
+          apk_built="build/app/outputs/flutter-apk/app-release.apk"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          apksigner_bin=""
+          if [ -n "$sdk_root" ] && [ -d "$sdk_root/build-tools" ]; then
+            apksigner_bin="$(find "$sdk_root/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$apksigner_bin" ] || [ ! -x "$apksigner_bin" ]; then
+            echo "::error::Could not locate apksigner to verify Android release signature."
+            exit 1
+          fi
+          cert_info="$("$apksigner_bin" verify --print-certs "$apk_built")"
+          if printf '%s\n' "$cert_info" | grep -q 'CN=Android Debug'; then
+            echo "::error::Refusing to publish APK signed with the default Android Debug certificate."
+            exit 1
+          fi
+
+          assets_dir="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$assets_dir"
+          cp "$apk_built" "${assets_dir}/${APK_NAME}"
+          (cd "$assets_dir" && sha256sum "${APK_NAME}" > "${SHA_NAME}")
+
+          commit_subject="$(git log -1 --pretty=%s | tr -d '\r')"
+          COMMIT_SUBJECT="$commit_subject" ASSETS_DIR="$assets_dir" python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import pathlib
+
+          assets_dir = pathlib.Path(os.environ["ASSETS_DIR"])
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["VERSION"]
+          build_number = int(os.environ["BUILD_NUMBER"])
+          commit_sha = os.environ["GITHUB_SHA"]
+          apk_name = os.environ["APK_NAME"]
+          sha_name = os.environ["SHA_NAME"]
+          release_tag = os.environ["RELEASE_TAG"]
+          version_tag = os.environ.get("VERSION_TAG", "")
+          published_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          sha256 = (assets_dir / sha_name).read_text(encoding="utf-8").strip().split()[0].lower()
+          subject = os.environ.get("COMMIT_SUBJECT", "").strip()
+          release_notes = subject or f"GranaPaCa v{version} (build {build_number})"
+
+          def write_manifest(path, tag_name):
+              payload = {
+                  "version": version,
+                  "buildNumber": build_number,
+                  "commitSha": commit_sha,
+                  "publishedAt": published_at,
+                  "apkUrl": f"https://github.com/{repo}/releases/download/{tag_name}/{apk_name}",
+                  "sha256": sha256,
+                  "releaseNotes": release_notes,
+              }
+              path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+          write_manifest(assets_dir / "latest.json", release_tag)
+          if version_tag:
+              tag_dir = assets_dir.parent / "tag-manifest"
+              tag_dir.mkdir(parents=True, exist_ok=True)
+              write_manifest(tag_dir / "latest.json", version_tag)
+
+          notes_path = assets_dir.parent / "release-notes.md"
+          notes_path.write_text(
+              f"Versão: `{version}` (build `{build_number}`)\n"
+              f"Commit: `{commit_sha}`\n"
+              f"SHA-256: `{sha256}`\n\n"
+              f"{release_notes}\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: granapaca-android-release-apk
+          name: ${{ steps.meta.outputs.artifact_name }}
           path: ${{ runner.temp }}/release-assets/*
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ steps.meta.outputs.retention_days }}
 
-      - name: Attach APK to GitHub Release
+      - name: Publish Android APK to GitHub Release
         working-directory: ${{ github.workspace }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          SHA_NAME: ${{ steps.meta.outputs.sha_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
-          apk_path="${RUNNER_TEMP}/release-assets/granapaca-${TAG}.apk"
-          sha_path="${apk_path}.sha256"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$apk_path" "$sha_path" --clobber
+          set -euo pipefail
+          assets_dir="${RUNNER_TEMP}/release-assets"
+          apk_path="${assets_dir}/${APK_NAME}"
+          sha_path="${assets_dir}/${SHA_NAME}"
+          manifest_path="${assets_dir}/latest.json"
+          notes_path="${RUNNER_TEMP}/release-notes.md"
+
+          move_tag_ref() {
+            local tag="$1"
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          }
+
+          prune_old_apks() {
+            local tag="$1"
+            local keep_apk="$2"
+            local keep_sha="$3"
+            while IFS= read -r asset_name; do
+              [ -z "$asset_name" ] && continue
+              if [[ "$asset_name" == granapaca-v*.apk || "$asset_name" == granapaca-v*.apk.sha256 ]]; then
+                if [ "$asset_name" != "$keep_apk" ] && [ "$asset_name" != "$keep_sha" ]; then
+                  gh release delete-asset "$tag" "$asset_name" --yes >/dev/null
+                fi
+              fi
+            done < <(gh release view "$tag" --json assets --jq '.assets[].name')
+          }
+
+          if [ "$CHANNEL" = "homolog" ]; then
+            title="Homologação v${VERSION} (build ${BUILD_NUMBER})"
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              gh release upload "$RELEASE_TAG" "$apk_path" "$sha_path" --clobber
+              gh release upload "$RELEASE_TAG" "$manifest_path" --clobber
+              move_tag_ref "$RELEASE_TAG"
+              gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$notes_path" --prerelease --latest=false
+              prune_old_apks "$RELEASE_TAG" "$APK_NAME" "$SHA_NAME"
+            else
+              gh release create "$RELEASE_TAG" "$apk_path" "$sha_path" "$manifest_path" \
+                --target "$GITHUB_SHA" \
+                --title "$title" \
+                --notes-file "$notes_path" \
+                --prerelease \
+                --latest=false
+            fi
           else
-            gh release create "$TAG" "$apk_path" "$sha_path" --title "$TAG" --generate-notes
+            if [ -n "$VERSION_TAG" ]; then
+              tag_manifest_path="${RUNNER_TEMP}/tag-manifest/latest.json"
+              if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
+                gh release upload "$VERSION_TAG" "$apk_path" "$sha_path" --clobber
+                gh release upload "$VERSION_TAG" "$tag_manifest_path" --clobber
+                gh release edit "$VERSION_TAG" --title "$VERSION_TAG" --notes-file "$notes_path" --latest=false
+              else
+                gh release create "$VERSION_TAG" "$apk_path" "$sha_path" "$tag_manifest_path" \
+                  --title "$VERSION_TAG" \
+                  --generate-notes \
+                  --latest=false
+              fi
+            fi
+
+            latest_title="latest — v${VERSION} (build ${BUILD_NUMBER})"
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              gh release upload "$RELEASE_TAG" "$apk_path" "$sha_path" --clobber
+              gh release upload "$RELEASE_TAG" "$manifest_path" --clobber
+              move_tag_ref "$RELEASE_TAG"
+              gh release edit "$RELEASE_TAG" --title "$latest_title" --notes-file "$notes_path" --latest
+              prune_old_apks "$RELEASE_TAG" "$APK_NAME" "$SHA_NAME"
+            else
+              gh release create "$RELEASE_TAG" "$apk_path" "$sha_path" "$manifest_path" \
+                --target "$GITHUB_SHA" \
+                --title "$latest_title" \
+                --notes-file "$notes_path" \
+                --latest
+            fi
           fi
+
+      - name: Remove temporary Android release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/granapaca-release.jks"
