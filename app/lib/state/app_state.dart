@@ -3539,6 +3539,7 @@ class AppState extends ChangeNotifier {
     SpendingCategory? category,
     Essentiality? essentiality,
     List<String> tags = const [],
+    String? clientMutationId,
   }) async {
     _ensureCashAccountExists();
     final cleanedDesc = description.trim().isEmpty
@@ -3547,8 +3548,11 @@ class AppState extends ChangeNotifier {
     final cleanedTags = decodeTags(encodeTags(tags));
     final localId = _localTxSeq++;
     final mutationSeq = _outboxSeq++;
-    final clientMutationId =
-        'cash-${DateTime.now().microsecondsSinceEpoch}-$mutationSeq';
+    final trimmedMutationId = clientMutationId?.trim();
+    final resolvedClientMutationId =
+        (trimmedMutationId != null && trimmedMutationId.isNotEmpty)
+        ? trimmedMutationId
+        : 'cash-${DateTime.now().microsecondsSinceEpoch}-$mutationSeq';
     final normalizedDate = DateTime(date.year, date.month, date.day);
     final signedAmount = -amountCents.abs();
     var queuedOffline = isServerMode && _isOffline;
@@ -3563,7 +3567,7 @@ class AppState extends ChangeNotifier {
           category: category,
           essentiality: essentiality,
           tags: cleanedTags,
-          clientMutationId: clientMutationId,
+          clientMutationId: resolvedClientMutationId,
         );
         final serverTx = created.transaction;
         if (created.serverUuid != null) {
@@ -3647,7 +3651,7 @@ class AppState extends ChangeNotifier {
           createdAt: DateTime.now(),
           localTxId: tx.id,
           payload: {
-            'clientMutationId': clientMutationId,
+            'clientMutationId': resolvedClientMutationId,
             'date': formatTransactionDate(normalizedDate),
             'description': cleanedDesc,
             'amountCents': amountCents.abs(),
