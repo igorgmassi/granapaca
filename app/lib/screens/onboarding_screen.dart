@@ -1,13 +1,16 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../finance/model.dart';
+import '../services/apk_installer.dart';
 import '../state/app_state.dart';
 import '../state/demo_profiles.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../theme/pacoca_mascot.dart';
+import '../widgets/app_update_card.dart';
 import '../widgets/toca_motion.dart';
 
 enum _OnboardingStep {
@@ -30,9 +33,16 @@ enum _OnboardingStep {
 ///   generous breathing room and right-aligned checkboxes
 /// - Bold full-width primary CTA pill anchored at the bottom (RF-08, RF-63).
 class OnboardingScreen extends StatefulWidget {
-  const OnboardingScreen({super.key, this.profileOnly = false});
+  const OnboardingScreen({
+    super.key,
+    this.profileOnly = false,
+    this.apkInstaller,
+    this.isWebOverride,
+  });
 
   final bool profileOnly;
+  final ApkInstaller? apkInstaller;
+  final bool? isWebOverride;
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -2379,6 +2389,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             key: const Key('onboarding_skip_button'),
             label: 'Pular por agora',
             onPressed: _next,
+          ),
+        if (step == _OnboardingStep.welcome && (widget.isWebOverride ?? kIsWeb))
+          Padding(
+            padding: EdgeInsets.only(top: compact ? 2 : 6),
+            child: WebApkDownloadShortcut(
+              key: const Key('onboarding_web_apk_shortcut'),
+              apkInstaller: widget.apkInstaller,
+              isWebOverride: true,
+            ),
           ),
       ],
     );
