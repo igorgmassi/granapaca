@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../demo/demo_data.dart';
@@ -8,6 +7,7 @@ import '../finance/model.dart';
 import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
+import '../security/sensitive_clipboard.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
@@ -1353,7 +1353,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 ),
                 onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: csv));
+                  await SensitiveClipboard.copy(
+                    csv,
+                    label: 'CSV de transações',
+                  );
                   if (dialogContext.mounted) {
                     Navigator.of(dialogContext).pop();
                   }

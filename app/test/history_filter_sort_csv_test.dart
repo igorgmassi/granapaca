@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:granapaca/finance/model.dart';
 import 'package:granapaca/finance/taxonomy.dart';
 import 'package:granapaca/screens/history_screen.dart';
+import 'package:granapaca/security/sensitive_clipboard.dart';
 import 'package:granapaca/state/app_state.dart';
 import 'package:granapaca/state/preferences_store.dart';
 import 'package:granapaca/theme/grana_theme.dart';
@@ -402,17 +403,27 @@ void main() {
     'CSV export includes only filtered sorted slice and copies to clipboard',
     (tester) async {
       String? copiedCsv;
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-            if (call.method == 'Clipboard.setData') {
-              final args = call.arguments as Map<dynamic, dynamic>;
-              copiedCsv = args['text'] as String?;
-            }
-            return null;
-          });
+      const sensitiveChannel = MethodChannel(SensitiveClipboard.channelName);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(sensitiveChannel, (call) async {
+        if (call.method == 'setSensitiveText') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          copiedCsv = args['text'] as String?;
+          return true;
+        }
+        return false;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          copiedCsv = args['text'] as String?;
+        }
+        return null;
+      });
       addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(SystemChannels.platform, null);
+        messenger.setMockMethodCallHandler(sensitiveChannel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
 
       final state = AppState(
@@ -529,17 +540,27 @@ void main() {
     'rejects negative/invalid bounds, supports max-only filter, and exports full filtered set beyond page limit',
     (tester) async {
       String? copiedCsv;
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-            if (call.method == 'Clipboard.setData') {
-              final args = call.arguments as Map<dynamic, dynamic>;
-              copiedCsv = args['text'] as String?;
-            }
-            return null;
-          });
+      const sensitiveChannel = MethodChannel(SensitiveClipboard.channelName);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(sensitiveChannel, (call) async {
+        if (call.method == 'setSensitiveText') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          copiedCsv = args['text'] as String?;
+          return true;
+        }
+        return false;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          copiedCsv = args['text'] as String?;
+        }
+        return null;
+      });
       addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(SystemChannels.platform, null);
+        messenger.setMockMethodCallHandler(sensitiveChannel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
 
       final dataset = Dataset(
