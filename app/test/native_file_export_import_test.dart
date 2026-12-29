@@ -328,6 +328,84 @@ void main() {
         throwsA(isA<FileTransferException>()),
       );
     });
+
+    test('IoFileTransferDriver refuses silent systemTemp fallback and applies POSIX 0600', () async {
+      final emptyHome = await Directory.systemTemp.createTemp('gpaca_empty_home_');
+      final downloadsHome = await Directory.systemTemp.createTemp('gpaca_dl_home_');
+      final downloadsDir = Directory(
+        '${downloadsHome.path}${Platform.pathSeparator}Downloads',
+      )..createSync(recursive: true);
+      addTearDown(() async {
+        if (emptyHome.existsSync()) await emptyHome.delete(recursive: true);
+        if (downloadsHome.existsSync()) await downloadsHome.delete(recursive: true);
+      });
+
+      final uniqueName = 'gpaca-no-tmp-${DateTime.now().microsecondsSinceEpoch}.csv';
+      final leakedTmp = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}$uniqueName',
+      );
+      expect(leakedTmp.existsSync(), isFalse);
+
+      final noEnvDriver = IoFileTransferDriver(
+        environment: const {},
+        isMobilePlatform: () => false,
+      );
+      await expectLater(
+        () => noEnvDriver.saveBytes(
+          fileName: uniqueName,
+          bytes: Uint8List.fromList(utf8.encode('a,b\n1,2')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>()
+              .having((e) => e.code, 'code', 'save_unavailable')
+              .having((e) => e.message, 'message', contains('pasta privada')),
+        ),
+      );
+      expect(leakedTmp.existsSync(), isFalse);
+
+      final noDownloadsDriver = IoFileTransferDriver(
+        environment: {
+          'HOME': emptyHome.path,
+          'USERPROFILE': emptyHome.path,
+        },
+        isMobilePlatform: () => false,
+      );
+      await expectLater(
+        () => noDownloadsDriver.saveBytes(
+          fileName: uniqueName,
+          bytes: Uint8List.fromList(utf8.encode('a,b\n1,2')),
+          mimeType: 'text/csv; charset=utf-8',
+        ),
+        throwsA(
+          isA<FileTransferException>().having(
+            (e) => e.code,
+            'code',
+            'save_unavailable',
+          ),
+        ),
+      );
+      expect(leakedTmp.existsSync(), isFalse);
+
+      final homeDriver = IoFileTransferDriver(
+        environment: {
+          'HOME': downloadsHome.path,
+          'USERPROFILE': downloadsHome.path,
+        },
+        isMobilePlatform: () => false,
+      );
+      final saved = await homeDriver.saveBytes(
+        fileName: 'relatorio-privado.html',
+        bytes: Uint8List.fromList(utf8.encode('<html></html>')),
+        mimeType: 'text/html; charset=utf-8',
+      );
+      expect(saved.savedPath, isNotNull);
+      expect(File(saved.savedPath!).parent.path, equals(downloadsDir.path));
+      if (!Platform.isWindows) {
+        final perms = File(saved.savedPath!).statSync().mode & 0x1FF;
+        expect(perms, equals(0x180));
+      }
+    });
   });
 
   group('Issue #124 — Native file export/import dialogs', () {

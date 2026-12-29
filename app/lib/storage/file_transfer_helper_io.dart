@@ -17,6 +17,7 @@ class IoFileTransferDriver extends FileTransferDriver {
   IoFileTransferDriver({
     this._outputDirectoryProvider,
     this._pathPicker,
+    this._environment,
     MethodChannel? nativeChannel,
     bool Function()? isMobilePlatform,
   }) : _nativeChannel =
@@ -26,6 +27,7 @@ class IoFileTransferDriver extends FileTransferDriver {
 
   final DirectoryProvider? _outputDirectoryProvider;
   final NativePathPicker? _pathPicker;
+  final Map<String, String>? _environment;
   final MethodChannel _nativeChannel;
   final bool Function() _isMobilePlatform;
 
@@ -46,15 +48,16 @@ class IoFileTransferDriver extends FileTransferDriver {
       return injected;
     }
 
+    final env = _environment ?? Platform.environment;
     final candidates = <Directory>[];
     if (Platform.isMacOS || Platform.isLinux) {
-      final home = Platform.environment['HOME'];
+      final home = env['HOME'];
       if (home != null && home.isNotEmpty) {
         candidates.add(Directory('$home${Platform.pathSeparator}Downloads'));
         candidates.add(Directory('$home${Platform.pathSeparator}Documents'));
       }
     } else if (Platform.isWindows) {
-      final profile = Platform.environment['USERPROFILE'];
+      final profile = env['USERPROFILE'];
       if (profile != null && profile.isNotEmpty) {
         candidates.add(Directory('$profile\\Downloads'));
         candidates.add(Directory('$profile\\Documents'));
@@ -66,7 +69,19 @@ class IoFileTransferDriver extends FileTransferDriver {
         return dir;
       }
     }
-    return Directory.systemTemp;
+    throw const FileTransferException(
+      code: 'save_unavailable',
+      message:
+          'Não foi possível localizar uma pasta privada (Downloads ou Documentos) '
+          'para salvar o arquivo. Use o botão "Copiar" como alternativa.',
+    );
+  }
+
+  Future<void> _chmodIfPosix(String mode, String path) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', [mode, path]);
+    } catch (_) {}
   }
 
   Future<File> _createUniqueTarget(Directory directory, String safeName) async {
@@ -118,7 +133,9 @@ class IoFileTransferDriver extends FileTransferDriver {
       }
       final target = await _createUniqueTarget(directory, safeName);
       createdTarget = target;
+      await _chmodIfPosix('600', target.path);
       await target.writeAsBytes(bytes, flush: true);
+      await _chmodIfPosix('600', target.path);
       return FileSaveResult(
         fileName: target.uri.pathSegments.last,
         savedPath: target.path,

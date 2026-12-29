@@ -392,16 +392,6 @@ class NativeFileTransferHandler(
         return DocumentMetadata(displayName, size)
     }
 
-    private fun sanitizeLeafName(raw: String): String {
-        val normalized = raw.replace('\\', '/').trim()
-        val leaf = normalized.substringAfterLast('/').trim()
-        return if (leaf.isEmpty() || leaf == "." || leaf == "..") {
-            "granapaca-arquivo"
-        } else {
-            leaf
-        }
-    }
-
     private fun isRequestActive(requestId: Long): Boolean = synchronized(stateLock) {
         !destroyed && activeRequestId == requestId && pendingResult != null
     }
@@ -452,5 +442,23 @@ class NativeFileTransferHandler(
         private const val REQUEST_PICK_FILE = 4188
         private const val REQUEST_SAVE_FILE = 4189
         private const val DEFAULT_MAX_BYTES = 25 * 1024 * 1024
+
+        internal fun sanitizeLeafName(raw: String): String {
+            val normalized = raw.replace('\\', '/').trim()
+            val withoutControl = buildString(normalized.length) {
+                for (ch in normalized) {
+                    val code = ch.code
+                    if (code >= 0x20 && code != 0x7F) {
+                        append(ch)
+                    }
+                }
+            }
+            val leaf = withoutControl.substringAfterLast('/').trim()
+            return if (leaf.isEmpty() || leaf == "." || leaf == ".." || leaf == "/") {
+                "granapaca-arquivo"
+            } else {
+                leaf
+            }
+        }
     }
 }
