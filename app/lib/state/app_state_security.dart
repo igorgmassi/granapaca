@@ -1,6 +1,80 @@
 part of 'app_state.dart';
 
 extension _AppStateSecurity on AppState {
+  Future<bool> _hasAnyLocalVault() async {
+    final vault = _primaryVault;
+    if (vault != null && await vault.hasVault(AppState.localDeviceNamespace)) {
+      return true;
+    }
+    return _encryptedCache.hasLocalVault();
+  }
+
+  Future<bool> _hasPinWrappedKey() async {
+    final vault = _primaryVault;
+    if (vault != null) {
+      return vault.hasPinWrappedKey();
+    }
+    return _encryptedCache.hasPinWrappedKey();
+  }
+
+  bool _hasUnlockedVaultKeyInMemory() {
+    final vault = _primaryVault;
+    if (vault != null) {
+      return vault.hasUnlockedSession;
+    }
+    return _encryptedCache.hasUnlockedKeyInMemory;
+  }
+
+  Future<void> _wipeServerVault() async {
+    final vault = _primaryVault;
+    final url = _serverUrl?.trim();
+    if (vault != null && url != null && url.isNotEmpty) {
+      await vault.wipeNamespace(url);
+    }
+    await _encryptedCache.wipe();
+  }
+
+  Future<void> _wipeAllVaults() async {
+    final vault = _primaryVault;
+    if (vault != null) {
+      await vault.wipeAll();
+    }
+    await _encryptedCache.wipeAll();
+  }
+
+  Future<void> _migrateLegacyVaultIfNeeded(
+    String namespace, {
+    String? pin,
+  }) async {
+    final vault = _primaryVault;
+    if (vault == null) return;
+    final hasLegacy = namespace == AppState.localDeviceNamespace
+        ? await _encryptedCache.hasLocalVault()
+        : await _encryptedCache.hasServerSnapshot();
+    if (!hasLegacy) return;
+    var unlockedForMigration = false;
+    try {
+      if (pin != null &&
+          !_encryptedCache.hasUnlockedKeyInMemory &&
+          await _encryptedCache.hasPinWrappedKey()) {
+        unlockedForMigration = await _encryptedCache.unlockWithPin(pin);
+        if (!unlockedForMigration) return;
+      }
+      await const VaultMigrationService().migrateNamespace(
+        legacyCache: _encryptedCache,
+        targetVault: vault,
+        namespace: namespace,
+        deleteLegacyOnSuccess: true,
+      );
+    } on CacheIntegrityException {
+      return;
+    } finally {
+      if (unlockedForMigration) {
+        _encryptedCache.lockInMemory();
+      }
+    }
+  }
+
   void _handleTokensChanged(AuthTokens? tokens) {
     _authTokens = tokens;
     _notify();
@@ -95,9 +169,9 @@ extension _AppStateSecurity on AppState {
         'Limite de 5 tentativas incorretas atingido. Por segurança, sua sessão '
         'e o cache offline foram encerrados e você precisa entrar novamente.';
     if (_hasLocalVault) {
-      unawaited(_encryptedCache.wipe());
+      unawaited(_wipeServerVault());
     } else {
-      unawaited(_encryptedCache.wipeAll());
+      unawaited(_wipeAllVaults());
     }
     final wipeHandler = _vaultWipeHandler;
     if (wipeHandler != null) {
@@ -111,7 +185,7 @@ extension _AppStateSecurity on AppState {
   /// zero-server `AppMode.localDevice` mode: wipes the encrypted vault,
   /// disables PIN lock, and starts a clean local workspace.
   Future<void> _resetLocalVaultAfterForgottenPinImpl() async {
-    await _encryptedCache.wipeAll();
+    await _wipeAllVaults();
     await (_vaultWipeHandler?.call(serverOnly: false) ?? Future<void>.value());
     _hasLocalVault = false;
     await _appLock.resetAndDisable();
@@ -119,6 +193,12 @@ extension _AppStateSecurity on AppState {
   }
 
   Future<void> _handlePinConfigured(String pin) async {
+    final vault = _primaryVault;
+    if (vault != null) {
+      await vault.protectWithPin(pin, iterations: _appLock.hashIterations);
+      _encryptedCache.lockInMemory();
+      return;
+    }
     await _encryptedCache.protectWithPin(
       pin,
       iterations: _appLock.hashIterations,
@@ -152,9 +232,26 @@ extension _AppStateSecurity on AppState {
     required bool shouldRestoreLocal,
   }) async {
     try {
-      final cacheUnlocked = await _encryptedCache.unlockWithPin(pin);
-      if (!cacheUnlocked) return;
+      final vault = _primaryVault;
+      final cacheUnlocked = vault != null
+          ? await vault.unlockWithPin(pin)
+          : await _encryptedCache.unlockWithPin(pin);
+      if (!cacheUnlocked || _appLock.isLocked) return;
+      if (shouldRestoreServer) {
+        final url = _serverUrl;
+        if (url != null && url.isNotEmpty) {
+          await _migrateLegacyVaultIfNeeded(url, pin: pin);
+        }
+        if (_appLock.isLocked) return;
+      } else if (shouldRestoreLocal && _mode == AppMode.localDevice) {
+        await _migrateLegacyVaultIfNeeded(
+          AppState.localDeviceNamespace,
+          pin: pin,
+        );
+        if (_appLock.isLocked) return;
+      }
       await (_vaultPinUnlockHandler?.call(pin) ?? Future<void>.value());
+      if (_appLock.isLocked) return;
       if (shouldRestoreServer) {
         _serverMemoryClearedOnLock = false;
         if (!isAuthenticated && !_isOffline) {
@@ -196,11 +293,11 @@ extension _AppStateSecurity on AppState {
     required bool shouldRestoreLocal,
   }) async {
     try {
-      if (await _encryptedCache.hasPinWrappedKey() &&
-          !_encryptedCache.hasUnlockedKeyInMemory) {
+      if (await _hasPinWrappedKey() && !_hasUnlockedVaultKeyInMemory()) {
         _appLock.lockNow();
         return;
       }
+      if (_appLock.isLocked) return;
       if (shouldRestoreServer) {
         _serverMemoryClearedOnLock = false;
         if (!isAuthenticated && !_isOffline) {
@@ -218,12 +315,19 @@ extension _AppStateSecurity on AppState {
   }
 
   Future<void> _handleLockDisabled() async {
+    final vault = _primaryVault;
+    if (vault != null) {
+      await vault.removePinProtection();
+      _encryptedCache.lockInMemory();
+      return;
+    }
     await _encryptedCache.removePinProtection();
   }
 
   void _handleAppLocked() {
     // Always evict and zero the DEK from RAM when locked, even when biometrics
     // are enabled (APP-H02).
+    _primaryVault?.lockInMemory();
     _encryptedCache.lockInMemory();
     if (_mode == AppMode.server) {
       _serverMemoryClearedOnLock = true;
@@ -251,7 +355,7 @@ extension _AppStateSecurity on AppState {
     final leavingLocalDevice = _mode == AppMode.localDevice;
     if (isSwitchingServer || leavingLocalDevice) {
       await _apiClient.logout();
-      await _encryptedCache.wipe();
+      await _wipeServerVault();
       _authTokens = null;
       _activeSessions = const [];
     }
@@ -385,7 +489,7 @@ extension _AppStateSecurity on AppState {
     await _preferences.writeHasActiveServerProfile(false);
     await _preferences.writeAppMode(AppMode.localDevice.name);
     await _persistLocalDeviceIfNeeded();
-    _hasLocalVault = await _encryptedCache.hasLocalVault();
+    _hasLocalVault = await _hasAnyLocalVault();
     _notify();
   }
 
@@ -393,9 +497,15 @@ extension _AppStateSecurity on AppState {
   /// [localDeviceNamespace] on startup or restart.
   Future<bool> _restoreLocalDeviceFromCacheImpl() async {
     try {
-      final snapshot = await _encryptedCache.loadSnapshot(
-        expectedServerUrl: AppState.localDeviceNamespace,
-      );
+      final vault = _primaryVault;
+      if (vault != null) {
+        await _migrateLegacyVaultIfNeeded(AppState.localDeviceNamespace);
+      }
+      final snapshot = vault != null
+          ? await vault.loadSnapshot(AppState.localDeviceNamespace)
+          : await _encryptedCache.loadSnapshot(
+              expectedServerUrl: AppState.localDeviceNamespace,
+            );
       if (snapshot == null) return false;
 
       _hasLocalVault = true;

@@ -323,6 +323,10 @@ class EncryptedCacheStore {
   final CacheStorage _keyStorage;
   Uint8List? _masterKey;
 
+  /// Isolated key-material store shared with [LocalVaultStore] so native
+  /// SQLCipher and legacy `.enc` migration never drift across keystores.
+  CacheStorage get keyStorage => _keyStorage;
+
   /// Whether the DEK is currently held unlocked in memory.
   bool get hasUnlockedKeyInMemory => _masterKey != null;
 

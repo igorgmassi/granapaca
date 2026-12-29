@@ -537,7 +537,7 @@ extension _AppStateSync on AppState {
     await _apiClient.logout();
     _clearServerSessionData();
     await _appLock.resetAndDisable();
-    await _encryptedCache.wipeAll();
+    await _wipeAllVaults();
     await (_vaultWipeHandler?.call(serverOnly: false) ?? Future<void>.value());
     _hasLocalVault = false;
     await _preferences.writeHasActiveServerProfile(false);
@@ -559,7 +559,7 @@ extension _AppStateSync on AppState {
     );
     _clearServerSessionData();
     await _appLock.resetAndDisable();
-    await _encryptedCache.wipeAll();
+    await _wipeAllVaults();
     await (_vaultWipeHandler?.call(serverOnly: false) ?? Future<void>.value());
     _hasLocalVault = false;
     await _preferences.writeHasActiveServerProfile(false);
@@ -786,9 +786,13 @@ extension _AppStateSync on AppState {
     final url = _serverUrl;
     if (url == null || url.isEmpty) return false;
     try {
-      final snapshot = await _encryptedCache.loadSnapshot(
-        expectedServerUrl: url,
-      );
+      final vault = _primaryVault;
+      if (vault != null) {
+        await _migrateLegacyVaultIfNeeded(url);
+      }
+      final snapshot = vault != null
+          ? await vault.loadSnapshot(url)
+          : await _encryptedCache.loadSnapshot(expectedServerUrl: url);
       if (snapshot == null) return false;
 
       _mode = AppMode.server;
@@ -864,11 +868,10 @@ extension _AppStateSync on AppState {
       _safeNotifyListeners();
       return true;
     } on CacheIntegrityException {
-      if (await _encryptedCache.hasPinWrappedKey() &&
-          !_encryptedCache.hasUnlockedKeyInMemory) {
+      if (await _hasPinWrappedKey() && !_hasUnlockedVaultKeyInMemory()) {
         return false;
       }
-      await _encryptedCache.wipe();
+      await _wipeServerVault();
       return false;
     }
   }
@@ -1300,6 +1303,16 @@ extension _AppStateSync on AppState {
       profileAnswersJson: _profileAnswersToJson(_profileAnswers),
       aiProviderConfig: _aiProviderConfig,
     );
+    final vault = _primaryVault;
+    if (vault != null) {
+      await vault.saveSnapshot(snapshot);
+      if (namespace == AppState.localDeviceNamespace) {
+        await _encryptedCache.wipeLocalVault();
+      } else {
+        await _encryptedCache.wipe();
+      }
+      return;
+    }
     await _encryptedCache.saveSnapshot(snapshot);
   }
 

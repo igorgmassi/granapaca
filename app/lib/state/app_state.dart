@@ -14,6 +14,7 @@ import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 import '../security/app_lock.dart';
 import '../storage/encrypted_cache.dart';
+import '../storage/local_vault_store.dart';
 import '../theme/grana_theme.dart';
 import 'demo_profiles.dart';
 import 'preferences_store.dart';
@@ -122,6 +123,7 @@ class AppState extends ChangeNotifier {
     PreferencesStore? preferencesStore,
     GranaPaCaApiClient? apiClient,
     EncryptedCacheStore? encryptedCache,
+    LocalVaultStore? localVaultStore,
     AppLockController? appLock,
     this._simulateNoConnections = false,
     AppMode? initialMode,
@@ -136,6 +138,19 @@ class AppState extends ChangeNotifier {
        _appLock = appLock ?? AppLockController(),
        _isOffline = initialOffline,
        _lastSyncedAt = initialLastSyncedAt {
+    if (localVaultStore != null) {
+      _primaryVault = localVaultStore;
+    } else if (encryptedCache == null &&
+        LocalVaultStore.isNativeSqlCipherSupported) {
+      final candidate = LocalVaultStore.defaultForPlatform(
+        _encryptedCache,
+        keyStorage: _encryptedCache.keyStorage,
+      );
+      if (candidate.driver.isSqlCipherBacked) {
+        _primaryVault = candidate;
+        _ownedDefaultVault = candidate;
+      }
+    }
     _hideValues = _preferences.readHideValues();
     _themeMode = _preferences.readThemeMode();
     _floatingPacocaEnabled = _preferences.readFloatingPacocaEnabled();
@@ -191,8 +206,7 @@ class AppState extends ChangeNotifier {
         _mode == AppMode.localDevice ||
         (_mode == AppMode.demo && _hasLocalVault);
     _appLock.isPinRequiredForVault = () async =>
-        await _encryptedCache.hasPinWrappedKey() &&
-        !_encryptedCache.hasUnlockedKeyInMemory;
+        await _hasPinWrappedKey() && !_hasUnlockedVaultKeyInMemory();
     _appLock.onLockoutSessionCleared = _handleLockoutSessionCleared;
     _appLock.onPinConfigured = _handlePinConfigured;
     _appLock.onPinUnlocked = _handlePinUnlocked;
@@ -272,8 +286,34 @@ class AppState extends ChangeNotifier {
   final GranaPaCaApiClient _apiClient;
   final EncryptedCacheStore _encryptedCache;
   final AppLockController _appLock;
+  LocalVaultStore? _primaryVault;
+  LocalVaultStore? _ownedDefaultVault;
   Future<void> Function(String pin)? _vaultPinUnlockHandler;
   Future<void> Function({required bool serverOnly})? _vaultWipeHandler;
+
+  /// Active single source of truth for native SQLCipher persistence, or `null`
+  /// when running on Web (`EncryptedCacheStore` over `localStorage`).
+  LocalVaultStore? get primaryVault => _primaryVault;
+
+  /// Binds an external [LocalVaultStore] (for example, a SQLCipher vault owned
+  /// by `VaultAndSharedController`) as the single persistence backend for this
+  /// [AppState], returning the previously attached store so callers can restore
+  /// it cleanly on dispose.
+  LocalVaultStore? attachPrimaryVault(LocalVaultStore? vault) {
+    final previous = _primaryVault;
+    _primaryVault = vault;
+    return previous;
+  }
+
+  /// Restores [restoreTo] if [expected] is still the currently attached vault.
+  void detachPrimaryVault(
+    LocalVaultStore expected, {
+    LocalVaultStore? restoreTo,
+  }) {
+    if (identical(_primaryVault, expected)) {
+      _primaryVault = restoreTo;
+    }
+  }
 
   void registerVaultLifecycle({
     required Future<void> Function(String pin) onPinUnlock,
@@ -408,6 +448,14 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _appLock.removeListener(notifyListeners);
     _appLock.dispose();
+    final owned = _ownedDefaultVault;
+    _ownedDefaultVault = null;
+    if (identical(_primaryVault, owned)) {
+      _primaryVault = null;
+    }
+    if (owned != null) {
+      unawaited(owned.close());
+    }
     super.dispose();
   }
 
@@ -484,7 +532,7 @@ class AppState extends ChangeNotifier {
   Future<void> initialize() async {
     var localVaultReadFailed = false;
     try {
-      _hasLocalVault = await _encryptedCache.hasLocalVault();
+      _hasLocalVault = await _hasAnyLocalVault();
     } catch (_) {
       localVaultReadFailed = true;
       _hasLocalVault = false;
@@ -494,7 +542,7 @@ class AppState extends ChangeNotifier {
     }
     var hasWrappedKey = false;
     try {
-      hasWrappedKey = await _encryptedCache.hasPinWrappedKey();
+      hasWrappedKey = await _hasPinWrappedKey();
     } catch (_) {
       _lastPersistenceError ??=
           'Não foi possível verificar a chave protegida por PIN neste aparelho.';

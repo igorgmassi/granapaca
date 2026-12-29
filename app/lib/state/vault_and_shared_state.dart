@@ -58,18 +58,35 @@ class VaultAndSharedController extends ChangeNotifier {
   }) : _nativeSqlCipherSupported =
            nativeSqlCipherSupported ??
            LocalVaultStore.isNativeSqlCipherSupported,
-       _ownsLocalVaultStore = localVaultStore == null,
+       _ownsLocalVaultStore =
+           localVaultStore == null &&
+           (nativeSqlCipherSupported != null ||
+               baseDirectoryPath != null ||
+               keyStorage != null ||
+               state.primaryVault == null),
        _notificationService =
            notificationService ?? createDefaultLocalNotificationService(),
        localVaultStore =
            localVaultStore ??
-           LocalVaultStore.defaultForPlatform(
-             state.encryptedCache,
-             nativeSqlCipherSupported: nativeSqlCipherSupported,
-             baseDirectoryPath: baseDirectoryPath,
-             keyStorage: keyStorage,
-           ),
+           ((nativeSqlCipherSupported == null &&
+                   baseDirectoryPath == null &&
+                   keyStorage == null &&
+                   state.primaryVault != null)
+               ? state.primaryVault!
+               : LocalVaultStore.defaultForPlatform(
+                   state.encryptedCache,
+                   nativeSqlCipherSupported: nativeSqlCipherSupported,
+                   baseDirectoryPath: baseDirectoryPath,
+                   keyStorage: keyStorage ?? state.encryptedCache.keyStorage,
+                 )),
        _clock = clock ?? DateTime.now {
+    if (this.localVaultStore.driver.isSqlCipherBacked) {
+      _attachedToAppState =
+          !identical(this.localVaultStore, state.primaryVault);
+      if (_attachedToAppState) {
+        _previousAppStateVault = state.attachPrimaryVault(this.localVaultStore);
+      }
+    }
     _notificationSync = LocalReminderNotificationSync(_notificationService);
     _osRemindersEnabled = state.preferencesStore.readOsRemindersEnabled();
     _wasLocked = state.appLock.isLocked;
@@ -94,6 +111,8 @@ class VaultAndSharedController extends ChangeNotifier {
   final bool _ownsLocalVaultStore;
   final DateTime Function() _clock;
   final VaultMigrationService _migrationService = const VaultMigrationService();
+  bool _attachedToAppState = false;
+  LocalVaultStore? _previousAppStateVault;
 
   bool _disposed = false;
   bool _wasLocked = false;
@@ -216,20 +235,26 @@ class VaultAndSharedController extends ChangeNotifier {
 
   Future<void> _handlePinUnlocked(String pin) async {
     if (_disposed) return;
-    final unlocked = await localVaultStore.unlockWithPin(pin);
+    final unlocked = localVaultStore.hasUnlockedSession
+        ? true
+        : await localVaultStore.unlockWithPin(pin);
     if (unlocked && !_disposed && !state.appLock.isLocked) {
       await ensureHydrated(force: true);
     }
   }
 
   Future<void> _handleWipeRequested({required bool serverOnly}) async {
-    if (serverOnly) {
-      final url = state.serverUrl?.trim();
-      if (url != null && url.isNotEmpty) {
-        await localVaultStore.wipeNamespace(url);
+    if (!identical(localVaultStore, state.primaryVault)) {
+      if (serverOnly) {
+        final url = state.serverUrl?.trim();
+        if (url != null && url.isNotEmpty) {
+          await localVaultStore.wipeNamespace(url);
+        }
+      } else {
+        await localVaultStore.wipeAll();
       }
-    } else {
-      await localVaultStore.wipeAll();
+    }
+    if (!serverOnly) {
       _osRemindersEnabled = false;
       _osNotificationsNotice = null;
       await _notificationSync.cancelAll();
@@ -271,6 +296,14 @@ class VaultAndSharedController extends ChangeNotifier {
       onPinUnlock: _handlePinUnlocked,
       onWipe: _handleWipeRequested,
     );
+    if (_attachedToAppState) {
+      state.detachPrimaryVault(
+        localVaultStore,
+        restoreTo: _previousAppStateVault,
+      );
+      _attachedToAppState = false;
+      _previousAppStateVault = null;
+    }
     try {
       state.appLock.removeListener(_handleAppLockChanged);
     } catch (_) {}
@@ -343,15 +376,22 @@ class VaultAndSharedController extends ChangeNotifier {
       if (drv is InMemoryVaultDriver && !drv.hasUnlockedSession) {
         drv.unlockInMemory();
       }
-      final migration = await _migrationService.migrateNamespace(
-        legacyCache: state.encryptedCache,
-        targetVault: localVaultStore,
-        namespace: targetNamespace,
-      );
-      if (_disposed) return;
-      _lastMigrationResult = migration;
-      if (migration.status != VaultMigrationStatus.noLegacySnapshot) {
-        changed = true;
+      final isWebExtensionsOnly =
+          drv is EncryptedCacheVaultDriver && state.primaryVault == null;
+      if (!isWebExtensionsOnly) {
+        final migration = await _migrationService.migrateNamespace(
+          legacyCache: state.encryptedCache,
+          targetVault: localVaultStore,
+          namespace: targetNamespace,
+          deleteLegacyOnSuccess:
+              identical(localVaultStore, state.primaryVault) &&
+              drv.isSqlCipherBacked,
+        );
+        if (_disposed) return;
+        _lastMigrationResult = migration;
+        if (migration.status != VaultMigrationStatus.noLegacySnapshot) {
+          changed = true;
+        }
       }
 
       final bundle = await localVaultStore.loadBundle(targetNamespace);
@@ -441,7 +481,18 @@ class VaultAndSharedController extends ChangeNotifier {
     _hydratedNamespace = ns;
     _hydrated = true;
     if (ns == demoShowcaseNamespace) return;
-    final fallbackSnapshot = _buildSnapshotFromAppState(ns);
+    final isWebExtensionsOnly =
+        localVaultStore.driver is EncryptedCacheVaultDriver &&
+        state.primaryVault == null;
+    final fallbackSnapshot = isWebExtensionsOnly
+        ? CachedSnapshot(
+            serverUrl: ns,
+            lastSyncedAt: state.lastSyncedAt ?? _clock().toUtc(),
+            banks: const [],
+            accounts: const [],
+            transactions: const [],
+          )
+        : _buildSnapshotFromAppState(ns);
     try {
       VaultRecordBundle? existing;
       if (await localVaultStore.hasVault(ns)) {
@@ -461,8 +512,8 @@ class VaultAndSharedController extends ChangeNotifier {
       };
       await localVaultStore.saveSnapshot(
         fallbackSnapshot,
-        migratedFromLegacy: existing?.migratedFromLegacy ?? true,
-        migratedAtUtc: existing?.migratedAtUtc ?? _clock().toUtc(),
+        migratedFromLegacy: existing?.migratedFromLegacy ?? false,
+        migratedAtUtc: existing?.migratedAtUtc,
         extensions: nextExtensions,
       );
     } catch (_) {
