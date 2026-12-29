@@ -2536,6 +2536,9 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
                 key: const Key('gpaca_export_passphrase_field'),
                 controller: _passphraseController,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 decoration: const InputDecoration(
                   labelText: 'Frase-senha (mínimo 8 caracteres)',
                 ),
@@ -2760,6 +2763,9 @@ class _RestoreGpacaDialogState extends State<_RestoreGpacaDialog> {
                 key: const Key('gpaca_restore_passphrase_field'),
                 controller: _passphraseController,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 decoration: const InputDecoration(
                   labelText: 'Frase-senha do backup',
                 ),
@@ -3133,6 +3139,9 @@ class _ExportSharedDeltaDialogState extends State<_ExportSharedDeltaDialog> {
                 key: const Key('shared_delta_export_passphrase_field'),
                 controller: _passphraseController,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 decoration: const InputDecoration(
                   labelText: 'Frase-senha combinada da casa (mín. 8 caracteres)',
                 ),
@@ -3248,6 +3257,9 @@ class _ImportSharedDeltaDialogState extends State<_ImportSharedDeltaDialog> {
                 key: const Key('shared_delta_import_passphrase_field'),
                 controller: _passphraseController,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 decoration: const InputDecoration(
                   labelText: 'Frase-senha combinada da casa',
                 ),
@@ -3365,12 +3377,18 @@ class _PurgeAccountDialogState extends State<_PurgeAccountDialog> {
                 key: const Key('purge_password_field'),
                 controller: _passwordController,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 decoration: const InputDecoration(labelText: 'Senha atual'),
               ),
               const SizedBox(height: GranaSpacing.sm),
               TextField(
                 key: const Key('purge_totp_field'),
                 controller: _totpController,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: 'Código do autenticador (6 dígitos)',
