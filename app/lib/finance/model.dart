@@ -184,6 +184,7 @@ class Transaction {
     this.isCashEntry = false,
     this.pendingSync = false,
     this.externalFitId,
+    this.seriesId,
   });
 
   /// Unique; breaks ties so the order is the same on every platform.
@@ -221,6 +222,10 @@ class Transaction {
   /// Optional provider/statement unique ID (such as OFX `<FITID>`) used to
   /// deduplicate repeated statement imports.
   final String? externalFitId;
+
+  /// Optional shared identifier linking manually created recurring or
+  /// installment entries for series-level editing or deletion.
+  final String? seriesId;
 }
 
 /// Fields that can be manually corrected without altering the immutable
@@ -423,6 +428,7 @@ class EffectiveTransaction {
   bool get hasManualAdjustments => adjustedFields.isNotEmpty;
   bool get isCashEntry => original.isCashEntry;
   bool get pendingSync => original.pendingSync;
+  String? get seriesId => original.seriesId;
 
   /// Converts to a plain [Transaction] with effective fields so pure
   /// query functions work uniformly on both original and adjusted data.
@@ -444,6 +450,7 @@ class EffectiveTransaction {
     isCashEntry: original.isCashEntry,
     pendingSync: original.pendingSync,
     externalFitId: original.externalFitId,
+    seriesId: original.seriesId,
   );
 }
 

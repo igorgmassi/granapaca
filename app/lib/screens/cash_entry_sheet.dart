@@ -559,6 +559,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
 
     try {
       if (state.isLocalDeviceMode) {
+        final seriesId = batch.plan.length > 1 ? batch.batchKey : null;
         for (final item in batch.plan) {
           if (batch.savedIndices.contains(item.index)) continue;
           await state.addManualTransaction(
@@ -571,6 +572,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
             category: _kind == TxKind.expense ? _category : null,
             essentiality: _kind == TxKind.expense ? _essentiality : null,
             tags: item.tags,
+            seriesId: seriesId,
           );
           batch.savedIndices.add(item.index);
         }

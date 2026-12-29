@@ -246,6 +246,63 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
     );
   }
 
+  Future<void> _confirmAndDeleteManualSeries(
+    AppState state,
+    EffectiveTransaction tx,
+    int seriesCount,
+  ) async {
+    final remaining = seriesCount - 1;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir este e os próximos?'),
+        content: Text(
+          'O lançamento "${tx.description}" e mais $remaining próximo(s) da '
+          'mesma série serão removidos do seu extrato local. Você poderá '
+          'desfazer logo em seguida.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('manual_tx_confirm_delete_button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+              minimumSize: const Size(
+                GranaSpacing.alvoDeToque,
+                GranaSpacing.alvoDeToque,
+              ),
+            ),
+            child: Text('Excluir $seriesCount lançamento(s)'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final snapshots = await state.deleteManualTransactionSeriesFrom(tx.id);
+    if (snapshots.isEmpty || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          '${snapshots.length} lançamento(s) da série excluído(s).',
+        ),
+        action: SnackBarAction(
+          label: 'Desfazer',
+          onPressed: () {
+            state.restoreManualTransactionSnapshots(snapshots);
+          },
+        ),
+      ),
+    );
+  }
+
   void _addTagFromInput() {
     final parsed = decodeTags(_tagController.text);
     if (parsed.isEmpty) return;
@@ -372,6 +429,13 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
         .firstOrNull;
     if (tx == null) return const SizedBox.shrink();
     final isManualEntry = state.isManualTransaction(tx.id);
+    final seriesAll = isManualEntry
+        ? state.manualSeriesTransactions(tx.id)
+        : const <EffectiveTransaction>[];
+    final seriesFromHere = isManualEntry
+        ? state.manualSeriesTransactions(tx.id, fromCurrentOnward: true)
+        : const <EffectiveTransaction>[];
+    final hasSeriesDeleteOptions = seriesFromHere.length > 1;
     final account = state.originalDataset.account(tx.accountId);
     final bank = state.originalDataset.bank(account.bankId);
     final historyEntries = state.adjustmentsFor(tx.id);
@@ -587,6 +651,13 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                           label: 'Parcela',
                           value:
                               'Parcela ${tx.installment} de ${tx.installmentCount}',
+                        ),
+                      ],
+                      if (seriesAll.length > 1) ...[
+                        const SizedBox(height: GranaSpacing.sm),
+                        _InfoLine(
+                          label: 'Série',
+                          value: '${seriesAll.length} lançamento(s) vinculado(s)',
                         ),
                       ],
                       const SizedBox(height: GranaSpacing.sm),
@@ -1055,26 +1126,74 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                   label: const Text('Salvar lançamento'),
                 ),
                 const SizedBox(height: GranaSpacing.sm),
-                Semantics(
-                  button: true,
-                  label:
-                      'Excluir lançamento manual ${tx.description}. Pede confirmação antes de remover.',
-                  child: OutlinedButton.icon(
-                    key: const Key('manual_tx_delete_button'),
-                    onPressed: () =>
-                        _confirmAndDeleteManualTransaction(state, tx),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(
-                        GranaSpacing.alvoDeToque,
-                        GranaSpacing.alvoDeToque,
+                if (hasSeriesDeleteOptions) ...[
+                  Semantics(
+                    button: true,
+                    label:
+                        'Excluir só este lançamento ${tx.description}. Pede confirmação antes de remover.',
+                    child: OutlinedButton.icon(
+                      key: const Key('manual_tx_delete_single_button'),
+                      onPressed: () =>
+                          _confirmAndDeleteManualTransaction(state, tx),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(
+                          GranaSpacing.alvoDeToque,
+                          GranaSpacing.alvoDeToque,
+                        ),
+                        foregroundColor: scheme.error,
+                        side: BorderSide(color: scheme.error),
                       ),
-                      foregroundColor: scheme.error,
-                      side: BorderSide(color: scheme.error),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      label: const Text('Excluir só este'),
                     ),
-                    icon: const Icon(Icons.delete_outline_rounded),
-                    label: const Text('Excluir lançamento'),
                   ),
-                ),
+                  const SizedBox(height: GranaSpacing.sm),
+                  Semantics(
+                    button: true,
+                    label:
+                        'Excluir este e os próximos ${seriesFromHere.length} lançamentos da série. Pede confirmação antes de remover.',
+                    child: OutlinedButton.icon(
+                      key: const Key('manual_tx_delete_series_button'),
+                      onPressed: () => _confirmAndDeleteManualSeries(
+                        state,
+                        tx,
+                        seriesFromHere.length,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(
+                          GranaSpacing.alvoDeToque,
+                          GranaSpacing.alvoDeToque,
+                        ),
+                        foregroundColor: scheme.error,
+                        side: BorderSide(color: scheme.error),
+                      ),
+                      icon: const Icon(Icons.delete_sweep_outlined),
+                      label: Text(
+                        'Excluir este e os próximos (${seriesFromHere.length})',
+                      ),
+                    ),
+                  ),
+                ] else
+                  Semantics(
+                    button: true,
+                    label:
+                        'Excluir lançamento manual ${tx.description}. Pede confirmação antes de remover.',
+                    child: OutlinedButton.icon(
+                      key: const Key('manual_tx_delete_button'),
+                      onPressed: () =>
+                          _confirmAndDeleteManualTransaction(state, tx),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(
+                          GranaSpacing.alvoDeToque,
+                          GranaSpacing.alvoDeToque,
+                        ),
+                        foregroundColor: scheme.error,
+                        side: BorderSide(color: scheme.error),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      label: const Text('Excluir lançamento'),
+                    ),
+                  ),
               ] else ...[
                 const SizedBox(height: GranaSpacing.lg),
                 TextField(
