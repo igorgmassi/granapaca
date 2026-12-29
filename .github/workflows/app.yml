@@ -150,6 +150,7 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - env:
           ARGS: ${{ matrix.args }}
+          ORG_GRADLE_PROJECT_allowDebugSigning: ${{ matrix.target == 'android' && 'true' || '' }}
         run: flutter build $ARGS
       - if: matrix.target == 'android'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
