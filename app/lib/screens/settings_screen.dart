@@ -6,6 +6,8 @@ import '../finance/queries.dart' show formatFullDate, formatMonthYear;
 import '../finance/shared_expenses.dart';
 import '../finance/taxonomy.dart';
 import '../security/sensitive_clipboard.dart';
+import '../services/apk_installer.dart';
+import '../services/app_update_service.dart';
 import '../state/app_state.dart';
 import '../state/vault_and_shared_state.dart';
 import '../storage/file_transfer_helper.dart';
@@ -13,6 +15,7 @@ import '../storage/gpaca_backup_codec.dart';
 import '../theme/grana_theme.dart';
 import '../theme/grana_widgets.dart';
 import '../theme/pacoca_mascot.dart';
+import '../widgets/app_update_card.dart';
 import '../widgets/toca_clay_art.dart';
 import '../widgets/toca_guide_widgets.dart';
 import '../widgets/toca_icons.dart';
@@ -31,7 +34,16 @@ import 'tags_management_screen.dart';
 /// profile guide, bank connections, server authentication, active sessions,
 /// and demo controls (RF-01..05, RF-08, RF-12..14, RF-27, RF-31, RF-63).
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({
+    super.key,
+    this.updateService,
+    this.apkInstaller,
+    this.isWebOverride,
+  });
+
+  final AppUpdateService? updateService;
+  final ApkInstaller? apkInstaller;
+  final bool? isWebOverride;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -1494,6 +1506,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ],
+
+          const SizedBox(height: GranaSpacing.xl),
+
+          TocaEntrance(
+            delayMs: 40,
+            durationMs: 320,
+            slideY: 0,
+            beginScale: 1.0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                sectionEyebrow('Atualizações e APK'),
+                groupedCard([
+                  AppUpdateCard(
+                    updateService: widget.updateService,
+                    apkInstaller: widget.apkInstaller,
+                    isWebOverride: widget.isWebOverride,
+                  ),
+                ]),
+              ],
+            ),
+          ),
 
           const SizedBox(height: GranaSpacing.xl),
 
