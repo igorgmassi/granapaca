@@ -198,6 +198,11 @@ public static class ReceiptsModule
                     detail: error,
                     statusCode: StatusCodes.Status403Forbidden,
                     extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "receipt_item_consent_required" }),
+                StatusCodes.Status404NotFound => Results.Problem(
+                    title: "Transação não encontrada",
+                    detail: error ?? "Transação não encontrada para este domicílio.",
+                    statusCode: StatusCodes.Status404NotFound,
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "transaction_not_found" }),
                 _ => Results.Problem(
                     title: "Erro ao interpretar NFC-e",
                     detail: error,
@@ -210,6 +215,7 @@ public static class ReceiptsModule
         .Produces<ParseNfceResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
         .Produces(StatusCodes.Status401Unauthorized);
 
@@ -225,7 +231,7 @@ public static class ReceiptsModule
                 return Results.Unauthorized();
             }
 
-            var (statusCode, error, data) = await service.ApplySplitsAsync(
+            var (statusCode, errorCode, error, data) = await service.ApplySplitsAsync(
                 householdId,
                 id,
                 request,
@@ -233,17 +239,21 @@ public static class ReceiptsModule
 
             return statusCode switch
             {
-                200 => Results.Ok(data),
-                404 => Results.Problem(
-                    title: "Comprovante não encontrado",
-                    detail: error ?? "Comprovante não encontrado.",
+                StatusCodes.Status200OK => Results.Ok(data),
+                StatusCodes.Status404NotFound => Results.Problem(
+                    title: errorCode == "transaction_not_found"
+                        ? "Transação não encontrada"
+                        : "Comprovante não encontrado",
+                    detail: error ?? (errorCode == "transaction_not_found"
+                        ? "Transação não encontrada."
+                        : "Comprovante não encontrado."),
                     statusCode: StatusCodes.Status404NotFound,
-                    extensions: new Dictionary<string, object?> { ["code"] = "receipt_not_found" }),
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "receipt_not_found" }),
                 _ => Results.Problem(
                     title: "Erro ao aplicar divisão do comprovante",
                     detail: error,
                     statusCode: StatusCodes.Status400BadRequest,
-                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_receipt_splits" })
+                    extensions: new Dictionary<string, object?> { ["code"] = errorCode ?? "invalid_receipt_splits" })
             };
         })
         .WithName("ApplyReceiptSplits")
