@@ -1663,8 +1663,10 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
       );
     }
 
-    return Column(
-      children: [
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
             GranaSpacing.lg,
@@ -1743,11 +1745,11 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
             bottomHeight: 18,
             color: scheme.surface,
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 GranaSpacing.lg,
                 GranaSpacing.md,
                 GranaSpacing.lg,
-                GranaSpacing.lg,
+                GranaSpacing.lg + MediaQuery.paddingOf(context).bottom,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2397,6 +2399,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
           ),
         ),
       ],
+      ),
     );
   }
 }
