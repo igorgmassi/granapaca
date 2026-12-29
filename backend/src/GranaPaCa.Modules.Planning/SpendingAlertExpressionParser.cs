@@ -55,6 +55,7 @@ internal static partial class SpendingAlertExpressionParser
 
             ["servicos"] = "services",
             ["assinaturas"] = "services",
+            ["assinaturas e servicos"] = "services",
             ["servicos e assinaturas"] = "services",
             ["services"] = "services",
 

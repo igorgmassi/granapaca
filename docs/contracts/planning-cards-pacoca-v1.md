@@ -216,7 +216,7 @@ Analisa até 6 meses de histórico para detectar cobranças recorrentes, aumento
       "merchantNormalized": "streaming cine",
       "displayName": "Streaming Cine+",
       "category": "services",
-      "categoryLabel": "Serviços e assinaturas",
+      "categoryLabel": "Assinaturas e serviços",
       "estimatedMonthlyCents": 4990,
       "estimatedAnnualCents": 59880,
       "occurrences": 3,
