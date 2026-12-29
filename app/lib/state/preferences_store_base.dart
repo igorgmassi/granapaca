@@ -1,23 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Supported in-app accessibility text scale factors.
-const List<double> supportedTextScaleFactors = [1.0, 1.25, 1.5, 2.0];
+import '../core/text_scale.dart';
+import '../security/app_lock_store.dart';
 
-/// Snaps any persisted or user-supplied scale factor to the nearest supported
-/// value in [supportedTextScaleFactors].
-double normalizeTextScaleFactor(double? value) {
-  if (value == null || !value.isFinite) return 1.0;
-  var best = 1.0;
-  var bestDiff = double.infinity;
-  for (final candidate in supportedTextScaleFactors) {
-    final diff = (value - candidate).abs();
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      best = candidate;
-    }
-  }
-  return best;
-}
+export '../core/text_scale.dart';
+export '../security/app_lock_store.dart';
 
 /// Normalizes persisted checklist step identifiers by trimming whitespace and
 /// removing duplicates while keeping a stable iteration order.
@@ -45,60 +32,8 @@ enum DockActionStyle {
   elevatedFlame,
 }
 
-/// Persisted non-secret metadata for local App Lock (RF-04).
-///
-/// Stores ONLY the salted PBKDF2 hash (`v1:<iter>:<salt>:<hash>` or legacy
-/// `salt:hash`), never the plaintext PIN.
-class AppLockConfig {
-  const AppLockConfig({
-    required this.isEnabled,
-    this.pinHash,
-    this.biometricEnabled = false,
-    this.inactivityTimeoutSeconds = 120,
-    this.failedAttempts = 0,
-    this.lockoutRounds = 0,
-    this.cooldownUntilEpochMs,
-  });
-
-  final bool isEnabled;
-  final String? pinHash;
-  final bool biometricEnabled;
-  final int inactivityTimeoutSeconds;
-  final int failedAttempts;
-  final int lockoutRounds;
-  final int? cooldownUntilEpochMs;
-
-  factory AppLockConfig.fromJson(Map<String, dynamic> json) => AppLockConfig(
-    isEnabled: (json['isEnabled'] as bool?) ?? false,
-    pinHash: json['pinHash'] as String?,
-    biometricEnabled: (json['biometricEnabled'] as bool?) ?? false,
-    inactivityTimeoutSeconds:
-        (json['inactivityTimeoutSeconds'] as num?)?.toInt() ?? 120,
-    failedAttempts: ((json['failedAttempts'] as num?)?.toInt() ?? 0).clamp(
-      0,
-      1000,
-    ),
-    lockoutRounds: ((json['lockoutRounds'] as num?)?.toInt() ?? 0).clamp(
-      0,
-      1000,
-    ),
-    cooldownUntilEpochMs: (json['cooldownUntilEpochMs'] as num?)?.toInt(),
-  );
-
-  Map<String, dynamic> toJson() => {
-    'isEnabled': isEnabled,
-    'pinHash': pinHash,
-    'biometricEnabled': biometricEnabled,
-    'inactivityTimeoutSeconds': inactivityTimeoutSeconds,
-    'failedAttempts': failedAttempts,
-    'lockoutRounds': lockoutRounds,
-    if (cooldownUntilEpochMs != null)
-      'cooldownUntilEpochMs': cooldownUntilEpochMs,
-  };
-}
-
 /// Persistence contract for lightweight UI preferences (RF-01, RF-04, RF-05).
-abstract class PreferencesStore {
+abstract class PreferencesStore implements AppLockConfigStore {
   /// Whether the underlying preference file existed but failed to parse.
   bool get hasLoadError => false;
 
@@ -111,7 +46,9 @@ abstract class PreferencesStore {
   String? readServerUrl();
   Future<void> writeServerUrl(String? url);
 
+  @override
   AppLockConfig? readAppLockConfig();
+  @override
   Future<void> writeAppLockConfig(AppLockConfig? config);
 
   bool readHasActiveServerProfile();

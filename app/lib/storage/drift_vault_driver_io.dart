@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 
-import '../api/api_models.dart';
+import '../finance/finance_json.dart';
 import '../finance/model.dart';
 import '../finance/queries.dart';
 import 'cache_storage_base.dart';

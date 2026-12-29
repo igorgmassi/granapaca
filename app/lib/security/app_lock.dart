@@ -4,8 +4,8 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../state/preferences_store_base.dart';
-import '../storage/pure_crypto.dart';
+import '../core/pure_crypto.dart';
+import 'app_lock_store.dart';
 import 'biometric_authenticator.dart';
 
 export 'biometric_auth_base.dart';
@@ -52,7 +52,7 @@ class AppLockController extends ChangeNotifier {
   static const int _legacyHashIterations = 5000;
 
   final BiometricAuthenticator _biometricAuthenticator;
-  PreferencesStore? _preferencesStore;
+  AppLockConfigStore? _preferencesStore;
   final DateTime Function() _clock;
   final int _hashIterations;
 
@@ -138,7 +138,7 @@ class AppLockController extends ChangeNotifier {
 
   /// Attaches a [PreferencesStore] after construction (if not already bound)
   /// and restores any persisted lock configuration on cold start.
-  void attachPreferencesStore(PreferencesStore store) {
+  void attachPreferencesStore(AppLockConfigStore store) {
     if (_preferencesStore != null) return;
     _preferencesStore = store;
     if (!_isEnabled && !hasPin) {
@@ -146,7 +146,7 @@ class AppLockController extends ChangeNotifier {
     }
   }
 
-  void _loadFromPreferences(PreferencesStore store) {
+  void _loadFromPreferences(AppLockConfigStore store) {
     final saved = store.readAppLockConfig();
     if (saved == null ||
         !saved.isEnabled ||
