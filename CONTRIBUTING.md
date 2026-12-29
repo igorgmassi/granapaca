@@ -1,6 +1,16 @@
 # Como contribuir
 
-Obrigado pelo interesse! O GranaPaCá está em planejamento, então issues com ideias, dúvidas e críticas à arquitetura já ajudam muito.
+Obrigado pelo interesse! O GranaPaCá é um app de finanças pessoais open source (AGPL-3.0), self-hosted e somente leitura. Issues com ideias, dúvidas, correções e melhorias de arquitetura ajudam muito.
+
+## Estrutura do repositório
+
+| Pasta | O que tem |
+|---|---|
+| `app/` | App Flutter (Android, iOS, Windows, macOS, Linux e demo web) |
+| `backend/` | API em .NET 10 + ASP.NET Core, monólito modular, Dapper + DbUp, PostgreSQL 18 |
+| `infra/` | `docker compose` da instância |
+| `docs/adr/` | Decisões de arquitetura, uma por arquivo |
+| `docs/design/` | Identidade visual e telas |
 
 ## A regra de ouro: nada de dados reais
 
@@ -17,8 +27,20 @@ Se algo real escapar, avise em sigilo pelo [relato privado de segurança](SECURI
 ## Fluxo de trabalho
 
 1. Crie uma branch curta a partir da `main`: `feat/...`, `fix/...`, `docs/...` ou `chore/...`.
-2. Faça commits no padrão [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/), por exemplo `feat(ledger): detect transfers between own accounts`.
-3. Abra um PR para a `main` preenchendo o template. O merge é por squash.
+2. Faça commits no padrão [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/), por exemplo `feat(ledger): detect transfers between own accounts`. O título do PR segue o mesmo padrão, e o CI confere.
+3. Abra um PR para a `main` preenchendo o template. A `main` é protegida: só aceita PR com os checks verdes, e o merge é por squash. Nunca faça push direto nem force push na `main`.
+
+## Antes de abrir o PR
+
+| Mudou | Rode |
+|---|---|
+| `app/` | `flutter pub get --enforce-lockfile`, `flutter analyze --fatal-infos` e `flutter test`, dentro de `app/` |
+| `backend/` | `dotnet restore --locked-mode`, `dotnet build` e `dotnet test`, dentro de `backend/` |
+| `docs/design/` | o gerador da parte que mudou (cada arquivo da parte diz qual) e `node docs/design/tokens/check-contrast.mjs` |
+
+## Design
+
+Antes de mexer em design, leia [`docs/design/README.md`](docs/design/README.md) e [`DESIGN.md`](DESIGN.md). Lá estão as decisões consolidadas, quem cuida de cada parte e como contribuir sem sobrepor trabalho em andamento.
 
 ## Proteção contra vazamento de segredos
 

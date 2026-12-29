@@ -10,7 +10,7 @@ O que o app precisa copiar, criar e conferir para sair das 11 partes de design e
 
 ## Antes de começar: três avisos sobre o que já existe
 
-1. **Identificadores em inglês.** O [`AGENTS.md`](../../AGENTS.md) manda código em inglês e texto de interface em português. O design usa nomes em português (`LinhaDeLancamento`, `GranaEspaco`) porque são os nomes das conversas e das folhas. No `app/lib`, o identificador vai em inglês e o texto que a pessoa lê continua em português. A tabela de equivalências está na seção de widgets. [Suposição: Igor confirma a tradução dos nomes na primeira PR do tema.]
+1. **Identificadores em inglês.** O [`CONTRIBUTING.md`](../../CONTRIBUTING.md) define código em inglês e texto de interface em português. O design usa nomes em português (`LinhaDeLancamento`, `GranaEspaco`) porque são os nomes das conversas e das folhas. No `app/lib`, o identificador vai em inglês e o texto que a pessoa lê continua em português. A tabela de equivalências está na seção de widgets. [Suposição: Igor confirma a tradução dos nomes na primeira PR do tema.]
 2. **`material_ui`.** O app importa `package:material_ui/material_ui.dart` (a versão travada em `app/pubspec.lock` é a 1.11.0), e o [`granapaca_theme.dart`](tokens/granapaca_theme.dart) importa `package:flutter/material.dart`. Ao copiar o tema, troque o import para o mesmo do app [Conferir: pub.dev/packages/material_ui e se `FontFeature` segue em `dart:ui`].
 3. **`taxonomy.dart` está desatualizado.** Itens de migração na seção [Migração do que existe](#migração-do-que-existe).
 
@@ -273,7 +273,7 @@ Ordem sugerida de implementação [Suposição]: tema e fontes; `MoneyText`, `Do
 
 ## Antes de abrir cada PR do app
 
-Do [`AGENTS.md`](../../AGENTS.md), dentro de `app/`:
+Do [`CONTRIBUTING.md`](../../CONTRIBUTING.md), dentro de `app/`:
 
 ```bash
 flutter pub get --enforce-lockfile
