@@ -7,7 +7,7 @@ class WebStubHttpTransport extends HttpTransport {
   bool get isSupported => false;
 
   @override
-  Future<HttpTransportResponse> send(HttpTransportRequest request) {
+  Future<HttpTransportResponse> send(HttpTransportRequest request) async {
     throw UnsupportedError(
       'Na demonstração web do GranaPaCá não são permitidas chamadas a '
       'servidores externos.',
