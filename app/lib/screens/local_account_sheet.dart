@@ -608,7 +608,6 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = GranaTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
-    final isDark = scheme.brightness == Brightness.dark;
     final guide = _guideForKind(_kind);
     final matchedShortcut = _matchedShortcut;
     final suggestedName = _suggestedAccountName(guide);
@@ -685,7 +684,7 @@ class _AddLocalAccountSheetState extends State<AddLocalAccountSheet> {
           child: TocaScrollFadeEdge(
             topHeight: 14,
             bottomHeight: 18,
-            color: isDark ? scheme.surface : const Color(0xFFFAF8F5),
+            color: scheme.surface,
             child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 GranaSpacing.lg,

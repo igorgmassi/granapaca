@@ -907,7 +907,7 @@ class DonutChartWidget extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: isDark
                               ? scheme.surfaceContainerHighest
-                              : const Color(0xFFF2F2F6),
+                              : scheme.surfaceContainer,
                           shape: BoxShape.circle,
                         ),
                         child: Center(
@@ -1123,7 +1123,7 @@ class CategoryRankingWidget extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: isDark
                                   ? scheme.surfaceContainerHighest
-                                  : const Color(0xFFF2F2F6),
+                                  : scheme.surfaceContainer,
                               shape: BoxShape.circle,
                             ),
                             child: Center(

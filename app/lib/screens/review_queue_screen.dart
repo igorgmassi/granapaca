@@ -336,9 +336,8 @@ class ReviewQueueScreen extends StatelessWidget {
                                                       color: isDark
                                                           ? scheme
                                                                 .surfaceContainerHighest
-                                                          : const Color(
-                                                              0xFFF2F2F6,
-                                                            ),
+                                                          : scheme
+                                                                .surfaceContainer,
                                                       borderRadius:
                                                           BorderRadius.circular(
                                                             GranaRadius.pill,

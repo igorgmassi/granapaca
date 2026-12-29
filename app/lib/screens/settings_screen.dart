@@ -130,7 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ? scheme.surfaceContainerHigh
         : (isDark
               ? Colors.white.withValues(alpha: 0.065)
-              : const Color(0xFFF2F2F6));
+              : scheme.surfaceContainer);
 
     Widget iconDisc(Widget icon, {Color? bg}) => Container(
       width: 38,
@@ -2136,7 +2136,7 @@ class _SharedExpensesCardBody extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isDark
                         ? scheme.surfaceContainer
-                        : const Color(0xFFFAFAFC),
+                        : scheme.surface,
                     borderRadius: BorderRadius.circular(GranaRadius.card),
                     border: Border.all(
                       color: scheme.outlineVariant.withValues(alpha: 0.7),
