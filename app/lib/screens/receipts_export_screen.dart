@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
@@ -9,6 +8,7 @@ import '../finance/irpf_nfce_engine.dart';
 import '../finance/model.dart';
 import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
+import '../security/sensitive_clipboard.dart';
 import '../state/app_state.dart';
 import '../storage/encrypted_cache.dart';
 import '../storage/file_transfer_helper.dart';
@@ -1606,8 +1606,11 @@ class _ReceiptsExportScreenState extends State<ReceiptsExportScreen> {
                                       TextButton.icon(
                                         key: const Key('export_copy_button'),
                                         onPressed: () async {
-                                          await Clipboard.setData(
-                                            ClipboardData(text: _exportPreview!),
+                                          await SensitiveClipboard.copy(
+                                            _exportPreview!,
+                                            label:
+                                                _exportFormatLabel ??
+                                                'Exportação',
                                           );
                                           if (!context.mounted) return;
                                           ScaffoldMessenger.of(

@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
@@ -6,6 +5,7 @@ import '../finance/planning_queries.dart' show parseBrlToCents;
 import '../finance/queries.dart' show formatFullDate, formatMonthYear;
 import '../finance/shared_expenses.dart';
 import '../finance/taxonomy.dart';
+import '../security/sensitive_clipboard.dart';
 import '../state/app_state.dart';
 import '../state/vault_and_shared_state.dart';
 import '../storage/file_transfer_helper.dart';
@@ -2586,8 +2586,9 @@ class _ExportGpacaDialogState extends State<_ExportGpacaDialog> {
                     OutlinedButton.icon(
                       key: const Key('gpaca_copy_output_button'),
                       onPressed: () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: _exportedArmored!),
+                        await SensitiveClipboard.copy(
+                          _exportedArmored!,
+                          label: 'Pacote .gpaca',
                         );
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(

@@ -1,7 +1,7 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_models.dart';
+import '../security/sensitive_clipboard.dart';
 import '../state/app_state.dart';
 import '../theme/grana_theme.dart';
 import '../theme/pacoca_mascot.dart';
@@ -71,6 +71,8 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
   List<String> _recoveryCodes = const [];
   bool _savedRecoveryCodes = false;
   bool _initialized = false;
+  final SensitiveClipboardCleaner _clipboardCleaner =
+      SensitiveClipboardCleaner();
 
   final Map<TextEditingController, String> _lastControllerText = {};
   final Map<TextEditingController, VoidCallback> _controllerListeners = {};
@@ -168,6 +170,7 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
     _loginPasswordController.dispose();
     _loginSecondFactorController.dispose();
     _totpConfirmCodeController.dispose();
+    _clipboardCleaner.dispose();
     super.dispose();
   }
 
@@ -534,11 +537,17 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
   }
 
   Future<void> _copyText(String label, String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
+    await SensitiveClipboard.copy(text, label: label);
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('$label copiado.')));
+    _clipboardCleaner.schedule(text);
+    final seconds = SensitiveClipboard.defaultSecretClearDelay.inSeconds;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '$label copiado. Será limpo automaticamente em ${seconds}s.',
+        ),
+      ),
+    );
   }
 
   static bool _hasLower(String v) => RegExp(r'[a-z]').hasMatch(v);
