@@ -22,6 +22,7 @@ abstract final class PureCrypto {
   static const int _blockSize = 64;
   static const int _mask32 = 0xFFFFFFFF;
   static const int defaultPbkdf2Iterations = 100000;
+  static const int maxPbkdf2Iterations = 2000000;
   static const int minPbkdf2SaltLength = 16;
 
   /// Overwrites [bytes] in-place with zeros to reduce secret lifetime in RAM.
@@ -110,122 +111,137 @@ abstract final class PureCrypto {
     final padRemainder = (input.length + 9) % _blockSize;
     final padZeros = padRemainder == 0 ? 0 : _blockSize - padRemainder;
     final padded = Uint8List(input.length + 1 + padZeros + 8);
-    padded.setRange(0, input.length, input);
-    padded[input.length] = 0x80;
-
-    // 64-bit big-endian bit length (split into high/low 32-bit words so web
-    // double arithmetic stays exact).
-    final hi = bitLen ~/ 4294967296;
-    final lo = bitLen & _mask32;
-    final lenOffset = padded.length - 8;
-    padded[lenOffset] = (hi >>> 24) & 0xFF;
-    padded[lenOffset + 1] = (hi >>> 16) & 0xFF;
-    padded[lenOffset + 2] = (hi >>> 8) & 0xFF;
-    padded[lenOffset + 3] = hi & 0xFF;
-    padded[lenOffset + 4] = (lo >>> 24) & 0xFF;
-    padded[lenOffset + 5] = (lo >>> 16) & 0xFF;
-    padded[lenOffset + 6] = (lo >>> 8) & 0xFF;
-    padded[lenOffset + 7] = lo & 0xFF;
-
-    var h0 = _initialHash[0];
-    var h1 = _initialHash[1];
-    var h2 = _initialHash[2];
-    var h3 = _initialHash[3];
-    var h4 = _initialHash[4];
-    var h5 = _initialHash[5];
-    var h6 = _initialHash[6];
-    var h7 = _initialHash[7];
-
     final schedule = Uint32List(64);
+    try {
+      padded.setRange(0, input.length, input);
+      padded[input.length] = 0x80;
 
-    for (var offset = 0; offset < padded.length; offset += _blockSize) {
-      for (var i = 0; i < 16; i++) {
-        final idx = offset + i * 4;
-        schedule[i] =
-            ((padded[idx] << 24) |
-                (padded[idx + 1] << 16) |
-                (padded[idx + 2] << 8) |
-                padded[idx + 3]) &
-            _mask32;
+      // 64-bit big-endian bit length (split into high/low 32-bit words so web
+      // double arithmetic stays exact).
+      final hi = bitLen ~/ 4294967296;
+      final lo = bitLen & _mask32;
+      final lenOffset = padded.length - 8;
+      padded[lenOffset] = (hi >>> 24) & 0xFF;
+      padded[lenOffset + 1] = (hi >>> 16) & 0xFF;
+      padded[lenOffset + 2] = (hi >>> 8) & 0xFF;
+      padded[lenOffset + 3] = hi & 0xFF;
+      padded[lenOffset + 4] = (lo >>> 24) & 0xFF;
+      padded[lenOffset + 5] = (lo >>> 16) & 0xFF;
+      padded[lenOffset + 6] = (lo >>> 8) & 0xFF;
+      padded[lenOffset + 7] = lo & 0xFF;
+
+      var h0 = _initialHash[0];
+      var h1 = _initialHash[1];
+      var h2 = _initialHash[2];
+      var h3 = _initialHash[3];
+      var h4 = _initialHash[4];
+      var h5 = _initialHash[5];
+      var h6 = _initialHash[6];
+      var h7 = _initialHash[7];
+
+      for (var offset = 0; offset < padded.length; offset += _blockSize) {
+        for (var i = 0; i < 16; i++) {
+          final idx = offset + i * 4;
+          schedule[i] =
+              ((padded[idx] << 24) |
+                  (padded[idx + 1] << 16) |
+                  (padded[idx + 2] << 8) |
+                  padded[idx + 3]) &
+              _mask32;
+        }
+        for (var i = 16; i < 64; i++) {
+          final w15 = schedule[i - 15];
+          final w2 = schedule[i - 2];
+          final s0 = _rotr32(w15, 7) ^ _rotr32(w15, 18) ^ (w15 >>> 3);
+          final s1 = _rotr32(w2, 17) ^ _rotr32(w2, 19) ^ (w2 >>> 10);
+          schedule[i] = (schedule[i - 16] + s0 + schedule[i - 7] + s1) & _mask32;
+        }
+
+        var a = h0;
+        var b = h1;
+        var c = h2;
+        var d = h3;
+        var e = h4;
+        var f = h5;
+        var g = h6;
+        var h = h7;
+
+        for (var i = 0; i < 64; i++) {
+          final sum1 = _rotr32(e, 6) ^ _rotr32(e, 11) ^ _rotr32(e, 25);
+          final ch = (e & f) ^ ((~e & _mask32) & g);
+          final temp1 =
+              (h + sum1 + ch + _roundConstants[i] + schedule[i]) & _mask32;
+          final sum0 = _rotr32(a, 2) ^ _rotr32(a, 13) ^ _rotr32(a, 22);
+          final maj = (a & b) ^ (a & c) ^ (b & c);
+          final temp2 = (sum0 + maj) & _mask32;
+
+          h = g;
+          g = f;
+          f = e;
+          e = (d + temp1) & _mask32;
+          d = c;
+          c = b;
+          b = a;
+          a = (temp1 + temp2) & _mask32;
+        }
+
+        h0 = (h0 + a) & _mask32;
+        h1 = (h1 + b) & _mask32;
+        h2 = (h2 + c) & _mask32;
+        h3 = (h3 + d) & _mask32;
+        h4 = (h4 + e) & _mask32;
+        h5 = (h5 + f) & _mask32;
+        h6 = (h6 + g) & _mask32;
+        h7 = (h7 + h) & _mask32;
       }
-      for (var i = 16; i < 64; i++) {
-        final w15 = schedule[i - 15];
-        final w2 = schedule[i - 2];
-        final s0 = _rotr32(w15, 7) ^ _rotr32(w15, 18) ^ (w15 >>> 3);
-        final s1 = _rotr32(w2, 17) ^ _rotr32(w2, 19) ^ (w2 >>> 10);
-        schedule[i] = (schedule[i - 16] + s0 + schedule[i - 7] + s1) & _mask32;
+
+      final digest = Uint8List(32);
+      final words = [h0, h1, h2, h3, h4, h5, h6, h7];
+      for (var i = 0; i < 8; i++) {
+        final w = words[i];
+        digest[i * 4] = (w >>> 24) & 0xFF;
+        digest[i * 4 + 1] = (w >>> 16) & 0xFF;
+        digest[i * 4 + 2] = (w >>> 8) & 0xFF;
+        digest[i * 4 + 3] = w & 0xFF;
       }
-
-      var a = h0;
-      var b = h1;
-      var c = h2;
-      var d = h3;
-      var e = h4;
-      var f = h5;
-      var g = h6;
-      var h = h7;
-
-      for (var i = 0; i < 64; i++) {
-        final sum1 = _rotr32(e, 6) ^ _rotr32(e, 11) ^ _rotr32(e, 25);
-        final ch = (e & f) ^ ((~e & _mask32) & g);
-        final temp1 = (h + sum1 + ch + _roundConstants[i] + schedule[i]) & _mask32;
-        final sum0 = _rotr32(a, 2) ^ _rotr32(a, 13) ^ _rotr32(a, 22);
-        final maj = (a & b) ^ (a & c) ^ (b & c);
-        final temp2 = (sum0 + maj) & _mask32;
-
-        h = g;
-        g = f;
-        f = e;
-        e = (d + temp1) & _mask32;
-        d = c;
-        c = b;
-        b = a;
-        a = (temp1 + temp2) & _mask32;
-      }
-
-      h0 = (h0 + a) & _mask32;
-      h1 = (h1 + b) & _mask32;
-      h2 = (h2 + c) & _mask32;
-      h3 = (h3 + d) & _mask32;
-      h4 = (h4 + e) & _mask32;
-      h5 = (h5 + f) & _mask32;
-      h6 = (h6 + g) & _mask32;
-      h7 = (h7 + h) & _mask32;
+      return digest;
+    } finally {
+      zeroBytes(padded);
+      schedule.fillRange(0, schedule.length, 0);
     }
-
-    final digest = Uint8List(32);
-    final words = [h0, h1, h2, h3, h4, h5, h6, h7];
-    for (var i = 0; i < 8; i++) {
-      final w = words[i];
-      digest[i * 4] = (w >>> 24) & 0xFF;
-      digest[i * 4 + 1] = (w >>> 16) & 0xFF;
-      digest[i * 4 + 2] = (w >>> 8) & 0xFF;
-      digest[i * 4 + 3] = w & 0xFF;
-    }
-    return digest;
   }
 
   /// Computes HMAC-SHA256 for [key] and [message].
   static Uint8List hmacSha256(Uint8List key, Uint8List message) {
     final normalizedKey = Uint8List(_blockSize);
-    if (key.length > _blockSize) {
-      final hashed = sha256(key);
-      normalizedKey.setRange(0, hashed.length, hashed);
-    } else {
-      normalizedKey.setRange(0, key.length, key);
-    }
-
     final innerInput = Uint8List(_blockSize + message.length);
     final outerInput = Uint8List(_blockSize + 32);
-    for (var i = 0; i < _blockSize; i++) {
-      innerInput[i] = normalizedKey[i] ^ 0x36;
-      outerInput[i] = normalizedKey[i] ^ 0x5C;
-    }
-    innerInput.setRange(_blockSize, innerInput.length, message);
+    Uint8List? hashedKey;
+    Uint8List? innerHash;
+    try {
+      if (key.length > _blockSize) {
+        hashedKey = sha256(key);
+        normalizedKey.setRange(0, hashedKey.length, hashedKey);
+      } else {
+        normalizedKey.setRange(0, key.length, key);
+      }
 
-    final innerHash = sha256(innerInput);
-    outerInput.setRange(_blockSize, outerInput.length, innerHash);
-    return sha256(outerInput);
+      for (var i = 0; i < _blockSize; i++) {
+        innerInput[i] = normalizedKey[i] ^ 0x36;
+        outerInput[i] = normalizedKey[i] ^ 0x5C;
+      }
+      innerInput.setRange(_blockSize, innerInput.length, message);
+
+      innerHash = sha256(innerInput);
+      outerInput.setRange(_blockSize, outerInput.length, innerHash);
+      return sha256(outerInput);
+    } finally {
+      zeroBytes(hashedKey);
+      zeroBytes(normalizedKey);
+      zeroBytes(innerInput);
+      zeroBytes(outerInput);
+      zeroBytes(innerHash);
+    }
   }
 
   /// Derives a 32-byte key via PBKDF2-HMAC-SHA256 (single block, 32 bytes).
@@ -399,26 +415,36 @@ abstract final class PureCrypto {
   ) {
     final out = Uint8List(data.length);
     final counterInput = Uint8List(nonce.length + 4);
-    counterInput.setRange(0, nonce.length, nonce);
+    try {
+      counterInput.setRange(0, nonce.length, nonce);
 
-    var offset = 0;
-    var counter = 0;
-    while (offset < data.length) {
-      counterInput[nonce.length] = (counter >>> 24) & 0xFF;
-      counterInput[nonce.length + 1] = (counter >>> 16) & 0xFF;
-      counterInput[nonce.length + 2] = (counter >>> 8) & 0xFF;
-      counterInput[nonce.length + 3] = counter & 0xFF;
+      var offset = 0;
+      var counter = 0;
+      while (offset < data.length) {
+        counterInput[nonce.length] = (counter >>> 24) & 0xFF;
+        counterInput[nonce.length + 1] = (counter >>> 16) & 0xFF;
+        counterInput[nonce.length + 2] = (counter >>> 8) & 0xFF;
+        counterInput[nonce.length + 3] = counter & 0xFF;
 
-      final streamBlock = hmacSha256(encKey, counterInput);
-      final remaining = data.length - offset;
-      final take = remaining < streamBlock.length ? remaining : streamBlock.length;
-      for (var i = 0; i < take; i++) {
-        out[offset + i] = data[offset + i] ^ streamBlock[i];
+        final streamBlock = hmacSha256(encKey, counterInput);
+        try {
+          final remaining = data.length - offset;
+          final take = remaining < streamBlock.length
+              ? remaining
+              : streamBlock.length;
+          for (var i = 0; i < take; i++) {
+            out[offset + i] = data[offset + i] ^ streamBlock[i];
+          }
+          offset += take;
+          counter++;
+        } finally {
+          zeroBytes(streamBlock);
+        }
       }
-      offset += take;
-      counter++;
+      return out;
+    } finally {
+      zeroBytes(counterInput);
     }
-    return out;
   }
 
   static Uint8List _computeTag({

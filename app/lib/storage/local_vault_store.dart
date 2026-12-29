@@ -635,7 +635,9 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
       final decoded = jsonDecode(utf8.decode(raw));
       if (decoded is! Map<String, dynamic>) return false;
       final iterations = (decoded['iterations'] as num?)?.toInt() ?? 0;
-      if (iterations < 1) return false;
+      if (iterations < 1 || iterations > PureCrypto.maxPbkdf2Iterations) {
+        return false;
+      }
       final salt = Uint8List.fromList(
         base64Decode((decoded['salt'] as String?) ?? ''),
       );

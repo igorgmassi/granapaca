@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'file_transfer_helper_base.dart';
 import 'gpaca_gzip.dart';
 import 'pure_crypto.dart';
 
@@ -102,7 +103,11 @@ abstract final class GpacaBackupCodec {
   static const int minProductionIterations =
       PureCrypto.defaultPbkdf2Iterations;
   static const int minTestIterations = 1000;
-  static const int maxAllowedIterations = 2000000;
+  static const int maxAllowedIterations = PureCrypto.maxPbkdf2Iterations;
+  static const int maxArmoredBase64Chars =
+      ((maxGpacaBackupBytes + 2) ~/ 3) * 4;
+  static const int maxArmoredRawInputChars =
+      maxArmoredBase64Chars + (maxArmoredBase64Chars ~/ 16);
   static const int _prefixFixedLength = 10; // 5 magic + 1 ver + 4 headerLen
   static const int _maxHeaderBytes = 16 * 1024;
   static const int _maxDecompressedBytes = 32 * 1024 * 1024;
@@ -475,13 +480,33 @@ abstract final class GpacaBackupCodec {
     if (cleaned.startsWith(armorPrefix)) {
       cleaned = cleaned.substring(armorPrefix.length);
     }
+    if (cleaned.length > maxArmoredRawInputChars) {
+      throw const GpacaBackupException(
+        'O pacote .gpaca excede o limite máximo de 25 MB.',
+      );
+    }
     cleaned = cleaned.replaceAll(RegExp(r'\s+'), '');
+    if (cleaned.isEmpty) {
+      throw const GpacaBackupException(
+        'Cole o conteúdo do arquivo .gpaca para continuar.',
+      );
+    }
+    if (cleaned.length > maxArmoredBase64Chars) {
+      throw const GpacaBackupException(
+        'O pacote .gpaca excede o limite máximo de 25 MB.',
+      );
+    }
     final Uint8List rawBytes;
     try {
       rawBytes = Uint8List.fromList(base64Decode(cleaned));
     } catch (_) {
       throw const GpacaBackupException(
         'Conteúdo .gpaca inválido. Verifique se copiou o pacote completo.',
+      );
+    }
+    if (rawBytes.length > maxGpacaBackupBytes) {
+      throw const GpacaBackupException(
+        'O pacote .gpaca excede o limite máximo de 25 MB.',
       );
     }
     return decodeBytes(
