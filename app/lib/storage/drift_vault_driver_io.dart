@@ -366,11 +366,13 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     return completer.future;
   }
 
+  @override
   Future<bool> hasPinWrappedKey() async {
     final raw = await _keyStorage.readBytes(wrappedDekKey);
     return raw != null && raw.isNotEmpty;
   }
 
+  @override
   Future<void> protectWithPin(
     String pin, {
     int iterations = PureCrypto.defaultPbkdf2Iterations,
@@ -469,6 +471,39 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
     } finally {
       PureCrypto.zeroBytes(pinBytes);
       PureCrypto.zeroBytes(kek);
+    }
+  }
+
+  @override
+  Future<void> removePinProtection() async {
+    final epoch = _sessionEpoch;
+    final dek = _masterKey;
+    if (dek == null) {
+      if (await hasPinWrappedKey()) {
+        throw const CacheIntegrityException(
+          'Não é possível remover a proteção por PIN com o cofre bloqueado.',
+        );
+      }
+      return;
+    }
+    final dekCopy = Uint8List.fromList(dek);
+    var wroteDeviceKey = false;
+    var deletedWrappedKey = false;
+    try {
+      await _keyStorage.writeBytes(deviceKeyName, dekCopy);
+      wroteDeviceKey = true;
+      _ensureSameSession(epoch);
+      await _keyStorage.delete(wrappedDekKey);
+      deletedWrappedKey = true;
+    } catch (_) {
+      if (wroteDeviceKey && !deletedWrappedKey) {
+        try {
+          await _keyStorage.delete(deviceKeyName);
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      PureCrypto.zeroBytes(dekCopy);
     }
   }
 
@@ -1587,6 +1622,8 @@ class DriftSqlCipherVaultDriver implements VaultDriver {
   @override
   Future<void> deleteAllNamespaces() async {
     await close();
+    await _keyStorage.delete(deviceKeyName);
+    await _keyStorage.delete(wrappedDekKey);
     final dir = _resolveBaseDirectory();
     if (!await dir.exists()) return;
     await for (final entity in dir.list(followLinks: false)) {

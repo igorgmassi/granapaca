@@ -392,7 +392,16 @@ abstract class VaultDriver {
 
   void lockInMemory();
 
+  Future<bool> hasPinWrappedKey() async => false;
+
+  Future<void> protectWithPin(
+    String pin, {
+    int iterations = PureCrypto.defaultPbkdf2Iterations,
+  }) async {}
+
   Future<bool> unlockWithPin(String pin) async => true;
+
+  Future<void> removePinProtection() async {}
 
   Future<void> deleteAllNamespaces() async {}
 
@@ -518,10 +527,22 @@ class InMemoryVaultDriver implements VaultDriver {
   }
 
   @override
+  Future<bool> hasPinWrappedKey() async => false;
+
+  @override
+  Future<void> protectWithPin(
+    String pin, {
+    int iterations = PureCrypto.defaultPbkdf2Iterations,
+  }) async {}
+
+  @override
   Future<bool> unlockWithPin(String pin) async {
     _unlocked = true;
     return true;
   }
+
+  @override
+  Future<void> removePinProtection() async {}
 
   @override
   Future<void> deleteAllNamespaces() async {
@@ -562,6 +583,7 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
   final CacheStorage _storage;
   final CacheStorage _keyStorage;
   Uint8List? _masterKey;
+  int _sessionEpoch = 0;
   final Map<String, VaultTransactionIndex> _indexes = {};
 
   @override
@@ -576,11 +598,13 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
     ),
   );
 
+  @override
   Future<bool> hasPinWrappedKey() async {
     final raw = await _keyStorage.readBytes(wrappedDekKey);
     return raw != null && raw.isNotEmpty;
   }
 
+  @override
   Future<void> protectWithPin(
     String pin, {
     int iterations = PureCrypto.defaultPbkdf2Iterations,
@@ -828,6 +852,7 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
 
   @override
   void lockInMemory() {
+    _sessionEpoch++;
     PureCrypto.zeroBytes(_masterKey);
     _masterKey = null;
     for (final index in _indexes.values) {
@@ -837,8 +862,47 @@ class EncryptedIndexedVaultDriver implements VaultDriver {
   }
 
   @override
+  Future<void> removePinProtection() async {
+    final epoch = _sessionEpoch;
+    final dek = _masterKey;
+    if (dek == null) {
+      if (await hasPinWrappedKey()) {
+        throw const CacheIntegrityException(
+          'Não é possível remover a proteção por PIN com o cofre bloqueado.',
+        );
+      }
+      return;
+    }
+    final dekCopy = Uint8List.fromList(dek);
+    var wroteDeviceKey = false;
+    var deletedWrappedKey = false;
+    try {
+      await _keyStorage.writeBytes(deviceKeyName, dekCopy);
+      wroteDeviceKey = true;
+      if (epoch != _sessionEpoch) {
+        throw const CacheIntegrityException(
+          'O cofre local foi bloqueado durante a operação.',
+        );
+      }
+      await _keyStorage.delete(wrappedDekKey);
+      deletedWrappedKey = true;
+    } catch (_) {
+      if (wroteDeviceKey && !deletedWrappedKey) {
+        try {
+          await _keyStorage.delete(deviceKeyName);
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      PureCrypto.zeroBytes(dekCopy);
+    }
+  }
+
+  @override
   Future<void> deleteAllNamespaces() async {
     await _storage.deleteAll();
+    await _keyStorage.delete(deviceKeyName);
+    await _keyStorage.delete(wrappedDekKey);
     lockInMemory();
   }
 
@@ -1093,6 +1157,15 @@ class EncryptedCacheVaultDriver implements VaultDriver {
   }
 
   @override
+  Future<bool> hasPinWrappedKey() => _cache.hasPinWrappedKey();
+
+  @override
+  Future<void> protectWithPin(
+    String pin, {
+    int iterations = PureCrypto.defaultPbkdf2Iterations,
+  }) => _cache.protectWithPin(pin, iterations: iterations);
+
+  @override
   Future<bool> unlockWithPin(String pin) async {
     if (!_cache.hasUnlockedKeyInMemory && await _cache.hasPinWrappedKey()) {
       final ok = await _cache.unlockWithPin(pin);
@@ -1101,6 +1174,9 @@ class EncryptedCacheVaultDriver implements VaultDriver {
     _memoryLocked = false;
     return true;
   }
+
+  @override
+  Future<void> removePinProtection() => _cache.removePinProtection();
 
   @override
   Future<void> deleteAllNamespaces() async {
@@ -1303,9 +1379,20 @@ class LocalVaultStore {
 
   Future<void> wipeAll() => driver.deleteAllNamespaces();
 
+  Future<bool> hasPinWrappedKey() => driver.hasPinWrappedKey();
+
+  Future<void> protectWithPin(
+    String pin, {
+    int iterations = PureCrypto.defaultPbkdf2Iterations,
+  }) => driver.protectWithPin(pin, iterations: iterations);
+
   Future<bool> unlockWithPin(String pin) => driver.unlockWithPin(pin);
 
+  Future<void> removePinProtection() => driver.removePinProtection();
+
   void lockInMemory() => driver.lockInMemory();
+
+  Future<void> close() => driver.close();
 }
 
 enum VaultMigrationStatus {
@@ -1362,7 +1449,9 @@ class VaultMigrationService {
           ns,
           bypassMemoryCache: true,
         );
-        if (existing != null && existing.migratedFromLegacy) {
+        if (existing != null &&
+            existing.migratedFromLegacy &&
+            existing.extensions.containsKey('migrationMarker')) {
           if (deleteLegacyOnSuccess) {
             await legacyCache.wipe(fileKey: legacyFileKey);
           }
@@ -1437,7 +1526,28 @@ class VaultMigrationService {
           verified.snapshot.pendingOutbox.length ==
               legacySnapshot.pendingOutbox.length &&
           verified.snapshot.splitsByTxId.length ==
-              legacySnapshot.splitsByTxId.length;
+              legacySnapshot.splitsByTxId.length &&
+          verified.snapshot.connections.length ==
+              legacySnapshot.connections.length &&
+          verified.snapshot.alerts.length == legacySnapshot.alerts.length &&
+          verified.snapshot.transactionUuidById.length ==
+              legacySnapshot.transactionUuidById.length &&
+          verified.snapshot.receiptConsentAccepted ==
+              legacySnapshot.receiptConsentAccepted &&
+          jsonEncode(verified.snapshot.profileAnswersJson) ==
+              jsonEncode(legacySnapshot.profileAnswersJson) &&
+          jsonEncode(
+                verified.snapshot.aiProviderConfig == null
+                    ? null
+                    : aiProviderConfigToJson(
+                        verified.snapshot.aiProviderConfig!,
+                      ),
+              ) ==
+              jsonEncode(
+                legacySnapshot.aiProviderConfig == null
+                    ? null
+                    : aiProviderConfigToJson(legacySnapshot.aiProviderConfig!),
+              );
       if (!countsMatch) {
         throw const CacheIntegrityException(
           'Contagem de registros divergente após migração do cofre local.',

@@ -316,7 +316,10 @@ void main() {
       expect(await dbFile.exists(), isTrue);
 
       await state.resetLocalVaultAfterForgottenPin();
-      expect(await dbFile.exists(), isFalse);
+      expect(await dbFile.exists(), isTrue);
+      expect(await state.encryptedCache.hasLocalVault(), isFalse);
+      expect(await ctrl.localVaultStore.hasPinWrappedKey(), isFalse);
+      expect(state.originalDataset.transactions, isEmpty);
       expect(ctrl.sharedExpenses.entries, isEmpty);
 
       await ctrl.addSharedExpense(
