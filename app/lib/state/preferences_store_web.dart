@@ -37,6 +37,7 @@ class WebPreferencesStore implements PreferencesStore {
   bool _homeChecklistDismissed = false;
   List<String> _guideChecklistSteps = const [];
   List<String> _guideChecklistSuppressedSteps = const [];
+  bool _osRemindersEnabled = false;
 
   @override
   bool get hasLoadError => _loadFailed;
@@ -120,6 +121,10 @@ class WebPreferencesStore implements PreferencesStore {
           suppressedSteps,
         );
       }
+      final osReminders = decoded['osRemindersEnabled'];
+      if (osReminders is bool) {
+        _osRemindersEnabled = osReminders;
+      }
     } catch (_) {
       _loadFailed = true;
     }
@@ -147,6 +152,7 @@ class WebPreferencesStore implements PreferencesStore {
           'homeChecklistDismissed': _homeChecklistDismissed,
           'guideChecklistSteps': _guideChecklistSteps,
           'guideChecklistSuppressedSteps': _guideChecklistSuppressedSteps,
+          'osRemindersEnabled': _osRemindersEnabled,
         }),
       );
     } catch (_) {
@@ -306,6 +312,15 @@ class WebPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeGuideChecklistSuppressedSteps(List<String> steps) async {
     _guideChecklistSuppressedSteps = normalizeChecklistStepIds(steps);
+    _save();
+  }
+
+  @override
+  bool readOsRemindersEnabled() => _osRemindersEnabled;
+
+  @override
+  Future<void> writeOsRemindersEnabled(bool value) async {
+    _osRemindersEnabled = value;
     _save();
   }
 }

@@ -50,6 +50,7 @@ class VaultAndSharedController extends ChangeNotifier {
   VaultAndSharedController(
     this.state, {
     LocalVaultStore? localVaultStore,
+    LocalNotificationService? notificationService,
     bool? nativeSqlCipherSupported,
     String? baseDirectoryPath,
     CacheStorage? keyStorage,
@@ -58,6 +59,8 @@ class VaultAndSharedController extends ChangeNotifier {
            nativeSqlCipherSupported ??
            LocalVaultStore.isNativeSqlCipherSupported,
        _ownsLocalVaultStore = localVaultStore == null,
+       _notificationService =
+           notificationService ?? createDefaultLocalNotificationService(),
        localVaultStore =
            localVaultStore ??
            LocalVaultStore.defaultForPlatform(
@@ -67,6 +70,8 @@ class VaultAndSharedController extends ChangeNotifier {
              keyStorage: keyStorage,
            ),
        _clock = clock ?? DateTime.now {
+    _notificationSync = LocalReminderNotificationSync(_notificationService);
+    _osRemindersEnabled = state.preferencesStore.readOsRemindersEnabled();
     _wasLocked = state.appLock.isLocked;
     _hydratedNamespace = activeNamespace;
     state.appLock.addListener(_handleAppLockChanged);
@@ -83,6 +88,8 @@ class VaultAndSharedController extends ChangeNotifier {
 
   final AppState state;
   final LocalVaultStore localVaultStore;
+  final LocalNotificationService _notificationService;
+  late final LocalReminderNotificationSync _notificationSync;
   final bool _nativeSqlCipherSupported;
   final bool _ownsLocalVaultStore;
   final DateTime Function() _clock;
@@ -93,6 +100,11 @@ class VaultAndSharedController extends ChangeNotifier {
   bool _hydrated = false;
   String? _hydratedNamespace;
   bool _liveDemoRemindersEnabled = false;
+  bool _osRemindersEnabled = false;
+  bool _osNotificationBusy = false;
+  LocalNotificationPermissionStatus _osNotificationPermissionStatus =
+      LocalNotificationPermissionStatus.notDetermined;
+  String? _osNotificationsNotice;
   Future<void>? _ongoingHydration;
 
   VaultMigrationResult? _lastMigrationResult;
@@ -108,6 +120,13 @@ class VaultAndSharedController extends ChangeNotifier {
   Set<String> get readReminderIds => Set.unmodifiable(_readReminderIds);
   Set<String> get dismissedReminderIds =>
       Set.unmodifiable(_dismissedReminderIds);
+  bool get osNotificationsSupported => _notificationService.isSupported;
+  bool get osNotificationsEnabled => _osRemindersEnabled;
+  bool get osNotificationBusy => _osNotificationBusy;
+  LocalNotificationPermissionStatus get osNotificationPermissionStatus =>
+      _osNotificationPermissionStatus;
+  String? get osNotificationsNotice => _osNotificationsNotice;
+  Set<String> get scheduledOsReminderIds => _notificationSync.scheduledIds;
 
   String get activeNamespace {
     if (state.isDemoMode) {
@@ -211,6 +230,10 @@ class VaultAndSharedController extends ChangeNotifier {
       }
     } else {
       await localVaultStore.wipeAll();
+      _osRemindersEnabled = false;
+      _osNotificationsNotice = null;
+      await _notificationSync.cancelAll();
+      await state.preferencesStore.writeOsRemindersEnabled(false);
     }
     if (_disposed) return;
     _clearInMemoryExtensions(nextNamespace: activeNamespace);
@@ -243,6 +266,7 @@ class VaultAndSharedController extends ChangeNotifier {
 
   void _detachListeners() {
     _disposed = true;
+    _notificationService.dispose();
     state.clearVaultLifecycle(
       onPinUnlock: _handlePinUnlocked,
       onWipe: _handleWipeRequested,
@@ -481,6 +505,9 @@ class VaultAndSharedController extends ChangeNotifier {
     }
     if (_readReminderIds.add(id)) {
       unawaited(_persistExtensionsToVault());
+      if (_osRemindersEnabled) {
+        unawaited(_notificationSync.cancelReminder(id));
+      }
       notifyListeners();
     }
   }
@@ -491,6 +518,9 @@ class VaultAndSharedController extends ChangeNotifier {
     for (final rem in evaluateReminders(todayOverride: todayOverride)) {
       if (_readReminderIds.add(rem.id)) {
         added = true;
+        if (_osRemindersEnabled) {
+          unawaited(_notificationSync.cancelReminder(rem.id));
+        }
       }
     }
     if (added) {
@@ -502,8 +532,145 @@ class VaultAndSharedController extends ChangeNotifier {
   void dismissLocalReminder(String id) {
     if (_dismissedReminderIds.add(id)) {
       unawaited(_persistExtensionsToVault());
+      if (_osRemindersEnabled) {
+        unawaited(_notificationSync.cancelReminder(id));
+      }
       notifyListeners();
     }
+  }
+
+  Future<void> refreshOsNotificationStatus() async {
+    if (_disposed) return;
+    if (!_notificationService.isSupported) {
+      _osNotificationPermissionStatus =
+          LocalNotificationPermissionStatus.unavailable;
+      _safeNotifyListeners();
+      return;
+    }
+    final status = await _notificationService.getPermissionStatus();
+    if (_disposed) return;
+    _osNotificationPermissionStatus = status;
+    if (status != LocalNotificationPermissionStatus.granted &&
+        _osRemindersEnabled) {
+      _osRemindersEnabled = false;
+      await state.preferencesStore.writeOsRemindersEnabled(false);
+      await _notificationSync.cancelAll();
+    }
+    _safeNotifyListeners();
+  }
+
+  Future<LocalNotificationPermissionStatus> setOsNotificationsEnabled(
+    bool enabled, {
+    DateTime? todayOverride,
+  }) async {
+    if (_disposed || _osNotificationBusy) {
+      return _osNotificationPermissionStatus;
+    }
+    _osNotificationBusy = true;
+    _osNotificationsNotice = null;
+    _safeNotifyListeners();
+
+    try {
+      if (!enabled) {
+        _osRemindersEnabled = false;
+        await state.preferencesStore.writeOsRemindersEnabled(false);
+        await _notificationSync.cancelAll();
+        if (_disposed) return LocalNotificationPermissionStatus.unavailable;
+        _osNotificationsNotice =
+            'Notificações locais desativadas e lembretes agendados cancelados.';
+        return _osNotificationPermissionStatus;
+      }
+
+      if (!_notificationService.isSupported) {
+        _osNotificationPermissionStatus =
+            LocalNotificationPermissionStatus.unavailable;
+        _osRemindersEnabled = false;
+        await state.preferencesStore.writeOsRemindersEnabled(false);
+        if (_disposed) return LocalNotificationPermissionStatus.unavailable;
+        _osNotificationsNotice =
+            'Notificações locais do sistema estão disponíveis no Android e iOS. '
+            'Aqui os lembretes continuam visíveis em Alertas.';
+        return LocalNotificationPermissionStatus.unavailable;
+      }
+
+      final permission = await _notificationService.requestPermission();
+      if (_disposed) return LocalNotificationPermissionStatus.unavailable;
+      _osNotificationPermissionStatus = permission;
+
+      if (permission != LocalNotificationPermissionStatus.granted) {
+        _osRemindersEnabled = false;
+        await state.preferencesStore.writeOsRemindersEnabled(false);
+        if (_disposed) return LocalNotificationPermissionStatus.unavailable;
+        _osNotificationsNotice =
+            permission == LocalNotificationPermissionStatus.unavailable
+            ? 'Notificações locais indisponíveis neste dispositivo.'
+            : 'Permissão negada no sistema. Os lembretes continuam disponíveis '
+                  'aqui na tela de Alertas.';
+        return permission;
+      }
+
+      _osRemindersEnabled = true;
+      await state.preferencesStore.writeOsRemindersEnabled(true);
+      if (_disposed) return permission;
+      final report = await _notificationSync.sync(
+        reminders: evaluateReminders(todayOverride: todayOverride),
+        enabled: true,
+      );
+      if (_disposed) return permission;
+      switch (report.status) {
+        case LocalNotificationScheduleStatus.denied:
+          _osRemindersEnabled = false;
+          _osNotificationPermissionStatus =
+              LocalNotificationPermissionStatus.denied;
+          await state.preferencesStore.writeOsRemindersEnabled(false);
+          if (_disposed) return LocalNotificationPermissionStatus.denied;
+          _osNotificationsNotice =
+              'Permissão negada no sistema. Os lembretes continuam '
+              'disponíveis aqui na tela de Alertas.';
+          return LocalNotificationPermissionStatus.denied;
+        case LocalNotificationScheduleStatus.unavailable:
+          _osRemindersEnabled = false;
+          _osNotificationPermissionStatus =
+              LocalNotificationPermissionStatus.unavailable;
+          await state.preferencesStore.writeOsRemindersEnabled(false);
+          if (_disposed) return LocalNotificationPermissionStatus.unavailable;
+          _osNotificationsNotice =
+              'Notificações locais indisponíveis neste dispositivo.';
+          return LocalNotificationPermissionStatus.unavailable;
+        case LocalNotificationScheduleStatus.failed:
+          _osNotificationsNotice = report.scheduledIds.isEmpty
+              ? 'Não foi possível agendar os lembretes locais agora.'
+              : '${report.scheduledIds.length} lembrete(s) agendado(s), mas '
+                    'houve falha ao agendar os demais.';
+        case LocalNotificationScheduleStatus.scheduled:
+        case LocalNotificationScheduleStatus.cancelled:
+          _osNotificationsNotice = report.scheduledIds.isEmpty
+              ? 'Notificações locais ativadas. Avisaremos sem exibir valores '
+                    'na tela bloqueada.'
+              : '${report.scheduledIds.length} lembrete(s) agendado(s) sem '
+                    'exibir valores na tela bloqueada.';
+      }
+      return permission;
+    } finally {
+      _osNotificationBusy = false;
+      _safeNotifyListeners();
+    }
+  }
+
+  Future<LocalReminderSyncReport> syncOsNotifications({
+    DateTime? todayOverride,
+  }) async {
+    if (_disposed || !_osRemindersEnabled) {
+      return const LocalReminderSyncReport(
+        status: LocalNotificationScheduleStatus.cancelled,
+        scheduledIds: [],
+        cancelledIds: [],
+      );
+    }
+    return _notificationSync.sync(
+      reminders: evaluateReminders(todayOverride: todayOverride),
+      enabled: _osRemindersEnabled,
+    );
   }
 
   // ---- Encrypted Portable .gpaca Backup (ADR-032) ----
@@ -566,6 +733,9 @@ class VaultAndSharedController extends ChangeNotifier {
 
     _lastGpacaBackupAtUtc = ts;
     _dismissedReminderIds.remove('local-rem-backup-gpaca');
+    if (_osRemindersEnabled) {
+      unawaited(_notificationSync.cancelReminder('local-rem-backup-gpaca'));
+    }
     await _persistExtensionsToVault();
     notifyListeners();
     return armored;
@@ -629,6 +799,9 @@ class VaultAndSharedController extends ChangeNotifier {
       final restoredCount = await state.restoreFromBackupJson(stagedCoreJson);
       _sharedExpenses = stagedShared;
       _lastGpacaBackupAtUtc = decoded.header.createdAtUtc;
+      if (_osRemindersEnabled) {
+        unawaited(_notificationSync.cancelReminder('local-rem-backup-gpaca'));
+      }
       await _persistExtensionsToVault();
       notifyListeners();
       return restoredCount;

@@ -6,6 +6,9 @@ import '../finance/planning_queries.dart';
 import '../finance/queries.dart';
 import '../finance/taxonomy.dart';
 import '../state/app_state.dart' show AlertTarget, AppAlert;
+import 'local_notifications.dart';
+
+export 'local_notifications.dart';
 
 enum LocalReminderKind {
   cardBillDueSoon,
@@ -23,6 +26,7 @@ class LocalReminder {
     required this.dateLabel,
     required this.target,
     this.targetBankId,
+    this.scheduledAt,
     this.isRead = false,
   });
 
@@ -33,6 +37,7 @@ class LocalReminder {
   final String dateLabel;
   final AlertTarget target;
   final String? targetBankId;
+  final DateTime? scheduledAt;
   final bool isRead;
 
   LocalReminder copyWith({bool? isRead}) => LocalReminder(
@@ -43,8 +48,12 @@ class LocalReminder {
     dateLabel: dateLabel,
     target: target,
     targetBankId: targetBankId,
+    scheduledAt: scheduledAt,
     isRead: isRead ?? this.isRead,
   );
+
+  LocalNotificationPayload toPrivateNotificationPayload() =>
+      buildPrivateReminderNotification(this);
 
   AppAlert toAppAlert() => AppAlert(
     id: id,
@@ -122,6 +131,7 @@ List<LocalReminder> evaluateLocalReminders({
           dateLabel: todayLabel,
           target: AlertTarget.bankAurora,
           targetBankId: account.bankId,
+          scheduledAt: DateTime(dueDay.year, dueDay.month, dueDay.day, 9),
           isRead: readReminderIds.contains(id) || defaultRead,
         ),
       );
@@ -294,4 +304,160 @@ DateTime _nextSubscriptionRenewalDate(
 
   final nextMonth = DateTime(today.year, today.month + 1, 1);
   return clampedDate(nextMonth.year, nextMonth.month, sub.typicalDayOfMonth);
+}
+
+bool isOsNotificationEligible(LocalReminder reminder) =>
+    reminder.kind == LocalReminderKind.cardBillDueSoon ||
+    reminder.kind == LocalReminderKind.gpacaBackupOverdue;
+
+LocalNotificationPayload buildPrivateReminderNotification(
+  LocalReminder reminder,
+) {
+  switch (reminder.kind) {
+    case LocalReminderKind.cardBillDueSoon:
+      return LocalNotificationPayload(
+        id: reminder.id,
+        title: 'Fatura próxima do vencimento',
+        body:
+            'Há uma fatura de cartão perto do vencimento. Abra o GranaPaCá '
+            'para conferir.',
+        scheduledAt: reminder.scheduledAt,
+      );
+    case LocalReminderKind.budgetThresholdReached:
+      return LocalNotificationPayload(
+        id: reminder.id,
+        title: 'Acompanhamento de orçamento',
+        body:
+            'Um orçamento atingiu o limite definido. Abra o GranaPaCá para '
+            'ver os detalhes.',
+        scheduledAt: reminder.scheduledAt,
+      );
+    case LocalReminderKind.subscriptionRenewalSoon:
+      return LocalNotificationPayload(
+        id: reminder.id,
+        title: 'Assinatura próxima da renovação',
+        body:
+            'Uma assinatura recorrente deve renovar em breve. Abra o GranaPaCá '
+            'para revisar.',
+        scheduledAt: reminder.scheduledAt,
+      );
+    case LocalReminderKind.gpacaBackupOverdue:
+      return LocalNotificationPayload(
+        id: reminder.id,
+        title: 'Atualize seu backup cifrado (.gpaca)',
+        body:
+            'Já faz um tempo desde a última cópia cifrada. Abra Ajustes no '
+            'GranaPaCá quando puder.',
+        scheduledAt: reminder.scheduledAt,
+      );
+  }
+}
+
+class LocalReminderSyncReport {
+  const LocalReminderSyncReport({
+    required this.status,
+    required this.scheduledIds,
+    required this.cancelledIds,
+  });
+
+  final LocalNotificationScheduleStatus status;
+  final List<String> scheduledIds;
+  final List<String> cancelledIds;
+}
+
+class LocalReminderNotificationSync {
+  LocalReminderNotificationSync(this.service);
+
+  final LocalNotificationService service;
+  final Set<String> _scheduledIds = <String>{};
+
+  Set<String> get scheduledIds => Set.unmodifiable(_scheduledIds);
+
+  Future<LocalReminderSyncReport> sync({
+    required List<LocalReminder> reminders,
+    required bool enabled,
+  }) async {
+    if (!enabled) {
+      final cancelled = _scheduledIds.toList(growable: false);
+      _scheduledIds.clear();
+      await service.cancelAll();
+      return LocalReminderSyncReport(
+        status: LocalNotificationScheduleStatus.cancelled,
+        scheduledIds: const [],
+        cancelledIds: cancelled,
+      );
+    }
+
+    if (!service.isSupported) {
+      return const LocalReminderSyncReport(
+        status: LocalNotificationScheduleStatus.unavailable,
+        scheduledIds: [],
+        cancelledIds: [],
+      );
+    }
+
+    final permission = await service.getPermissionStatus();
+    if (permission == LocalNotificationPermissionStatus.unavailable) {
+      return const LocalReminderSyncReport(
+        status: LocalNotificationScheduleStatus.unavailable,
+        scheduledIds: [],
+        cancelledIds: [],
+      );
+    }
+    if (permission != LocalNotificationPermissionStatus.granted) {
+      return const LocalReminderSyncReport(
+        status: LocalNotificationScheduleStatus.denied,
+        scheduledIds: [],
+        cancelledIds: [],
+      );
+    }
+
+    final eligible = <String, LocalReminder>{
+      for (final reminder in reminders)
+        if (!reminder.isRead && isOsNotificationEligible(reminder))
+          reminder.id: reminder,
+    };
+
+    final cancelled = <String>[];
+    final staleIds = _scheduledIds.difference(eligible.keys.toSet());
+    for (final id in staleIds) {
+      await service.cancel(id);
+      _scheduledIds.remove(id);
+      cancelled.add(id);
+    }
+
+    final scheduled = <String>[];
+    var finalStatus = LocalNotificationScheduleStatus.scheduled;
+    for (final entry in eligible.entries) {
+      final status = await service.schedule(
+        buildPrivateReminderNotification(entry.value),
+      );
+      if (status == LocalNotificationScheduleStatus.scheduled) {
+        _scheduledIds.add(entry.key);
+        scheduled.add(entry.key);
+      } else {
+        finalStatus = status;
+        if (status == LocalNotificationScheduleStatus.denied ||
+            status == LocalNotificationScheduleStatus.unavailable) {
+          break;
+        }
+      }
+    }
+
+    return LocalReminderSyncReport(
+      status: finalStatus,
+      scheduledIds: List.unmodifiable(scheduled),
+      cancelledIds: List.unmodifiable(cancelled),
+    );
+  }
+
+  Future<void> cancelReminder(String id) async {
+    _scheduledIds.remove(id);
+    await service.cancel(id);
+  }
+
+  Future<void> cancelAll() async {
+    _scheduledIds.clear();
+    await service.cancelAll();
+  }
 }

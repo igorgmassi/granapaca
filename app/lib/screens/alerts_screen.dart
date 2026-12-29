@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../finance/queries.dart';
+import '../services/local_reminders.dart';
 import '../state/app_state.dart';
 import '../state/vault_and_shared_state.dart';
 import '../theme/grana_theme.dart';
@@ -24,6 +27,21 @@ class AlertsScreen extends StatefulWidget {
 
 class _AlertsScreenState extends State<AlertsScreen> {
   _AlertsFilter _filter = _AlertsFilter.all;
+  bool _checkedOsNotifications = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_checkedOsNotifications) {
+      _checkedOsNotifications = true;
+      final state = AppScope.of(context);
+      final vaultController = VaultAndSharedScope.forState(state);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(vaultController.refreshOsNotificationStatus());
+      });
+    }
+  }
 
   ({
     IconData icon,
@@ -113,16 +131,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
       case AlertTarget.bankAurora:
         Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => BankDetailScreen(
-              initialBankId: alert.targetBankId ?? 'aurora',
-            ),
+            builder: (_) =>
+                BankDetailScreen(initialBankId: alert.targetBankId ?? 'aurora'),
           ),
         );
       case AlertTarget.connections:
         Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const ConnectionsScreen(),
-          ),
+          MaterialPageRoute<void>(builder: (_) => const ConnectionsScreen()),
         );
       case AlertTarget.spending:
         state.selectTab(2);
@@ -305,12 +320,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                   height: 64,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: (unreadCount > 0
-                                            ? scheme.primary
-                                            : tokens.mata)
-                                        .withValues(
-                                          alpha: isDark ? 0.16 : 0.10,
-                                        ),
+                                    color:
+                                        (unreadCount > 0
+                                                ? scheme.primary
+                                                : tokens.mata)
+                                            .withValues(
+                                              alpha: isDark ? 0.16 : 0.10,
+                                            ),
                                   ),
                                   child: Center(
                                     child: PacocaClayArtwork(
@@ -440,7 +456,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
                             ),
                           )
                         else
-                          for (final (index, alert) in visibleAlerts.indexed) ...[
+                          for (final (index, alert)
+                              in visibleAlerts.indexed) ...[
                             () {
                               final meta = _metaForAlert(alert, scheme, tokens);
                               final isUnread = !alert.isRead;
@@ -514,23 +531,21 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                           height: 40,
                                                           decoration: BoxDecoration(
                                                             color: isUnread
-                                                                ? meta.accent
-                                                                      .withValues(
-                                                                        alpha: isDark
-                                                                            ? 0.20
-                                                                            : 0.13,
-                                                                      )
+                                                                ? meta.accent.withValues(
+                                                                    alpha:
+                                                                        isDark
+                                                                        ? 0.20
+                                                                        : 0.13,
+                                                                  )
                                                                 : (isDark
-                                                                      ? Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.06,
-                                                                            )
-                                                                      : Colors
-                                                                            .black
-                                                                            .withValues(
-                                                                              alpha: 0.045,
-                                                                            )),
+                                                                      ? Colors.white.withValues(
+                                                                          alpha:
+                                                                              0.06,
+                                                                        )
+                                                                      : Colors.black.withValues(
+                                                                          alpha:
+                                                                              0.045,
+                                                                        )),
                                                             borderRadius:
                                                                 BorderRadius.circular(
                                                                   12,
@@ -549,15 +564,19 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                               gaplessPlayback:
                                                                   true,
                                                               errorBuilder:
-                                                                  (_, _, _) =>
-                                                                      Icon(
-                                                                        meta.icon,
-                                                                        size:
-                                                                            20,
-                                                                        color: isUnread
-                                                                            ? meta.accent
-                                                                            : scheme.onSurfaceVariant,
-                                                                      ),
+                                                                  (
+                                                                    _,
+                                                                    _,
+                                                                    _,
+                                                                  ) => Icon(
+                                                                    meta.icon,
+                                                                    size: 20,
+                                                                    color:
+                                                                        isUnread
+                                                                        ? meta.accent
+                                                                        : scheme
+                                                                              .onSurfaceVariant,
+                                                                  ),
                                                             ),
                                                           ),
                                                         ),
@@ -594,10 +613,10 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                                               .w800,
                                                                       letterSpacing:
                                                                           0.7,
-                                                                      color: isUnread
+                                                                      color:
+                                                                          isUnread
                                                                           ? meta.accent
-                                                                          : scheme
-                                                                                .onSurfaceVariant,
+                                                                          : scheme.onSurfaceVariant,
                                                                     ),
                                                                   ),
                                                                   Text(
@@ -654,17 +673,15 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                             key: Key(
                                                               'alert_mark_read_${alert.id}',
                                                             ),
-                                                            tooltip:
-                                                                'Marcar como lido',
-                                                            constraints:
-                                                                const BoxConstraints(
-                                                                  minWidth:
-                                                                      GranaSpacing
-                                                                          .alvoDeToque,
-                                                                  minHeight:
-                                                                      GranaSpacing
-                                                                          .alvoDeToque,
-                                                                ),
+                                                            tooltip: 'Marcar como lido',
+                                                            constraints: const BoxConstraints(
+                                                              minWidth:
+                                                                  GranaSpacing
+                                                                      .alvoDeToque,
+                                                              minHeight:
+                                                                  GranaSpacing
+                                                                      .alvoDeToque,
+                                                            ),
                                                             onPressed: () =>
                                                                 vaultController
                                                                     .markAlertOrReminderRead(
@@ -719,23 +736,21 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                                 ),
                                                             decoration: BoxDecoration(
                                                               color: isUnread
-                                                                  ? meta.accent
-                                                                        .withValues(
-                                                                          alpha: isDark
-                                                                              ? 0.18
-                                                                              : 0.12,
-                                                                        )
+                                                                  ? meta.accent.withValues(
+                                                                      alpha:
+                                                                          isDark
+                                                                          ? 0.18
+                                                                          : 0.12,
+                                                                    )
                                                                   : (isDark
-                                                                        ? Colors
-                                                                              .white
-                                                                              .withValues(
-                                                                                alpha: 0.06,
-                                                                              )
-                                                                        : Colors
-                                                                              .black
-                                                                              .withValues(
-                                                                                alpha: 0.045,
-                                                                              )),
+                                                                        ? Colors.white.withValues(
+                                                                            alpha:
+                                                                                0.06,
+                                                                          )
+                                                                        : Colors.black.withValues(
+                                                                            alpha:
+                                                                                0.045,
+                                                                          )),
                                                               borderRadius:
                                                                   BorderRadius.circular(
                                                                     GranaRadius
@@ -762,7 +777,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                           ),
                                                           Row(
                                                             mainAxisSize:
-                                                                MainAxisSize.min,
+                                                                MainAxisSize
+                                                                    .min,
                                                             children: [
                                                               Flexible(
                                                                 child: Text(
@@ -778,7 +794,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                                                     fontWeight:
                                                                         FontWeight
                                                                             .w700,
-                                                                    color: isUnread
+                                                                    color:
+                                                                        isUnread
                                                                         ? scheme
                                                                               .primary
                                                                         : scheme
@@ -819,14 +836,139 @@ class _AlertsScreenState extends State<AlertsScreen> {
                             const SizedBox(height: 12),
                           ],
 
+                        TocaEntrance(
+                          delayMs: 30,
+                          durationMs: 340,
+                          slideY: 12,
+                          child: Material(
+                            key: const Key('alerts_os_notifications_card'),
+                            color: scheme.surfaceContainerLow,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                GranaRadius.card,
+                              ),
+                              side: BorderSide(
+                                color: scheme.outlineVariant.withValues(
+                                  alpha: isDark ? 0.70 : 0.55,
+                                ),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(GranaSpacing.md),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SwitchListTile.adaptive(
+                                    key: const Key(
+                                      'alerts_os_notifications_switch',
+                                    ),
+                                    contentPadding: EdgeInsets.zero,
+                                    secondary: Icon(
+                                      vaultController.osNotificationsEnabled
+                                          ? Icons.notifications_active_rounded
+                                          : Icons.notifications_outlined,
+                                      color:
+                                          vaultController.osNotificationsEnabled
+                                          ? tokens.mata
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                    title: Text(
+                                      'Notificações locais do aparelho',
+                                      style: TextStyle(
+                                        fontFamily: granaBrandFontFamily,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.onSurface,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      !vaultController.osNotificationsSupported
+                                          ? 'Disponível no Android e iOS. Aqui os '
+                                                'lembretes continuam visíveis na '
+                                                'tela de Alertas.'
+                                          : vaultController
+                                                .osNotificationsEnabled
+                                          ? 'Ativo · faturas próximas e backup '
+                                                '.gpaca sem valores na tela '
+                                                'bloqueada.'
+                                          : 'Opcional · avisa sobre faturas e '
+                                                'backup .gpaca. Nenhum valor em '
+                                                'R\$ aparece na tela bloqueada.',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        height: 1.35,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    value:
+                                        vaultController
+                                            .osNotificationsSupported &&
+                                        vaultController.osNotificationsEnabled,
+                                    onChanged:
+                                        !vaultController
+                                                .osNotificationsSupported ||
+                                            vaultController.osNotificationBusy
+                                        ? null
+                                        : (enabled) async {
+                                            await vaultController
+                                                .setOsNotificationsEnabled(
+                                                  enabled,
+                                                );
+                                            if (!mounted) return;
+                                          },
+                                  ),
+                                  if (vaultController.osNotificationsNotice !=
+                                      null) ...[
+                                    const SizedBox(height: GranaSpacing.xs),
+                                    Container(
+                                      key: const Key(
+                                        'alerts_os_notifications_notice',
+                                      ),
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(
+                                        GranaSpacing.sm,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            vaultController
+                                                    .osNotificationPermissionStatus ==
+                                                LocalNotificationPermissionStatus
+                                                    .denied
+                                            ? scheme.errorContainer
+                                            : scheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(
+                                          GranaRadius.chip,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        vaultController.osNotificationsNotice!,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color:
+                                              vaultController
+                                                      .osNotificationPermissionStatus ==
+                                                  LocalNotificationPermissionStatus
+                                                      .denied
+                                              ? scheme.onErrorContainer
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: GranaSpacing.md),
+
                         // Active Custom Spending Alert Rules section
                         if (alertRules.isNotEmpty) ...[
                           const SizedBox(height: 10),
                           Padding(
-                            padding: const EdgeInsets.only(
-                              left: 4,
-                              bottom: 8,
-                            ),
+                            padding: const EdgeInsets.only(left: 4, bottom: 8),
                             child: Text(
                               'ALERTAS PERSONALIZADOS ATIVOS',
                               style: TextStyle(
@@ -871,8 +1013,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                                           ),
                                         ),
                                         child: Icon(
-                                          Icons
-                                              .notifications_active_outlined,
+                                          Icons.notifications_active_outlined,
                                           size: 17,
                                           color: tokens.mata,
                                         ),
