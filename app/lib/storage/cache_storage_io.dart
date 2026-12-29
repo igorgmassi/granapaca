@@ -2,6 +2,87 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'cache_storage_base.dart';
+import 'native_keystore_storage.dart';
+
+/// Creates [directory] with mode `0700` before any sensitive file is placed
+/// inside it. Skips process spawning on Windows and sandboxed iOS containers.
+Future<void> ensurePrivateDirectoryPosix(
+  Directory directory, {
+  bool throwOnError = true,
+}) async {
+  if (Platform.isWindows || Platform.isIOS) {
+    await directory.create(recursive: true);
+    return;
+  }
+  try {
+    final absPath = directory.absolute.path;
+    if (!await directory.exists()) {
+      final mkdirResult = await Process.run(
+        'mkdir',
+        ['-m', '700', '-p', absPath],
+      );
+      if (mkdirResult.exitCode != 0 && throwOnError) {
+        throw FileSystemException(
+          'Unable to create private directory with mode 0700.',
+          absPath,
+        );
+      }
+    }
+    final chmodResult = await Process.run('chmod', ['700', absPath]);
+    if (chmodResult.exitCode != 0 && throwOnError) {
+      throw FileSystemException(
+        'Unable to enforce mode 0700 on private directory.',
+        directory.path,
+      );
+    }
+  } on FileSystemException {
+    rethrow;
+  } catch (error) {
+    if (throwOnError) {
+      throw FileSystemException(
+        'Unable to enforce POSIX directory permissions: $error',
+        directory.path,
+      );
+    }
+  }
+}
+
+/// Atomically creates an empty regular temp file with mode `0600` using
+/// `umask 077` and `noclobber` (`set -C`) before any sensitive bytes are
+/// written, avoiding the `0644` -> `chmod 600` TOCTOU window.
+Future<void> createPrivateTempFilePosix(
+  File tmpFile, {
+  bool throwOnError = true,
+}) async {
+  if (Platform.isWindows || Platform.isIOS) {
+    await tmpFile.create(recursive: true);
+    return;
+  }
+  try {
+    if (await tmpFile.exists()) {
+      await tmpFile.delete();
+    }
+    final result = await Process.run(
+      'sh',
+      ['-c', r'umask 077 && (set -C; : > "$1")', '--', tmpFile.path],
+    );
+    if (result.exitCode != 0 && throwOnError) {
+      throw FileSystemException(
+        'Unable to create private file with mode 0600.',
+        tmpFile.path,
+      );
+    }
+  } on FileSystemException {
+    rethrow;
+  } catch (error) {
+    if (throwOnError) {
+      throw FileSystemException(
+        'Unable to enforce POSIX file permissions: $error',
+        tmpFile.path,
+      );
+    }
+  }
+}
 
 /// File-backed binary cache storage for mobile and desktop platforms.
 class FileCacheStorage implements CacheStorage {
@@ -17,11 +98,14 @@ class FileCacheStorage implements CacheStorage {
   }
 
   Future<void> _chmodIfPosix(String mode, String path) async {
-    if (!restrictPermissions || Platform.isWindows) return;
-    try {
-      await Process.run('chmod', [mode, path]);
-    } catch (_) {
-      // Best-effort POSIX permission hardening.
+    if (!restrictPermissions || Platform.isWindows || Platform.isIOS) return;
+    final absPath = File(path).absolute.path;
+    final result = await Process.run('chmod', [mode, absPath]);
+    if (result.exitCode != 0) {
+      throw FileSystemException(
+        'Unable to enforce POSIX mode $mode.',
+        path,
+      );
     }
   }
 
@@ -44,16 +128,17 @@ class FileCacheStorage implements CacheStorage {
     final copy = Uint8List.fromList(data);
     return _enqueue(() async {
       try {
-        await directory.create(recursive: true);
-        await _chmodIfPosix('700', directory.path);
+        if (restrictPermissions) {
+          await ensurePrivateDirectoryPosix(directory, throwOnError: true);
+        } else {
+          await directory.create(recursive: true);
+        }
         final file = _fileFor(key);
         final tmp = File('${file.path}.tmp');
         if (restrictPermissions) {
-          await tmp.create(recursive: true);
-          await _chmodIfPosix('600', tmp.path);
+          await createPrivateTempFilePosix(tmp, throwOnError: true);
         }
         await tmp.writeAsBytes(copy, flush: true);
-        await _chmodIfPosix('600', tmp.path);
         await tmp.rename(file.path);
         await _chmodIfPosix('600', file.path);
       } finally {
@@ -176,15 +261,23 @@ CacheStorage createDefaultCacheStorage() {
   );
 }
 
-/// Separate key-material storage located outside the offline snapshot cache
-/// directory, with restrictive POSIX permissions (0700/0600).
+/// Separate key-material storage backed by the OS native keystore on Android
+/// and iOS (with transparent idempotent migration from legacy file storage),
+/// and by POSIX-hardened `0700`/`0600` file storage on desktop platforms.
 CacheStorage createDefaultKeyStorage() {
   if (Platform.environment.containsKey('FLUTTER_TEST')) {
     return InMemoryCacheStorage();
   }
   final baseDir = resolveKeyBaseDir();
-  return FileCacheStorage(
+  final legacyStorage = FileCacheStorage(
     Directory('$baseDir/.granapaca/keystore'),
     restrictPermissions: true,
   );
+  if (Platform.isAndroid || Platform.isIOS) {
+    return MigratingKeyStorage(
+      primary: NativeKeystoreCacheStorage(),
+      legacy: legacyStorage,
+    );
+  }
+  return legacyStorage;
 }
