@@ -101,6 +101,16 @@ public sealed class Program
         }
 
         app.UseForwardedHeaders();
+        app.Use(async (context, next) =>
+        {
+            context.Response.OnStarting(() =>
+            {
+                ApplySecurityHeaders(context);
+                return Task.CompletedTask;
+            });
+
+            await next();
+        });
         app.UseExceptionHandler();
         app.UseStatusCodePages();
 
@@ -139,6 +149,41 @@ public sealed class Program
         app.MapAccountPurgeEndpoints();
 
         app.Run();
+    }
+
+    internal static void ApplySecurityHeaders(HttpContext context)
+    {
+        var headers = context.Response.Headers;
+        headers.XContentTypeOptions = "nosniff";
+        headers.XFrameOptions = "DENY";
+        headers["Referrer-Policy"] = "no-referrer";
+
+        if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) &&
+            !HasNoStoreDirective(headers.CacheControl))
+        {
+            headers.CacheControl = "no-store";
+        }
+    }
+
+    private static bool HasNoStoreDirective(Microsoft.Extensions.Primitives.StringValues cacheControl)
+    {
+        foreach (var headerValue in cacheControl)
+        {
+            if (string.IsNullOrWhiteSpace(headerValue))
+            {
+                continue;
+            }
+
+            foreach (var directive in headerValue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (string.Equals(directive, "no-store", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, IConfiguration configuration)
