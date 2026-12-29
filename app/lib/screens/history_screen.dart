@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,7 +43,11 @@ enum _HistorySortOption {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
+  static const Duration _searchDebounceDuration = Duration(milliseconds: 200);
+
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounceTimer;
+  String? _lastObservedStateSearch;
   AppState? _attachedState;
   bool _bulkMode = false;
   final Set<int> _selectedIds = {};
@@ -59,6 +65,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     if (!identical(_attachedState, state)) {
       _attachedState?.removeListener(_syncSearchFromState);
       _attachedState = state;
+      _lastObservedStateSearch = null;
       state.addListener(_syncSearchFromState);
       _syncSearchFromState();
     }
@@ -66,6 +73,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   void _syncSearchFromState() {
     final desiredSearch = _attachedState?.historyFilter.search ?? '';
+    if (desiredSearch == _lastObservedStateSearch) return;
+    _lastObservedStateSearch = desiredSearch;
+    _searchDebounceTimer?.cancel();
     if (_searchController.text != desiredSearch) {
       _searchController.value = TextEditingValue(
         text: desiredSearch,
@@ -74,8 +84,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
+  void _commitSearch(AppState state, String rawValue) {
+    _searchDebounceTimer?.cancel();
+    final currentFilter = state.historyFilter;
+    final normalized = rawValue.trim().isEmpty ? null : rawValue;
+    _lastObservedStateSearch = normalized ?? '';
+    if (currentFilter.search == normalized) return;
+    state.updateHistoryFilter(
+      normalized == null
+          ? currentFilter.copyWith(clearSearch: true)
+          : currentFilter.copyWith(search: normalized),
+    );
+  }
+
+  void _scheduleSearch(String value) {
+    _searchDebounceTimer?.cancel();
+    _searchDebounceTimer = Timer(_searchDebounceDuration, () {
+      final currentState = _attachedState;
+      if (!mounted || currentState == null) return;
+      _commitSearch(currentState, value);
+    });
+  }
+
   @override
   void dispose() {
+    _searchDebounceTimer?.cancel();
     _attachedState?.removeListener(_syncSearchFromState);
     _searchController.dispose();
     super.dispose();
@@ -275,7 +308,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final filter = state.historyFilter;
     final data = state.effectiveDataset;
 
-    final desiredSearch = filter.search ?? '';
     final baseResult = effectiveHistory(
       data,
       state.effectiveTransactions,
@@ -333,85 +365,93 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             ),
                           ],
                   ),
-                  child: TextField(
-                    key: const Key('history_search_field'),
-                    controller: _searchController,
-                    style: TextStyle(
-                      fontFamily: granaUiFontFamily,
-                      fontSize: 14,
-                      color: scheme.onSurface,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'Buscar lançamento ou loja...',
-                      hintStyle: TextStyle(
-                        fontFamily: granaUiFontFamily,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: scheme.onSurfaceVariant.withValues(
-                          alpha: isDark ? 0.68 : 0.78,
+                  child: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _searchController,
+                    builder: (context, textValue, _) {
+                      final showClear =
+                          textValue.text.isNotEmpty ||
+                          (state.historyFilter.search ?? '').isNotEmpty;
+                      return TextField(
+                        key: const Key('history_search_field'),
+                        controller: _searchController,
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 14,
+                          color: scheme.onSurface,
                         ),
-                      ),
-                      filled: true,
-                      fillColor: isDark
-                          ? scheme.surfaceContainerLow
-                          : Colors.white,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(GranaRadius.pill),
-                        borderSide: BorderSide(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.095)
-                              : Colors.black.withValues(alpha: 0.06),
+                        decoration: InputDecoration(
+                          hintText: 'Buscar lançamento ou loja...',
+                          hintStyle: TextStyle(
+                            fontFamily: granaUiFontFamily,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: isDark ? 0.68 : 0.78,
+                            ),
+                          ),
+                          filled: true,
+                          fillColor: isDark
+                              ? scheme.surfaceContainerLow
+                              : Colors.white,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            borderSide: BorderSide(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.095)
+                                  : Colors.black.withValues(alpha: 0.06),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            borderSide: BorderSide(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.095)
+                                  : Colors.black.withValues(alpha: 0.06),
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              GranaRadius.pill,
+                            ),
+                            borderSide: BorderSide(
+                              color: scheme.primary,
+                              width: 1.6,
+                            ),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 13,
+                          ),
+                          prefixIcon: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: TocaIcon(
+                              TocaIconKind.search,
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          suffixIcon: showClear
+                              ? IconButton(
+                                  key: const Key('history_search_clear'),
+                                  tooltip: 'Limpar busca',
+                                  icon: TocaIcon(
+                                    TocaIconKind.close,
+                                    size: 16,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    _commitSearch(state, '');
+                                  },
+                                )
+                              : null,
                         ),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(GranaRadius.pill),
-                        borderSide: BorderSide(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.095)
-                              : Colors.black.withValues(alpha: 0.06),
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(GranaRadius.pill),
-                        borderSide: BorderSide(
-                          color: scheme.primary,
-                          width: 1.6,
-                        ),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      prefixIcon: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: TocaIcon(
-                          TocaIconKind.search,
-                          size: 18,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      suffixIcon: desiredSearch.isNotEmpty
-                          ? IconButton(
-                              key: const Key('history_search_clear'),
-                              tooltip: 'Limpar busca',
-                              icon: TocaIcon(
-                                TocaIconKind.close,
-                                size: 16,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              onPressed: () {
-                                state.updateHistoryFilter(
-                                  filter.copyWith(clearSearch: true),
-                                );
-                              },
-                            )
-                          : null,
-                    ),
-                    onChanged: (value) {
-                      state.updateHistoryFilter(
-                        value.trim().isEmpty
-                            ? filter.copyWith(clearSearch: true)
-                            : filter.copyWith(search: value),
+                        onChanged: _scheduleSearch,
+                        onSubmitted: (value) => _commitSearch(state, value),
                       );
                     },
                   ),
@@ -1100,6 +1140,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _clearAllFilters(AppState state) {
+    _searchDebounceTimer?.cancel();
+    _lastObservedStateSearch = '';
+    if (_searchController.text.isNotEmpty) {
+      _searchController.clear();
+    }
     if (_hasAmountFilter) {
       setState(() {
         _minAmountCents = null;
