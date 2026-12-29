@@ -6,7 +6,6 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -23,7 +22,10 @@ class NativeLocalNotificationsHandler(
     private val channel = MethodChannel(messenger, CHANNEL_NAME)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stateLock = Any()
-    private val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = activity.getSharedPreferences(
+        LocalReminderReceiver.PREFS_NAME,
+        Context.MODE_PRIVATE,
+    )
 
     private var destroyed = false
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -164,24 +166,28 @@ class NativeLocalNotificationsHandler(
         val nowMs = System.currentTimeMillis()
         if (triggerAtEpochMs == null || triggerAtEpochMs <= nowMs) {
             cancelAlarmOnly(notificationId, reminderId)
+            LocalReminderReceiver.removePersistedReminder(activity, reminderId)
             LocalReminderReceiver.showNotification(activity, notificationId, title, body)
             return "scheduled"
         }
 
         return try {
-            val alarmManager = activity.getSystemService(AlarmManager::class.java)
-                ?: return "unavailable"
-            val intent = buildReceiverIntent(notificationId, reminderId, title, body)
-            val pendingIntent = PendingIntent.getBroadcast(
-                activity,
-                notificationId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            val scheduled = LocalReminderReceiver.scheduleAlarm(
+                context = activity,
+                notificationId = notificationId,
+                reminderId = reminderId,
+                triggerAtEpochMs = triggerAtEpochMs,
+                title = title,
+                body = body,
             )
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerAtEpochMs,
-                pendingIntent,
+            if (!scheduled) return "unavailable"
+            LocalReminderReceiver.persistScheduledReminder(
+                context = activity,
+                notificationId = notificationId,
+                reminderId = reminderId,
+                triggerAtEpochMs = triggerAtEpochMs,
+                title = title,
+                body = body,
             )
             "scheduled"
         } catch (_: SecurityException) {
@@ -193,10 +199,16 @@ class NativeLocalNotificationsHandler(
 
     private fun cancelReminder(reminderId: String) {
         val notificationId = synchronized(stateLock) {
-            val key = KEY_ID_PREFIX + reminderId
-            if (!prefs.contains(key)) return@synchronized null
+            val key = LocalReminderReceiver.KEY_ID_PREFIX + reminderId
+            val schedKey = LocalReminderReceiver.KEY_SCHEDULED_PREFIX + reminderId
+            val hasId = prefs.contains(key)
+            val hasSched = prefs.contains(schedKey)
+            if (!hasId && !hasSched) return@synchronized null
             val id = prefs.getInt(key, -1)
-            prefs.edit().remove(key).apply()
+            prefs.edit()
+                .remove(key)
+                .remove(schedKey)
+                .apply()
             if (id >= 0) id else null
         } ?: return
 
@@ -210,8 +222,13 @@ class NativeLocalNotificationsHandler(
             val map = mutableListOf<Pair<String, Int>>()
             val editor = prefs.edit()
             for ((key, value) in prefs.all) {
-                if (key.startsWith(KEY_ID_PREFIX) && value is Int && value >= 0) {
-                    map.add(key.removePrefix(KEY_ID_PREFIX) to value)
+                if (key.startsWith(LocalReminderReceiver.KEY_ID_PREFIX) &&
+                    value is Int &&
+                    value >= 0
+                ) {
+                    map.add(key.removePrefix(LocalReminderReceiver.KEY_ID_PREFIX) to value)
+                    editor.remove(key)
+                } else if (key.startsWith(LocalReminderReceiver.KEY_SCHEDULED_PREFIX)) {
                     editor.remove(key)
                 }
             }
@@ -228,7 +245,13 @@ class NativeLocalNotificationsHandler(
 
     private fun cancelAlarmOnly(notificationId: Int, reminderId: String) {
         val alarmManager = activity.getSystemService(AlarmManager::class.java) ?: return
-        val intent = buildReceiverIntent(notificationId, reminderId, "", "")
+        val intent = LocalReminderReceiver.buildReceiverIntent(
+            activity,
+            notificationId,
+            reminderId,
+            "",
+            "",
+        )
         val existing = PendingIntent.getBroadcast(
             activity,
             notificationId,
@@ -241,21 +264,8 @@ class NativeLocalNotificationsHandler(
         }
     }
 
-    private fun buildReceiverIntent(
-        notificationId: Int,
-        reminderId: String,
-        title: String,
-        body: String,
-    ): Intent = Intent(activity, LocalReminderReceiver::class.java).apply {
-        action = ACTION_TRIGGER_REMINDER
-        putExtra(LocalReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-        putExtra(LocalReminderReceiver.EXTRA_REMINDER_ID, reminderId)
-        putExtra(LocalReminderReceiver.EXTRA_TITLE, title)
-        putExtra(LocalReminderReceiver.EXTRA_BODY, body)
-    }
-
     private fun resolveNotificationId(reminderId: String): Int {
-        val key = KEY_ID_PREFIX + reminderId
+        val key = LocalReminderReceiver.KEY_ID_PREFIX + reminderId
         val existing = prefs.getInt(key, -1)
         if (existing >= 0) return existing
         val nextId = prefs.getInt(KEY_NEXT_ID, INITIAL_NOTIFICATION_ID)
@@ -276,13 +286,9 @@ class NativeLocalNotificationsHandler(
 
     companion object {
         const val CHANNEL_NAME = "io.github.igorgmassi.granapaca/local_notifications"
-        private const val PREFS_NAME = "granapaca_local_notifications"
         private const val KEY_PERMISSION_REQUESTED = "permission_requested"
         private const val KEY_NEXT_ID = "next_notification_id"
-        private const val KEY_ID_PREFIX = "rem_"
         private const val INITIAL_NOTIFICATION_ID = 1000
         private const val REQUEST_POST_NOTIFICATIONS = 4102
-        private const val ACTION_TRIGGER_REMINDER =
-            "io.github.igorgmassi.granapaca.ACTION_LOCAL_REMINDER"
     }
 }
