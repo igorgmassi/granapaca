@@ -56,6 +56,52 @@ jobs:
           node docs/design/tokens/check-contrast.mjs
           node docs/design/tokens/check-categorias.mjs
           node docs/design/tokens/check-tema.mjs
+      - name: Check hardcoded Color(0x...) literals
+        working-directory: .
+        run: |
+          node --input-type=module -e '
+            import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+            import path from "node:path";
+
+            const root = "app/lib";
+            const allowlist = new Set([
+              "app/lib/theme/grana_theme.dart",
+              "app/lib/theme/pacoca_mascot.dart",
+              "app/lib/widgets/totp_qr_code.dart",
+            ]);
+            const pattern = /Color\(\s*0[xX][0-9a-fA-F]+/g;
+            const violations = [];
+
+            const walk = (dir) => {
+              for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  walk(full);
+                } else if (entry.isFile() && entry.name.endsWith(".dart")) {
+                  const rel = full.split(path.sep).join("/");
+                  if (allowlist.has(rel)) continue;
+                  const content = readFileSync(full, "utf8");
+                  for (const match of content.matchAll(pattern)) {
+                    const line = content.slice(0, match.index).split("\n").length;
+                    violations.push(`${rel}:${line}: ${match[0].replace(/\s+/g, " ")}`);
+                  }
+                }
+              }
+            };
+
+            if (!existsSync(root) || !statSync(root).isDirectory()) {
+              console.error(`::error::Expected directory not found: ${root}`);
+              process.exit(1);
+            }
+            walk(root);
+
+            if (violations.length > 0) {
+              console.error("::error::Hardcoded Color(0x...) literal(s) found outside allowed files. Use GranaTokens instead.");
+              for (const v of violations) console.error(v);
+              process.exit(1);
+            }
+            console.log("No hardcoded Color(0x...) literals outside allowed files.");
+          '
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
