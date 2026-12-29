@@ -503,6 +503,134 @@ internal sealed class IdentityService(
             issued.Owner));
     }
 
+    internal async Task<IResult> ChangePasswordAsync(
+        Guid ownerId,
+        Guid currentSessionId,
+        ChangePasswordRequest? request,
+        string clientIp,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await MaybeCleanupExpiredRecordsAsync(connection, cancellationToken);
+
+        var owner = await connection.QuerySingleOrDefaultAsync<OwnerRow>(new CommandDefinition(
+            """
+            SELECT id AS Id,
+                   household_id AS HouseholdId,
+                   email AS Email,
+                   display_name AS DisplayName,
+                   password_hash AS PasswordHash,
+                   totp_secret_enc AS TotpSecretEnc,
+                   totp_enabled AS TotpEnabled
+            FROM identity.owner
+            WHERE id = @OwnerId
+            """,
+            new { OwnerId = ownerId },
+            cancellationToken: cancellationToken));
+
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        var normalizedIp = NormalizeClientIp(clientIp);
+        var ipKey = BuildIpRateLimitKey(normalizedIp);
+        var emailKey = BuildEmailRateLimitKey(owner.Email);
+
+        if (await IsRateLimitedAsync(connection, ipKey, emailKey, cancellationToken))
+        {
+            return TooManyRequestsResult();
+        }
+
+        if (request is null || string.IsNullOrEmpty(request.CurrentPassword))
+        {
+            return Results.BadRequest(new ErrorResponse("invalid_request", "Informe a senha atual."));
+        }
+
+        if (request.CurrentPassword.Length > PasswordHasher.MaxPasswordLength)
+        {
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
+            return Results.BadRequest(new ErrorResponse("invalid_current_password", "Senha atual incorreta."));
+        }
+
+        var (isStrong, passwordReason) = PasswordPolicy.Validate(request.NewPassword);
+        if (!isStrong)
+        {
+            return Results.BadRequest(new ErrorResponse("weak_password", passwordReason!));
+        }
+
+        if (!PasswordHasher.Verify(request.CurrentPassword, owner.PasswordHash))
+        {
+            await RecordAuthAttemptAsync(connection, transaction: null, ipKey, emailKey, succeeded: false, cancellationToken);
+            return Results.BadRequest(new ErrorResponse("invalid_current_password", "Senha atual incorreta."));
+        }
+
+        if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+        {
+            return Results.BadRequest(new ErrorResponse("same_password", "A nova senha deve ser diferente da senha atual."));
+        }
+
+        var newPasswordHash = PasswordHasher.Hash(request.NewPassword!);
+
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        var updated = await connection.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE identity.owner
+            SET password_hash = @NewPasswordHash
+            WHERE id = @OwnerId
+              AND password_hash = @ExpectedCurrentHash
+            """,
+            new
+            {
+                OwnerId = ownerId,
+                NewPasswordHash = newPasswordHash,
+                ExpectedCurrentHash = owner.PasswordHash,
+            },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        if (updated == 0)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return Results.Conflict(new ErrorResponse(
+                "password_changed_concurrently",
+                "A senha foi alterada simultaneamente. Tente novamente."));
+        }
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM identity.pending_totp_session WHERE owner_id = @OwnerId",
+            new { OwnerId = ownerId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        var ownerSummary = new OwnerSummary(owner.Id, owner.HouseholdId, owner.Email, owner.DisplayName);
+        var rotation = await sessionService.RotateCurrentSessionAndRevokeOthersAsync(
+            connection,
+            transaction,
+            ownerId,
+            currentSessionId,
+            ownerSummary,
+            cancellationToken);
+
+        if (rotation is null)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return Results.Unauthorized();
+        }
+
+        await RecordAuthAttemptAsync(connection, transaction, ipKey, emailKey, succeeded: true, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return Results.Ok(new ChangePasswordResponse(
+            "password_changed",
+            rotation.Value.Session.AccessToken,
+            rotation.Value.Session.RefreshToken,
+            rotation.Value.Session.ExpiresAt,
+            rotation.Value.Session.SessionId,
+            rotation.Value.RevokedOtherSessions));
+    }
+
     public async Task<OwnerCredentialVerificationStatus> VerifyOwnerCredentialsAsync(
         Guid ownerId,
         Guid householdId,
