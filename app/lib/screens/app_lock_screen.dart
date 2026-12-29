@@ -677,6 +677,9 @@ class _AppLockSettingsSheetState extends State<_AppLockSettingsSheet> {
                 controller: _pinController,
                 keyboardType: TextInputType.number,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 maxLength: AppLockController.pinLength,
                 decoration: const InputDecoration(
                   labelText: 'Novo PIN (6 dígitos)',
@@ -689,6 +692,9 @@ class _AppLockSettingsSheetState extends State<_AppLockSettingsSheet> {
                 controller: _confirmPinController,
                 keyboardType: TextInputType.number,
                 obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
                 maxLength: AppLockController.pinLength,
                 decoration: const InputDecoration(
                   labelText: 'Confirmar PIN',

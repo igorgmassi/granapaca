@@ -1338,6 +1338,9 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
           controller: _ownerPasswordController,
           focusNode: _ownerPasswordFocus,
           obscureText: !_showOwnerPassword,
+          enableSuggestions: false,
+          autocorrect: false,
+          enableIMEPersonalizedLearning: false,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             labelText: 'Senha forte',
@@ -1407,6 +1410,9 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
           controller: _ownerConfirmPasswordController,
           focusNode: _ownerConfirmPasswordFocus,
           obscureText: !_showOwnerPassword,
+          enableSuggestions: false,
+          autocorrect: false,
+          enableIMEPersonalizedLearning: false,
           decoration: const InputDecoration(
             labelText: 'Confirmar senha',
             prefixIcon: Icon(Icons.lock_outline),
@@ -1503,6 +1509,9 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
           controller: _loginPasswordController,
           focusNode: _loginPasswordFocus,
           obscureText: !_showLoginPassword,
+          enableSuggestions: false,
+          autocorrect: false,
+          enableIMEPersonalizedLearning: false,
           decoration: InputDecoration(
             labelText: 'Senha',
             prefixIcon: const Icon(Icons.lock_outline),
@@ -1526,6 +1535,9 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
           ),
           controller: _loginSecondFactorController,
           focusNode: _loginSecondFactorFocus,
+          enableSuggestions: false,
+          autocorrect: false,
+          enableIMEPersonalizedLearning: false,
           keyboardType: _useRecoveryCode
               ? TextInputType.text
               : TextInputType.number,
@@ -1659,6 +1671,9 @@ class _ServerAuthScreenState extends State<ServerAuthScreen> {
           key: const Key('totp_confirm_code_field'),
           controller: _totpConfirmCodeController,
           focusNode: _totpConfirmFocus,
+          enableSuggestions: false,
+          autocorrect: false,
+          enableIMEPersonalizedLearning: false,
           keyboardType: TextInputType.number,
           maxLength: 6,
           decoration: const InputDecoration(

@@ -2372,6 +2372,9 @@ class _AiProviderConfigSheetState extends State<_AiProviderConfigSheet> {
                     key: const Key('ai_provider_key_field'),
                     controller: _apiKeyController,
                     obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    enableIMEPersonalizedLearning: false,
                     decoration: InputDecoration(
                       labelText:
                           _selectedProvider == state.aiProviderConfig.provider &&
