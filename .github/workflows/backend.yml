@@ -34,3 +34,96 @@ jobs:
       - run: dotnet build --no-restore
       # The API tests start PostgreSQL with Testcontainers on the runner's Docker.
       - run: dotnet test --no-build
+      - name: Audit NuGet packages for vulnerabilities
+        run: |
+          set -euo pipefail
+          audit_json="$(mktemp)"
+          audit_err="$(mktemp)"
+          trap 'rm -f "$audit_json" "$audit_err"' EXIT
+          rc=0
+          dotnet list package --vulnerable --include-transitive --no-restore --format json --output-version 1 >"$audit_json" 2>"$audit_err" || rc=$?
+          python3 - "$rc" "$audit_json" "$audit_err" <<'PY'
+          import json
+          import re
+          import sys
+
+          rc = int(sys.argv[1])
+          json_path, err_path = sys.argv[2], sys.argv[3]
+          feed_error_re = re.compile(
+              r"(NU1301|unable to load the service index|no such host|name or service not known|"
+              r"temporary failure in name resolution|connection refused|timed out|httprequestexception|"
+              r"socketexception|status code (502|503|504)|service index)",
+              re.IGNORECASE,
+          )
+
+          def one_line(value):
+              return str(value).replace("\r", " ").replace("\n", " ").strip()
+
+          with open(json_path, encoding="utf-8-sig", errors="replace") as fh:
+              raw_out = fh.read()
+          with open(err_path, encoding="utf-8-sig", errors="replace") as fh:
+              raw_err = fh.read()
+          combined = "\n".join(part for part in (raw_out.strip(), raw_err.strip()) if part)
+
+          if rc != 0:
+              if combined and feed_error_re.search(combined):
+                  print("::warning::NuGet vulnerability feed unavailable; skipping audit failure.")
+                  print(combined, file=sys.stderr)
+                  sys.exit(0)
+              print(f"::error::dotnet list package failed with exit code {rc}.")
+              if combined:
+                  print(combined, file=sys.stderr)
+              sys.exit(rc)
+
+          try:
+              report = json.loads(raw_out)
+          except json.JSONDecodeError as exc:
+              if combined and feed_error_re.search(combined):
+                  print(f"::warning::NuGet vulnerability feed unavailable ({one_line(exc)}); skipping audit failure.")
+                  print(combined, file=sys.stderr)
+                  sys.exit(0)
+              print(f"::error::Could not parse NuGet vulnerability report ({one_line(exc)}).")
+              if combined:
+                  print(combined, file=sys.stderr)
+              sys.exit(1)
+
+          if not isinstance(report, dict):
+              print("::error::Unexpected NuGet vulnerability report format (expected JSON object).")
+              if combined:
+                  print(combined, file=sys.stderr)
+              sys.exit(1)
+
+          findings = []
+          for project in report.get("projects") or []:
+              proj_path = project.get("path", "<unknown>")
+              for fw in project.get("frameworks") or []:
+                  fw_name = fw.get("framework", "<unknown>")
+                  for section in ("topLevelPackages", "transitivePackages"):
+                      for pkg in fw.get(section) or []:
+                          for vuln in pkg.get("vulnerabilities") or []:
+                              findings.append((
+                                  proj_path,
+                                  fw_name,
+                                  pkg.get("id", "<unknown>"),
+                                  pkg.get("resolvedVersion", "?"),
+                                  vuln.get("severity", "Unknown"),
+                                  vuln.get("advisoryurl") or vuln.get("advisoryUrl") or "",
+                              ))
+
+          if findings:
+              print("::error::Vulnerable NuGet package(s) detected:")
+              for proj, fw, pkg_id, version, severity, url in findings:
+                  print(f"- [{one_line(severity)}] {one_line(pkg_id)} {one_line(version)} ({one_line(proj)} / {one_line(fw)}) {one_line(url)}".rstrip())
+              sys.exit(1)
+
+          problems = report.get("problems") or []
+          if problems:
+              for problem in problems:
+                  level = one_line(problem.get("level", "warning")) if isinstance(problem, dict) else "warning"
+                  text = one_line(problem.get("text", problem)) if isinstance(problem, dict) else one_line(problem)
+                  print(f"::warning::NuGet audit problem ({level}): {text}")
+              print("No vulnerabilities reported, but the audit feed returned problem(s).")
+              sys.exit(0)
+
+          print("No vulnerable NuGet packages found (including transitive dependencies).")
+          PY
