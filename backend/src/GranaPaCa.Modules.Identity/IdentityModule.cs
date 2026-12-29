@@ -96,6 +96,26 @@ public static class IdentityModule
             return Results.NoContent();
         }).RequireAuthorization();
 
+        auth.MapPost("/password", (
+            ChangePasswordRequest? request,
+            ClaimsPrincipal user,
+            HttpContext httpContext,
+            IdentityService identityService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCallerSession(user, out var ownerId, out var sessionId))
+            {
+                return Task.FromResult(Results.Unauthorized());
+            }
+
+            return identityService.ChangePasswordAsync(
+                ownerId,
+                sessionId,
+                request,
+                GetClientIp(httpContext),
+                cancellationToken);
+        }).RequireAuthorization();
+
         auth.MapGet("/sessions", async (
             ClaimsPrincipal user,
             SessionService sessionService,
@@ -109,6 +129,34 @@ public static class IdentityModule
             var sessions = await sessionService.ListActiveSessionsAsync(ownerId, sessionId, cancellationToken);
             return Results.Ok(sessions);
         }).RequireAuthorization();
+
+        auth.MapPost("/sessions/revoke-all", async (
+            HttpContext httpContext,
+            ClaimsPrincipal user,
+            SessionService sessionService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetCallerSession(user, out var ownerId, out var sessionId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var (ok, request) = await TryReadOptionalRevokeAllRequestAsync(httpContext.Request, cancellationToken);
+            if (!ok)
+            {
+                return Results.BadRequest(new ErrorResponse("invalid_request", "Corpo da requisição inválido."));
+            }
+
+            var keepCurrent = request?.KeepCurrent ?? true;
+            var revokedCount = await sessionService.RevokeAllSessionsAsync(
+                ownerId,
+                sessionId,
+                keepCurrent,
+                cancellationToken);
+
+            return Results.Ok(new RevokeAllSessionsResponse(revokedCount, keepCurrent));
+        }).RequireAuthorization()
+          .Accepts<RevokeAllSessionsRequest>(isOptional: true, "application/json");
 
         auth.MapDelete("/sessions/{sessionId:guid}", async (
             Guid sessionId,
@@ -128,6 +176,33 @@ public static class IdentityModule
         }).RequireAuthorization();
 
         return endpoints;
+    }
+
+    private static async Task<(bool Ok, RevokeAllSessionsRequest? Request)> TryReadOptionalRevokeAllRequestAsync(
+        HttpRequest httpRequest,
+        CancellationToken cancellationToken)
+    {
+        var hasContentLength = httpRequest.ContentLength is > 0;
+        var isChunked = httpRequest.Headers.TransferEncoding.Count > 0;
+        if (!hasContentLength && !isChunked)
+        {
+            return (true, null);
+        }
+
+        if (!httpRequest.HasJsonContentType())
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var payload = await httpRequest.ReadFromJsonAsync<RevokeAllSessionsRequest>(cancellationToken);
+            return (true, payload);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return (false, null);
+        }
     }
 
     private static string GetClientIp(HttpContext httpContext) =>
@@ -213,6 +288,24 @@ internal sealed record TotpConfirmResponse(
     IReadOnlyList<string> RecoveryCodes);
 
 internal sealed record RefreshRequest(string? RefreshToken);
+
+internal sealed record ChangePasswordRequest(
+    string? CurrentPassword,
+    string? NewPassword);
+
+internal sealed record ChangePasswordResponse(
+    string Status,
+    string AccessToken,
+    string RefreshToken,
+    DateTimeOffset ExpiresAt,
+    Guid SessionId,
+    int RevokedOtherSessions);
+
+internal sealed record RevokeAllSessionsRequest(bool? KeepCurrent = null);
+
+internal sealed record RevokeAllSessionsResponse(
+    int RevokedCount,
+    bool KeptCurrent);
 
 internal sealed record SessionListItem(
     Guid Id,

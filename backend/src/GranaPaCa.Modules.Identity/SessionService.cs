@@ -252,6 +252,118 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
         return affected > 0;
     }
 
+    internal async Task<int> RevokeAllSessionsAsync(
+        Guid ownerId,
+        Guid currentSessionId,
+        bool keepCurrent,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE identity.session
+            SET revoked_at = now()
+            WHERE owner_id = @OwnerId
+              AND revoked_at IS NULL
+              AND (@KeepCurrent = false OR id <> @CurrentSessionId)
+            """,
+            new
+            {
+                OwnerId = ownerId,
+                CurrentSessionId = currentSessionId,
+                KeepCurrent = keepCurrent,
+            },
+            cancellationToken: cancellationToken));
+    }
+
+    internal async Task<(IssuedSession Session, int RevokedOtherSessions)?> RotateCurrentSessionAndRevokeOthersAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid ownerId,
+        Guid currentSessionId,
+        OwnerSummary owner,
+        CancellationToken cancellationToken)
+    {
+        var session = await connection.QuerySingleOrDefaultAsync<CurrentSessionRotationRow>(new CommandDefinition(
+            """
+            SELECT id AS Id,
+                   created_at AS CreatedAt
+            FROM identity.session
+            WHERE id = @CurrentSessionId
+              AND owner_id = @OwnerId
+              AND revoked_at IS NULL
+              AND expires_at > now()
+              AND refresh_expires_at > now()
+              AND created_at + interval '180 days' > now()
+            FOR UPDATE
+            """,
+            new { CurrentSessionId = currentSessionId, OwnerId = ownerId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        if (session is null)
+        {
+            return null;
+        }
+
+        var revokedOthers = await connection.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE identity.session
+            SET revoked_at = now()
+            WHERE owner_id = @OwnerId
+              AND id <> @CurrentSessionId
+              AND revoked_at IS NULL
+            """,
+            new { OwnerId = ownerId, CurrentSessionId = currentSessionId },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        var nowUtc = DateTime.UtcNow;
+        var createdAtUtc = DateTime.SpecifyKind(session.CreatedAt, DateTimeKind.Utc);
+        var absoluteExpiresAt = createdAtUtc.Add(AbsoluteSessionLifetime);
+        var slidingAccessExpiresAt = nowUtc.Add(AccessTokenLifetime);
+        var slidingRefreshExpiresAt = nowUtc.Add(RefreshTokenLifetime);
+        var newAccessExpiresAt = slidingAccessExpiresAt <= absoluteExpiresAt ? slidingAccessExpiresAt : absoluteExpiresAt;
+        var newRefreshExpiresAt = slidingRefreshExpiresAt <= absoluteExpiresAt ? slidingRefreshExpiresAt : absoluteExpiresAt;
+
+        var newAccessToken = TokenCrypto.GenerateOpaqueToken();
+        var newRefreshToken = TokenCrypto.GenerateOpaqueToken();
+        var newTokenFamilyId = Guid.CreateVersion7();
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE identity.session
+            SET access_token_hash = @NewAccessTokenHash,
+                refresh_token_hash = @NewRefreshTokenHash,
+                token_family_id = @NewTokenFamilyId,
+                expires_at = @NewExpiresAt,
+                refresh_expires_at = @NewRefreshExpiresAt
+            WHERE id = @CurrentSessionId
+              AND owner_id = @OwnerId
+            """,
+            new
+            {
+                CurrentSessionId = currentSessionId,
+                OwnerId = ownerId,
+                NewAccessTokenHash = TokenCrypto.HashToken(newAccessToken),
+                NewRefreshTokenHash = TokenCrypto.HashToken(newRefreshToken),
+                NewTokenFamilyId = newTokenFamilyId,
+                NewExpiresAt = newAccessExpiresAt,
+                NewRefreshExpiresAt = newRefreshExpiresAt,
+            },
+            transaction: transaction,
+            cancellationToken: cancellationToken));
+
+        var issued = new IssuedSession(
+            currentSessionId,
+            newAccessToken,
+            newRefreshToken,
+            new DateTimeOffset(newAccessExpiresAt, TimeSpan.Zero),
+            owner);
+
+        return (issued, revokedOthers);
+    }
+
     internal async Task<IReadOnlyList<SessionListItem>> ListActiveSessionsAsync(
         Guid ownerId,
         Guid currentSessionId,
@@ -348,6 +460,12 @@ internal sealed class SessionService(NpgsqlDataSource dataSource) : IAuthTokenVa
         public string DeviceName { get; init; } = string.Empty;
         public DateTime CreatedAt { get; init; }
         public DateTime ExpiresAt { get; init; }
+    }
+
+    private sealed class CurrentSessionRotationRow
+    {
+        public Guid Id { get; init; }
+        public DateTime CreatedAt { get; init; }
     }
 }
 
