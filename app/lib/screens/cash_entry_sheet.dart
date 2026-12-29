@@ -118,6 +118,81 @@ List<_ScheduledEntryItem> _buildSchedulePlan({
   }
 }
 
+class _PendingScheduleBatch {
+  _PendingScheduleBatch({
+    required this.signature,
+    required this.batchKey,
+    required this.plan,
+  });
+
+  final String signature;
+  final String batchKey;
+  final List<_ScheduledEntryItem> plan;
+  final Set<int> savedIndices = <int>{};
+  int pendingSyncCount = 0;
+
+  int get savedCount => savedIndices.length;
+  int get remainingCount => plan.length - savedIndices.length;
+  bool get hasPartialProgress => savedIndices.isNotEmpty && remainingCount > 0;
+
+  List<int> get savedOrderedIndices => [
+    for (final item in plan)
+      if (savedIndices.contains(item.index)) item.index,
+  ];
+
+  List<int> get pendingOrderedIndices => [
+    for (final item in plan)
+      if (!savedIndices.contains(item.index)) item.index,
+  ];
+
+  String clientMutationIdFor(int itemIndex) =>
+      'cash-$batchKey-$itemIndex-of-${plan.length}';
+}
+
+String _formatScheduleIndices(List<int> indices) {
+  if (indices.isEmpty) return '';
+  if (indices.length == 1) return '${indices.first}';
+  final ranges = <String>[];
+  var start = indices.first;
+  var prev = indices.first;
+  for (var i = 1; i < indices.length; i++) {
+    final current = indices[i];
+    if (current == prev + 1) {
+      prev = current;
+      continue;
+    }
+    ranges.add(_formatRange(start, prev));
+    start = current;
+    prev = current;
+  }
+  ranges.add(_formatRange(start, prev));
+  if (ranges.length == 1) return ranges.first;
+  return '${ranges.sublist(0, ranges.length - 1).join(', ')} e ${ranges.last}';
+}
+
+String _formatRange(int start, int end) {
+  if (start == end) return '$start';
+  if (end == start + 1) return '$start, $end';
+  return '$start a $end';
+}
+
+String _buildScheduleBatchKey({
+  required DateTime baseDate,
+  required _EntryScheduleMode mode,
+  required int count,
+  required int attemptSeq,
+}) {
+  final datePart =
+      '${baseDate.year}${baseDate.month.toString().padLeft(2, '0')}${baseDate.day.toString().padLeft(2, '0')}';
+  final modePart = switch (mode) {
+    _EntryScheduleMode.single => 'one',
+    _EntryScheduleMode.monthlyRecurring => 'rec',
+    _EntryScheduleMode.installments => 'inst',
+  };
+  final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  return 's-$datePart-$modePart-$count-$stamp-$attemptSeq';
+}
+
 class _CashEntrySheetState extends State<CashEntrySheet> {
   static const List<int> _monthlyPresets = [3, 6, 12];
   static const List<int> _installmentPresets = [2, 3, 6, 10, 12];
@@ -163,6 +238,8 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
   bool _guideHasAmount = false;
   bool _guideHasDesc = false;
   List<String> _autoPhraseTags = const [];
+  _PendingScheduleBatch? _pendingBatch;
+  int _batchAttemptSeq = 0;
 
   @override
   void initState() {
@@ -352,32 +429,127 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
     });
   }
 
-  Future<void> _submit(AppState state) async {
-    final cents = parseBrlToCents(_amountController.text);
-    if (cents == null || cents <= 0) {
-      setState(() {
-        _errorMessage = 'Informe um valor válido maior que zero (ex.: 25,50).';
-      });
-      return;
-    }
-    final description = _descriptionController.text.trim();
-    if (description.isEmpty) {
-      setState(() {
-        _errorMessage = state.isLocalDeviceMode
-            ? 'Informe uma descrição para o lançamento.'
-            : 'Informe uma descrição para o gasto em dinheiro.';
-      });
-      return;
-    }
+  String _buildBatchSignature({
+    required bool isLocalMode,
+    required DateTime date,
+    required int amountCents,
+    required String description,
+    required List<String> tags,
+    required String? targetAccountId,
+  }) {
+    return [
+      isLocalMode ? 'local' : 'server',
+      _scheduleMode.name,
+      '$_monthlyCount',
+      '$_installmentCount',
+      formatTransactionDate(date),
+      '$amountCents',
+      description,
+      encodeTags(tags),
+      targetAccountId ?? '',
+      _paymentMethod.name,
+      _kind.name,
+      _category.name,
+      _essentiality.name,
+    ].join('|');
+  }
 
-    if (_scheduleMode == _EntryScheduleMode.installments &&
-        cents < _installmentCount) {
-      setState(() {
-        _errorMessage =
-            'Para parcelar em ${_installmentCount}x, informe pelo menos '
-            '${formatBrl(_installmentCount)} (mínimo R\$ 0,01 por parcela).';
-      });
-      return;
+  Future<void> _submit(AppState state) async {
+    if (_saving) return;
+
+    final existingResume =
+        (_pendingBatch?.hasPartialProgress ?? false) ? _pendingBatch : null;
+
+    final _PendingScheduleBatch batch;
+    final int cents;
+    final String? targetAccountId;
+
+    if (existingResume != null) {
+      batch = existingResume;
+      cents = parseBrlToCents(_amountController.text) ?? 0;
+      if (state.isLocalDeviceMode) {
+        final accounts = state.originalDataset.accounts;
+        targetAccountId = accounts.any((a) => a.id == _selectedAccountId)
+            ? _selectedAccountId!
+            : (accounts.isNotEmpty
+                  ? accounts.first.id
+                  : AppState.cashAccountId);
+      } else {
+        targetAccountId = null;
+      }
+    } else {
+      final parsedCents = parseBrlToCents(_amountController.text);
+      if (parsedCents == null || parsedCents <= 0) {
+        setState(() {
+          _errorMessage = 'Informe um valor válido maior que zero (ex.: 25,50).';
+        });
+        return;
+      }
+      final description = _descriptionController.text.trim();
+      if (description.isEmpty) {
+        setState(() {
+          _errorMessage = state.isLocalDeviceMode
+              ? 'Informe uma descrição para o lançamento.'
+              : 'Informe uma descrição para o gasto em dinheiro.';
+        });
+        return;
+      }
+
+      if (_scheduleMode == _EntryScheduleMode.installments &&
+          parsedCents < _installmentCount) {
+        setState(() {
+          _errorMessage =
+              'Para parcelar em ${_installmentCount}x, informe pelo menos '
+              '${formatBrl(_installmentCount)} (mínimo R\$ 0,01 por parcela).';
+        });
+        return;
+      }
+
+      cents = parsedCents;
+      final tags = decodeTags(_tagsController.text);
+      final date = _selectedDate ?? state.originalDataset.today;
+      if (state.isLocalDeviceMode) {
+        final accounts = state.originalDataset.accounts;
+        targetAccountId = accounts.any((a) => a.id == _selectedAccountId)
+            ? _selectedAccountId!
+            : (accounts.isNotEmpty
+                  ? accounts.first.id
+                  : AppState.cashAccountId);
+      } else {
+        targetAccountId = null;
+      }
+      final signature = _buildBatchSignature(
+        isLocalMode: state.isLocalDeviceMode,
+        date: date,
+        amountCents: cents,
+        description: description,
+        tags: tags,
+        targetAccountId: targetAccountId,
+      );
+      if (_pendingBatch != null && _pendingBatch!.signature == signature) {
+        batch = _pendingBatch!;
+      } else {
+        final plan = _buildSchedulePlan(
+          mode: _scheduleMode,
+          monthlyCount: _monthlyCount,
+          installmentCount: _installmentCount,
+          baseDate: date,
+          amountCents: cents,
+          description: description,
+          baseTags: tags,
+        );
+        batch = _PendingScheduleBatch(
+          signature: signature,
+          batchKey: _buildScheduleBatchKey(
+            baseDate: date,
+            mode: _scheduleMode,
+            count: plan.length,
+            attemptSeq: ++_batchAttemptSeq,
+          ),
+          plan: plan,
+        );
+        _pendingBatch = batch;
+      }
     }
 
     setState(() {
@@ -385,43 +557,24 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
       _saving = true;
     });
 
-    final tags = decodeTags(_tagsController.text);
-    final date = _selectedDate ?? state.originalDataset.today;
-    final plan = _buildSchedulePlan(
-      mode: _scheduleMode,
-      monthlyCount: _monthlyCount,
-      installmentCount: _installmentCount,
-      baseDate: date,
-      amountCents: cents,
-      description: description,
-      baseTags: tags,
-    );
-
-    var savedCount = 0;
-    var pendingSyncCount = 0;
     try {
       if (state.isLocalDeviceMode) {
-        final accounts = state.originalDataset.accounts;
-        final targetAccountId =
-            accounts.any((a) => a.id == _selectedAccountId)
-            ? _selectedAccountId!
-            : (accounts.isNotEmpty
-                  ? accounts.first.id
-                  : AppState.cashAccountId);
-        for (final item in plan) {
+        for (final item in batch.plan) {
+          if (batch.savedIndices.contains(item.index)) continue;
           await state.addManualTransaction(
             description: item.description,
             amountCents: item.amountCents,
             date: item.date,
-            accountId: targetAccountId,
+            accountId: targetAccountId!,
             paymentMethod: _paymentMethod,
             kind: _kind,
             category: _kind == TxKind.expense ? _category : null,
             essentiality: _kind == TxKind.expense ? _essentiality : null,
             tags: item.tags,
           );
-          savedCount++;
+          batch.savedIndices.add(item.index);
         }
+        _pendingBatch = null;
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
         final displayAmount = state.hideValues ? r'R$ •••' : formatBrl(cents);
@@ -431,17 +584,18 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 '$displayAmount (${_paymentMethod.label}) salvo cifrado '
                 'neste aparelho.',
           _EntryScheduleMode.monthlyRecurring =>
-            '${plan.length} lançamentos mensais de $displayAmount '
+            '${batch.plan.length} lançamentos mensais de $displayAmount '
                 '(${_paymentMethod.label}) salvos cifrados neste aparelho.',
           _EntryScheduleMode.installments =>
             '${_kind == TxKind.income ? 'Receita' : 'Gasto'} de '
-                '$displayAmount parcelado em ${plan.length}x '
+                '$displayAmount parcelado em ${batch.plan.length}x '
                 '(${_paymentMethod.label}) salvo cifrado neste aparelho.',
         };
         Navigator.of(context).pop();
         messenger.showSnackBar(SnackBar(content: Text(snackText)));
       } else {
-        for (final item in plan) {
+        for (final item in batch.plan) {
+          if (batch.savedIndices.contains(item.index)) continue;
           final created = await state.addCashTransaction(
             description: item.description,
             amountCents: item.amountCents,
@@ -449,10 +603,13 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
             category: _category,
             essentiality: _essentiality,
             tags: item.tags,
+            clientMutationId: batch.clientMutationIdFor(item.index),
           );
-          savedCount++;
-          if (created.pendingSync) pendingSyncCount++;
+          batch.savedIndices.add(item.index);
+          if (created.pendingSync) batch.pendingSyncCount++;
         }
+        final pendingSyncCount = batch.pendingSyncCount;
+        _pendingBatch = null;
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
         final displayAmount = state.hideValues ? r'R$ •••' : formatBrl(cents);
@@ -464,15 +621,15 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                 : 'Gasto em dinheiro de $displayAmount registrado.',
           _EntryScheduleMode.monthlyRecurring =>
             pendingSyncCount > 0
-                ? '${plan.length} lançamentos mensais de $displayAmount salvos '
+                ? '${batch.plan.length} lançamentos mensais de $displayAmount salvos '
                       'na fila offline e serão enviados quando a conexão voltar.'
-                : '${plan.length} lançamentos mensais de $displayAmount '
+                : '${batch.plan.length} lançamentos mensais de $displayAmount '
                       'registrados.',
           _EntryScheduleMode.installments =>
             pendingSyncCount > 0
-                ? 'Gasto de $displayAmount em ${plan.length}x salvo na fila '
+                ? 'Gasto de $displayAmount em ${batch.plan.length}x salvo na fila '
                       'offline e será enviado quando a conexão voltar.'
-                : 'Gasto de $displayAmount parcelado em ${plan.length}x '
+                : 'Gasto de $displayAmount parcelado em ${batch.plan.length}x '
                       'registrado.',
         };
         Navigator.of(context).pop();
@@ -481,10 +638,17 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {
-          _errorMessage = savedCount > 0
-              ? '$savedCount de ${plan.length} lançamento(s) salvo(s) antes '
-                    'do erro: ${error.message}'
-              : error.message;
+          _errorMessage = error.message;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        final detail = error.toString().replaceFirst('Exception: ', '').trim();
+        final message = detail.isEmpty
+            ? 'Não foi possível salvar os lançamentos.'
+            : detail;
+        setState(() {
+          _errorMessage = message;
         });
       }
     } finally {
@@ -492,6 +656,118 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
         setState(() => _saving = false);
       }
     }
+  }
+
+  Widget _buildPartialFailureBanner({
+    required BuildContext context,
+    required _PendingScheduleBatch batch,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final savedText = _formatScheduleIndices(batch.savedOrderedIndices);
+    final pendingText = _formatScheduleIndices(batch.pendingOrderedIndices);
+
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
+        key: const Key('cash_partial_failure_banner'),
+        padding: const EdgeInsets.all(GranaSpacing.md),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(GranaRadius.field),
+          border: Border.all(color: scheme.error),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 20,
+                  color: scheme.onErrorContainer,
+                ),
+                const SizedBox(width: GranaSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${batch.savedCount} de ${batch.plan.length} lançamento(s) salvo(s)',
+                        style: TextStyle(
+                          fontFamily: granaBrandFontFamily,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onErrorContainer,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Salvos: $savedText · Faltam: $pendingText',
+                        style: TextStyle(
+                          fontFamily: granaUiFontFamily,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onErrorContainer,
+                          fontFeatures: GranaTokens.tabularFeatures,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: GranaSpacing.xs),
+              Text(
+                _errorMessage!,
+                style: TextStyle(
+                  fontFamily: granaUiFontFamily,
+                  fontSize: 12.5,
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ],
+            const SizedBox(height: GranaSpacing.xs),
+            Text(
+              'Os itens confirmados não serão reenviados. Os campos ficam bloqueados até retomar ou descartar.',
+              style: TextStyle(
+                fontFamily: granaUiFontFamily,
+                fontSize: 12,
+                color: scheme.onErrorContainer.withValues(alpha: 0.9),
+              ),
+            ),
+            const SizedBox(height: GranaSpacing.xs),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('cash_discard_resume_button'),
+                style: TextButton.styleFrom(
+                  foregroundColor: scheme.onErrorContainer,
+                  minimumSize: const Size(
+                    GranaSpacing.alvoDeToque,
+                    GranaSpacing.alvoDeToque,
+                  ),
+                ),
+                onPressed: _saving
+                    ? null
+                    : () => setState(() {
+                        _pendingBatch = null;
+                        _errorMessage = null;
+                      }),
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: scheme.onErrorContainer,
+                ),
+                label: const Text('Descartar retomada'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildGuidedEntryBanner({
@@ -1318,6 +1594,7 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
         ? _localPhraseExamples
         : _cashPhraseExamples;
     final hasNaturalPhrase = _naturalPhraseController.text.trim().isNotEmpty;
+    final hasPendingResume = _pendingBatch?.hasPartialProgress ?? false;
 
     Widget buildChoicePill({
       required Key key,
@@ -1512,8 +1789,17 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   ),
                   const SizedBox(height: GranaSpacing.lg + 4),
 
-                  TextField(
-                    key: const Key('cash_natural_phrase_field'),
+                  IgnorePointer(
+                    ignoring: hasPendingResume,
+                    child: ExcludeFocus(
+                      excluding: hasPendingResume,
+                      child: Opacity(
+                        opacity: hasPendingResume ? 0.65 : 1.0,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextField(
+                              key: const Key('cash_natural_phrase_field'),
                     controller: _naturalPhraseController,
                     textInputAction: TextInputAction.done,
                     onChanged: (val) => _applyNaturalPhrase(val, state),
@@ -2049,7 +2335,18 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                       hintText: 'Ex.: feira, semana',
                     ),
                   ),
-                  if (_errorMessage != null) ...[
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_pendingBatch?.hasPartialProgress ?? false) ...[
+                    const SizedBox(height: GranaSpacing.md),
+                    _buildPartialFailureBanner(
+                      context: context,
+                      batch: _pendingBatch!,
+                    ),
+                  ] else if (_errorMessage != null) ...[
                     const SizedBox(height: GranaSpacing.md),
                     Text(
                       _errorMessage!,
@@ -2064,24 +2361,30 @@ class _CashEntrySheetState extends State<CashEntrySheet> {
                   FilledButton.icon(
                     key: const Key('cash_save_button'),
                     onPressed: _saving ? null : () => _submit(state),
-                    icon: const Icon(Icons.check_rounded),
+                    icon: Icon(
+                      (_pendingBatch?.hasPartialProgress ?? false)
+                          ? Icons.replay_rounded
+                          : Icons.check_rounded,
+                    ),
                     label: Text(
-                      switch (_scheduleMode) {
-                        _EntryScheduleMode.single =>
-                          isLocalMode
-                              ? 'Salvar lançamento'
-                              : isOfflineServer
-                              ? 'Salvar na fila offline'
-                              : 'Salvar gasto em dinheiro',
-                        _EntryScheduleMode.monthlyRecurring =>
-                          isOfflineServer
-                              ? 'Salvar $_monthlyCount na fila offline'
-                              : 'Salvar $_monthlyCount lançamentos mensais',
-                        _EntryScheduleMode.installments =>
-                          isOfflineServer
-                              ? 'Salvar ${_installmentCount}x na fila offline'
-                              : 'Salvar em ${_installmentCount}x',
-                      },
+                      (_pendingBatch?.hasPartialProgress ?? false)
+                          ? 'Retomar pendentes (${_pendingBatch!.remainingCount})'
+                          : switch (_scheduleMode) {
+                              _EntryScheduleMode.single =>
+                                isLocalMode
+                                    ? 'Salvar lançamento'
+                                    : isOfflineServer
+                                    ? 'Salvar na fila offline'
+                                    : 'Salvar gasto em dinheiro',
+                              _EntryScheduleMode.monthlyRecurring =>
+                                isOfflineServer
+                                    ? 'Salvar $_monthlyCount na fila offline'
+                                    : 'Salvar $_monthlyCount lançamentos mensais',
+                              _EntryScheduleMode.installments =>
+                                isOfflineServer
+                                    ? 'Salvar ${_installmentCount}x na fila offline'
+                                    : 'Salvar em ${_installmentCount}x',
+                            },
                       softWrap: true,
                       textAlign: TextAlign.center,
                     ),
