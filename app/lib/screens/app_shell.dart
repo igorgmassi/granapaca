@@ -996,38 +996,49 @@ class _AppShellState extends State<AppShell> {
         );
 
         final isLocked = state.appLock.isLocked;
-        return Shortcuts(
-          shortcuts: _shellShortcuts,
-          child: Actions(
-            actions: <Type, Action<Intent>>{
-              _SelectTabIntent: _GuardedCallbackAction<_SelectTabIntent>(
-                isEnabledCallback: () => _canRunNavigationShortcut(state),
-                onInvokeCallback: (intent) => state.selectTab(intent.index),
+        return PopScope(
+          canPop: selected == 0,
+          onPopInvokedWithResult: (didPop, result) {
+            if (didPop) return;
+            if (state.appLock.isLocked) return;
+            if (state.selectedTab != 0) {
+              state.selectTab(0);
+            }
+          },
+          child: Shortcuts(
+            shortcuts: _shellShortcuts,
+            child: Actions(
+              actions: <Type, Action<Intent>>{
+                _SelectTabIntent: _GuardedCallbackAction<_SelectTabIntent>(
+                  isEnabledCallback: () => _canRunNavigationShortcut(state),
+                  onInvokeCallback: (intent) => state.selectTab(intent.index),
+                ),
+                _FocusExtratoSearchIntent:
+                    _GuardedCallbackAction<_FocusExtratoSearchIntent>(
+                      isEnabledCallback: () => _canRunNavigationShortcut(state),
+                      onInvokeCallback: (_) => _focusHistorySearch(state),
+                    ),
+                _NewEntryIntent: _GuardedCallbackAction<_NewEntryIntent>(
+                  isEnabledCallback: () => _canRunNavigationShortcut(state),
+                  onInvokeCallback: (_) => showCashEntrySheet(context),
+                ),
+                _EscapeOverlayIntent:
+                    _GuardedCallbackAction<_EscapeOverlayIntent>(
+                      isEnabledCallback: () =>
+                          mounted &&
+                          !state.appLock.isLocked &&
+                          (Navigator.of(context).canPop() ||
+                              _isTextInputFocused),
+                      onInvokeCallback: (_) => _handleEscape(),
+                    ),
+              },
+              child: Focus(
+                focusNode: _shellFocusNode,
+                autofocus: !isLocked,
+                canRequestFocus: !isLocked,
+                skipTraversal: true,
+                child: shellContent,
               ),
-              _FocusExtratoSearchIntent:
-                  _GuardedCallbackAction<_FocusExtratoSearchIntent>(
-                    isEnabledCallback: () => _canRunNavigationShortcut(state),
-                    onInvokeCallback: (_) => _focusHistorySearch(state),
-                  ),
-              _NewEntryIntent: _GuardedCallbackAction<_NewEntryIntent>(
-                isEnabledCallback: () => _canRunNavigationShortcut(state),
-                onInvokeCallback: (_) => showCashEntrySheet(context),
-              ),
-              _EscapeOverlayIntent:
-                  _GuardedCallbackAction<_EscapeOverlayIntent>(
-                    isEnabledCallback: () =>
-                        mounted &&
-                        !state.appLock.isLocked &&
-                        (Navigator.of(context).canPop() || _isTextInputFocused),
-                    onInvokeCallback: (_) => _handleEscape(),
-                  ),
-            },
-            child: Focus(
-              focusNode: _shellFocusNode,
-              autofocus: !isLocked,
-              canRequestFocus: !isLocked,
-              skipTraversal: true,
-              child: shellContent,
             ),
           ),
         );
