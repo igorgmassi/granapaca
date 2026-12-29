@@ -111,10 +111,24 @@ public sealed class Wave3BackendTests : IAsyncLifetime
         Assert.True(jsonResp.GetProperty("transactions").GetArrayLength() >= 70);
         Assert.True(jsonResp.GetProperty("splits").GetArrayLength() >= 2);
 
+        var unauthReportResp = await _api.CreateClient().GetAsync("/api/v1/export/report.html?month=2026-03", Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthReportResp.StatusCode);
+
+        var badMonthResp = await client.GetAsync("/api/v1/export/report.html?month=invalid", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badMonthResp.StatusCode);
+
         var htmlResp = await client.GetAsync("/api/v1/export/report.html?month=2026-03", Ct);
         Assert.Equal(HttpStatusCode.OK, htmlResp.StatusCode);
+        Assert.True(htmlResp.Headers.TryGetValues("Content-Security-Policy", out var reportCspValues));
+        Assert.Equal(
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            string.Join(", ", reportCspValues));
         var htmlBody = await htmlResp.Content.ReadAsStringAsync(Ct);
         Assert.Contains("<!DOCTYPE html>", htmlBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
+            htmlBody,
+            StringComparison.Ordinal);
         Assert.Contains("2026-03", htmlBody);
     }
 

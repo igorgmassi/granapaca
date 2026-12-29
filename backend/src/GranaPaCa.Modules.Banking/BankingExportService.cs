@@ -18,6 +18,12 @@ internal sealed class BankingExportService(
     IConfiguration configuration,
     IBackupSupplementalReader? supplementalReader = null)
 {
+    internal const string ExportHtmlMetaCsp =
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
+    internal const string ExportHtmlHttpCsp =
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
     private const string CsvHeader =
         "Data;Descrição;Descrição Original;Conta;Banco;Tipo;Forma de Pagamento;Categoria;Essencialidade;Atípica;Tags;Valor (R$)";
 
@@ -475,6 +481,15 @@ internal sealed class BankingExportService(
         var generatedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, _instanceTimeZone)
             .ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture);
 
+        return (true, null, BuildMonthlyReportHtml(metrics, transactions, monthTitle, generatedAt));
+    }
+
+    internal static string BuildMonthlyReportHtml(
+        BankingMonthMetrics metrics,
+        IReadOnlyList<BankingTransactionFact> transactions,
+        string monthTitle,
+        string generatedAt)
+    {
         // Align 50/30/20 calculation with PlanningService.ComputeRule503020 (BANK-M04).
         var needsCents = Math.Max(0L, metrics.EssentialSpentCents);
         var wantsCents = Math.Max(0L, metrics.ImportantSpentCents + metrics.FlexibleSpentCents);
@@ -496,6 +511,7 @@ internal sealed class BankingExportService(
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
             """);
+        sb.Append($"  <meta http-equiv=\"Content-Security-Policy\" content=\"{ExportHtmlMetaCsp}\">\n");
         sb.Append($"  <title>GranaPaCá — Relatório de {Html(monthTitle)}</title>\n");
         sb.Append("""
               <style>
@@ -728,7 +744,7 @@ internal sealed class BankingExportService(
             </html>
             """);
 
-        return (true, null, sb.ToString());
+        return sb.ToString();
     }
 
     private static void AppendSummaryCard(StringBuilder sb, string label, string value, string cssClass)

@@ -830,6 +830,7 @@ internal sealed class BankingIrpfAndCorrectionsService(
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
             """);
+        sb.Append($"  <meta http-equiv=\"Content-Security-Policy\" content=\"{BankingExportService.ExportHtmlMetaCsp}\">\n");
         sb.Append($"  <title>GranaPaCá — Dossiê IRPF {dossier.Year}</title>\n");
         sb.Append("""
               <style>

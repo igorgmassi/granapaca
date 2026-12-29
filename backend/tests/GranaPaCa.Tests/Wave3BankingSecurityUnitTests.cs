@@ -1,5 +1,6 @@
 using System.Text;
 using GranaPaCa.Modules.Banking;
+using GranaPaCa.Modules.Banking.Contracts;
 using GranaPaCa.Modules.Banking.Providers;
 using GranaPaCa.Modules.Categorization;
 using GranaPaCa.Modules.Categorization.Contracts;
@@ -323,6 +324,85 @@ public sealed class Wave3BankingSecurityUnitTests
     public void External_item_id_validation_rejects_unsafe_characters(string itemId, bool expected)
     {
         Assert.Equal(expected, BankingTaxonomy.IsValidExternalItemId(itemId));
+    }
+
+    [Fact]
+    public void Export_html_generators_embed_strict_csp_meta_and_escape_dynamic_html()
+    {
+        const string expectedMetaCsp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+        const string expectedHttpCsp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        const string expectedMetaTag = $"<meta http-equiv=\"Content-Security-Policy\" content=\"{expectedMetaCsp}\">";
+
+        Assert.Equal(expectedMetaCsp, BankingExportService.ExportHtmlMetaCsp);
+        Assert.Equal(expectedHttpCsp, BankingExportService.ExportHtmlHttpCsp);
+
+        var metrics = new BankingMonthMetrics(
+            Month: "2026-03",
+            BalanceCents: 100_000,
+            SpentCents: 35_000,
+            ReceivedCents: 150_000,
+            LeftoverCents: 115_000,
+            CardBillCents: 12_000,
+            EssentialSpentCents: 35_000,
+            ImportantSpentCents: 0,
+            FlexibleSpentCents: 0,
+            RecurringSpentCents: 0,
+            AtypicalSpentCents: 0,
+            SpentByCategoryCents: new Dictionary<string, long> { ["health"] = 35_000 },
+            DailySpendingCents: new Dictionary<DateOnly, long>());
+
+        var reportTxs = new List<BankingTransactionFact>
+        {
+            new(
+                Guid.CreateVersion7(),
+                Guid.CreateVersion7(),
+                "Conta Aurora",
+                "Banco Aurora",
+                new DateOnly(2026, 3, 10),
+                "Clínica <script>alert(1)</script><img src=x onerror=alert(2)>",
+                -35_000,
+                "expense",
+                "health",
+                "essential",
+                "pix",
+                false,
+                [])
+        };
+
+        var reportHtml = BankingExportService.BuildMonthlyReportHtml(
+            metrics,
+            reportTxs,
+            "Março de 2026",
+            "10/03/2026 às 10:00");
+        Assert.Contains(expectedMetaTag, reportHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script>alert(1)</script>", reportHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<img src=x onerror=alert(2)>", reportHtml, StringComparison.Ordinal);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", reportHtml, StringComparison.Ordinal);
+        Assert.Contains("&lt;img src=x onerror=alert(2)&gt;", reportHtml, StringComparison.Ordinal);
+
+        var irpfTxs = new List<IrpfSourceTransactionRow>
+        {
+            new(
+                Guid.CreateVersion7(),
+                Guid.CreateVersion7(),
+                "Conta Aurora",
+                "Banco Aurora",
+                new DateOnly(2026, 2, 10),
+                "Clínica Médica <script>alert(1)</script>",
+                "11222333000181",
+                -35_000,
+                "expense",
+                "health")
+        };
+
+        var dossier = BankingIrpfAndCorrectionsService.BuildIrpfDossier(
+            2026,
+            irpfTxs,
+            new Dictionary<Guid, IrpfDeductionMarkRow>());
+        var irpfHtml = BankingIrpfAndCorrectionsService.BuildIrpfHtml(dossier, "10/12/2026 às 16:00");
+        Assert.Contains(expectedMetaTag, irpfHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script>alert(1)</script>", irpfHtml, StringComparison.Ordinal);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", irpfHtml, StringComparison.Ordinal);
     }
 
     private static string? FindRepoProfilesDirectory()

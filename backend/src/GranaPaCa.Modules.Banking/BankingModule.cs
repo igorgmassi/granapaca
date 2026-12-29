@@ -949,6 +949,7 @@ public static class BankingModule
             string? month,
             ClaimsPrincipal user,
             BankingExportService exportService,
+            HttpResponse response,
             CancellationToken cancellationToken) =>
         {
             if (!TryGetHouseholdId(user, out var householdId))
@@ -961,13 +962,17 @@ public static class BankingModule
                 month,
                 cancellationToken);
 
-            return ok
-                ? Results.Content(html!, "text/html; charset=utf-8")
-                : Results.Problem(
+            if (!ok)
+            {
+                return Results.Problem(
                     title: "Erro ao gerar relatório mensal",
                     detail: error,
                     statusCode: StatusCodes.Status400BadRequest,
                     extensions: new Dictionary<string, object?> { ["code"] = "invalid_report_query" });
+            }
+
+            response.Headers.ContentSecurityPolicy = BankingExportService.ExportHtmlHttpCsp;
+            return Results.Content(html!, "text/html; charset=utf-8");
         })
         .WithName("ExportMonthlyReportHtml")
         .WithTags("Export")
@@ -1117,6 +1122,7 @@ public static class BankingModule
             int? year,
             ClaimsPrincipal user,
             BankingIrpfAndCorrectionsService irpfService,
+            HttpResponse response,
             CancellationToken cancellationToken) =>
         {
             if (!TryGetHouseholdId(user, out var householdId))
@@ -1125,13 +1131,17 @@ public static class BankingModule
             }
 
             var (ok, error, html) = await irpfService.ExportIrpfHtmlAsync(householdId, year, cancellationToken);
-            return ok
-                ? Results.Content(html!, "text/html; charset=utf-8")
-                : Results.Problem(
+            if (!ok)
+            {
+                return Results.Problem(
                     title: "Erro ao exportar dossiê IRPF em HTML",
                     detail: error,
                     statusCode: StatusCodes.Status400BadRequest,
                     extensions: new Dictionary<string, object?> { ["code"] = "invalid_irpf_year" });
+            }
+
+            response.Headers.ContentSecurityPolicy = BankingExportService.ExportHtmlHttpCsp;
+            return Results.Content(html!, "text/html; charset=utf-8");
         })
         .WithName("ExportIrpfHtml")
         .WithTags("Export")
