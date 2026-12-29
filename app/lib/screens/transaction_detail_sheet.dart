@@ -456,8 +456,10 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
         ? _selectedAccountId
         : account.id;
 
-    return Column(
-      children: [
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
             GranaSpacing.lg,
@@ -558,7 +560,12 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
             bottomHeight: 18,
             color: scheme.surface,
             child: ListView(
-              padding: const EdgeInsets.all(GranaSpacing.lg),
+              padding: EdgeInsets.fromLTRB(
+                GranaSpacing.lg,
+                GranaSpacing.lg,
+                GranaSpacing.lg,
+                GranaSpacing.lg + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
               // Immutable bank data section
               Card(
@@ -1422,6 +1429,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
           ),
         ),
       ],
+      ),
     );
   }
 }
