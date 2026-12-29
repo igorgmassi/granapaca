@@ -152,6 +152,9 @@ abstract class PreferencesStore {
 
   List<String> readGuideChecklistSuppressedSteps();
   Future<void> writeGuideChecklistSuppressedSteps(List<String> steps);
+
+  bool readOsRemindersEnabled();
+  Future<void> writeOsRemindersEnabled(bool value);
 }
 
 /// In-memory store used for deterministic restart tests and non-IO/non-web
@@ -175,6 +178,7 @@ class InMemoryPreferencesStore implements PreferencesStore {
     this._homeChecklistDismissed = false,
     List<String> guideChecklistSteps = const [],
     List<String> guideChecklistSuppressedSteps = const [],
+    this._osRemindersEnabled = false,
   }) : _textScaleFactor = normalizeTextScaleFactor(textScaleFactor),
        _guideChecklistSteps = normalizeChecklistStepIds(guideChecklistSteps),
        _guideChecklistSuppressedSteps = normalizeChecklistStepIds(
@@ -198,6 +202,7 @@ class InMemoryPreferencesStore implements PreferencesStore {
   bool _homeChecklistDismissed;
   List<String> _guideChecklistSteps;
   List<String> _guideChecklistSuppressedSteps;
+  bool _osRemindersEnabled;
 
   @override
   bool get hasLoadError => false;
@@ -338,5 +343,13 @@ class InMemoryPreferencesStore implements PreferencesStore {
   @override
   Future<void> writeGuideChecklistSuppressedSteps(List<String> steps) async {
     _guideChecklistSuppressedSteps = normalizeChecklistStepIds(steps);
+  }
+
+  @override
+  bool readOsRemindersEnabled() => _osRemindersEnabled;
+
+  @override
+  Future<void> writeOsRemindersEnabled(bool value) async {
+    _osRemindersEnabled = value;
   }
 }

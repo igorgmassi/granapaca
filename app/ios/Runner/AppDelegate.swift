@@ -6,6 +6,7 @@ import UIKit
   private var nfceQrScannerPlugin: NfceQrScannerPlugin?
   private var fileTransferPlugin: NativeFileTransferPlugin?
   private var biometricAuthPlugin: NativeBiometricAuthPlugin?
+  private var localNotificationsPlugin: NativeLocalNotificationsPlugin?
 
   override func application(
     _ application: UIApplication,
@@ -24,6 +25,9 @@ import UIKit
     }
     if let bioRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeBiometricAuthPlugin") {
       biometricAuthPlugin = NativeBiometricAuthPlugin(messenger: bioRegistrar.messenger())
+    }
+    if let notifRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeLocalNotificationsPlugin") {
+      localNotificationsPlugin = NativeLocalNotificationsPlugin(messenger: notifRegistrar.messenger())
     }
   }
 }

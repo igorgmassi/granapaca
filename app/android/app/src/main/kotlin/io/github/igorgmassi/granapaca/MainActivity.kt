@@ -10,6 +10,7 @@ class MainActivity : FlutterActivity() {
     private var nfceQrScannerHandler: NfceQrScannerHandler? = null
     private var fileTransferHandler: NativeFileTransferHandler? = null
     private var biometricAuthHandler: NativeBiometricAuthHandler? = null
+    private var localNotificationsHandler: NativeLocalNotificationsHandler? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,10 +23,12 @@ class MainActivity : FlutterActivity() {
         nfceQrScannerHandler?.onDestroy()
         fileTransferHandler?.onDestroy()
         biometricAuthHandler?.onDestroy()
+        localNotificationsHandler?.onDestroy()
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         nfceQrScannerHandler = NfceQrScannerHandler(this, messenger)
         fileTransferHandler = NativeFileTransferHandler(this, messenger)
         biometricAuthHandler = NativeBiometricAuthHandler(this, messenger)
+        localNotificationsHandler = NativeLocalNotificationsHandler(this, messenger)
     }
 
     @Suppress("DEPRECATION")
@@ -44,6 +47,9 @@ class MainActivity : FlutterActivity() {
         if (nfceQrScannerHandler?.onRequestPermissionsResult(requestCode, grantResults) == true) {
             return
         }
+        if (localNotificationsHandler?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
@@ -59,6 +65,8 @@ class MainActivity : FlutterActivity() {
         fileTransferHandler = null
         biometricAuthHandler?.onDestroy()
         biometricAuthHandler = null
+        localNotificationsHandler?.onDestroy()
+        localNotificationsHandler = null
         super.onDestroy()
     }
 }

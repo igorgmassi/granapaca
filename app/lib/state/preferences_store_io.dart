@@ -31,6 +31,7 @@ class FilePreferencesStore implements PreferencesStore {
   bool _homeChecklistDismissed = false;
   List<String> _guideChecklistSteps = const [];
   List<String> _guideChecklistSuppressedSteps = const [];
+  bool _osRemindersEnabled = false;
 
   @override
   bool get hasLoadError => _loadFailed;
@@ -116,6 +117,10 @@ class FilePreferencesStore implements PreferencesStore {
           suppressedSteps,
         );
       }
+      final osReminders = decoded['osRemindersEnabled'];
+      if (osReminders is bool) {
+        _osRemindersEnabled = osReminders;
+      }
     } catch (_) {
       // Preserve the file on disk and flag load error so startup can fail
       // closed when a PIN-wrapped vault key exists.
@@ -151,6 +156,7 @@ class FilePreferencesStore implements PreferencesStore {
       'homeChecklistDismissed': _homeChecklistDismissed,
       'guideChecklistSteps': _guideChecklistSteps,
       'guideChecklistSuppressedSteps': _guideChecklistSuppressedSteps,
+      'osRemindersEnabled': _osRemindersEnabled,
     });
     _pendingWrite = _pendingWrite
         .catchError((_) {})
@@ -327,6 +333,15 @@ class FilePreferencesStore implements PreferencesStore {
   @override
   Future<void> writeGuideChecklistSuppressedSteps(List<String> steps) async {
     _guideChecklistSuppressedSteps = normalizeChecklistStepIds(steps);
+    await _save();
+  }
+
+  @override
+  bool readOsRemindersEnabled() => _osRemindersEnabled;
+
+  @override
+  Future<void> writeOsRemindersEnabled(bool value) async {
+    _osRemindersEnabled = value;
     await _save();
   }
 }
